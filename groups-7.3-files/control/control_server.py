@@ -30,6 +30,7 @@ import csv
 import io
 import gzip
 import hashlib
+import heapq
 import hmac
 import http.cookiejar
 import json
@@ -288,6 +289,8 @@ BACKUP_FILES = ("secrets.json", "codes.json", "keys.json", "usage.json", "notice
                 "move.json", "prices.json", "welcomed.json", "lifetime.json", "pace.json", "history.json", "prompt.json",
                 "devices.json", "activity.json", "income.json", "server.crt", "server.key")
 BACKUP_LEDGER = re.compile(r"ledger/[0-9A-Za-z_-]{1,64}\.jsonl\.gz")     # («سجل الرصيد»: each user's, compressed)
+BACKUP_LEDGER_OLD = re.compile(r"ledger/old/[0-9A-Za-z_-]{1,64}/\d{10}-\d{10}\.jsonl\.gz")   # (its archived parts)
+BACKUP_MAX = 512 * 1024 * 1024
 BACKUP_MAGIC = b"GGBAK1"
 
 
@@ -296,20 +299,37 @@ def _backup_keys(password: str, salt: bytes) -> tuple[bytes, bytes]:
     return key[:32], key[32:]
 
 
+def _xor(data: bytes, stream: bytes) -> bytes:
+    """data ^ stream, byte by byte (as whole numbers: the same bytes, at once)."""
+    return (int.from_bytes(data, "big") ^ int.from_bytes(stream[:len(data)], "big")).to_bytes(len(data), "big")
+
+
 def backup_pack(password: str) -> bytes:
     files = {}
     for name in BACKUP_FILES:
         path = DATA_DIR / name
         if path.is_file():
             files[name] = base64.b64encode(path.read_bytes()).decode("ascii")
-    for path in sorted(LEDGER_DIR.glob("*.jsonl")) if LEDGER_DIR.is_dir() else []:
-        with _ledger_lock:
-            raw = path.read_bytes()
-        files[f"ledger/{path.name}.gz"] = base64.b64encode(gzip.compress(raw)).decode("ascii")
+    ids = {path.stem for path in LEDGER_DIR.glob("*.jsonl")} if LEDGER_DIR.is_dir() else set()
+    ids |= {path.name for path in LEDGER_OLD_DIR.iterdir() if path.is_dir()} if LEDGER_OLD_DIR.is_dir() else set()
+    for code_id in sorted(ids):
+        path = LEDGER_DIR / f"{code_id}.jsonl"
+        with _ledger_lock:                           # (the file and its parts as they are at one moment)
+            raw = path.read_bytes() if path.is_file() else None
+            parts = _ledger_old_parts(code_id)
+        if raw is not None and BACKUP_LEDGER.fullmatch(f"ledger/{path.name}.gz"):
+            files[f"ledger/{path.name}.gz"] = base64.b64encode(gzip.compress(raw)).decode("ascii")
+        for _, _, part in parts:
+            name = f"ledger/old/{code_id}/{part.name}"
+            try:
+                if BACKUP_LEDGER_OLD.fullmatch(name):
+                    files[name] = base64.b64encode(part.read_bytes()).decode("ascii")
+            except OSError:
+                continue
     plain = json.dumps({"v": 1, "at": int(time.time()), "files": files}).encode("utf-8")
     salt, nonce = secrets.token_bytes(16), secrets.token_bytes(16)
     enc_key, mac_key = _backup_keys(password, salt)
-    body = bytes(a ^ b for a, b in zip(plain, key_stream(enc_key, nonce, len(plain))))
+    body = _xor(plain, key_stream(enc_key, nonce, len(plain)))
     head = BACKUP_MAGIC + salt + nonce
     return head + body + hmac.new(mac_key, head + body, hashlib.sha256).digest()
 
@@ -323,10 +343,10 @@ def backup_unpack(blob: bytes, password: str) -> dict:
     enc_key, mac_key = _backup_keys(password, salt)
     if not hmac.compare_digest(hmac.new(mac_key, blob[:38] + body, hashlib.sha256).digest(), mac):
         raise ValueError("كلمة المرور لا تطابق كلمة مرور هذه النسخة، أو الملف تالف.")
-    plain = bytes(a ^ b for a, b in zip(body, key_stream(enc_key, nonce, len(body))))
+    plain = _xor(body, key_stream(enc_key, nonce, len(body)))
     data = json.loads(plain.decode("utf-8"))
     files = {name: base64.b64decode(value) for name, value in (data.get("files") or {}).items()
-             if name in BACKUP_FILES or BACKUP_LEDGER.fullmatch(name)}
+             if name in BACKUP_FILES or BACKUP_LEDGER.fullmatch(name) or BACKUP_LEDGER_OLD.fullmatch(name)}
     if "secrets.json" not in files or "server.crt" not in files or "server.key" not in files:
         raise ValueError("النسخة ناقصة: لا تحمل أسرار الخادم وشهادته.")
     return {"at": int(data.get("at") or 0), "files": files}
@@ -503,9 +523,27 @@ def free_of(row: dict | None) -> list:
     return [name for name in SERVICES if isinstance(chosen, list) and name in chosen]
 
 
+# «سعر خاص»: a price the owner gives one user for a service, in place of «أسعار الخدمات» (set in that user's options).
+# It stays when the general price changes; emptied, that user pays the general price again; 0 makes it one of their
+# «خدمات مجانية» (one place for what is free). What was counted before stays as it was.
+def custom_prices_of(row: dict | None) -> dict:
+    """This user's own prices (service -> dollars), in the usual order."""
+    chosen = (row or {}).get("prices")
+    out = {}
+    for name in SERVICES:
+        try:
+            value = float(chosen[name]) if isinstance(chosen, dict) and chosen.get(name) is not None else 0.0
+        except (TypeError, ValueError):
+            continue
+        if 0 < value <= 100:
+            out[name] = round(value, 4)
+    return out
+
+
 def prices_for(row: dict | None, prices: dict | None = None) -> dict:
-    """«أسعار الخدمات» as this user pays them: their free services at 0."""
+    """«أسعار الخدمات» as this user pays them: their «سعر خاص» in place of the general one, their free ones at 0."""
     out = dict(load_prices() if prices is None else prices)
+    out.update(custom_prices_of(row))
     for name in free_of(row):
         out[name] = 0.0
     return out
@@ -1045,10 +1083,15 @@ def give_back_comment_price(code_id: str, price: float = COST_PER_COMMENT) -> No
 # Every change to a user's balance, one line each, in data/ledger/<user id>.jsonl: each service it paid for (which
 # one, the tweet's link, the X account that did it, and for a comment the comment written), a top-up (Binance Pay,
 # or a request confirmed by hand), what the owner added or took off, and the trial balance; with the balance it
-# left. A «آجل» user's services too (their cost, collected later). The panel shows it on the user's card (and as
-# CSV), the app in its balance window. The newest LEDGER_LINES_KEPT lines are kept.
+# left. A «آجل» user's services too (their cost, collected later). The panel shows it on the user's card, the app
+# in its balance window: the newest LEDGER_LINES_KEPT lines. Nothing is dropped: past LEDGER_ARCHIVE_BATCH more,
+# the oldest go, compressed, to data/ledger/old/<user id>/<first line>-<last line>.jsonl.gz (a part is written
+# whole and never changed), and the panel's «تنزيل السجل كاملًا» (CSV) has every line since the beginning.
 LEDGER_DIR = DATA_DIR / "ledger"
+LEDGER_OLD_DIR = LEDGER_DIR / "old"
 LEDGER_LINES_KEPT = 3000
+LEDGER_ARCHIVE_BATCH = 2000
+LEDGER_SORT_WINDOW = 5000          # (the whole CSV is put in time order this many lines at a time)
 LEDGER_PAGE = 40
 LEDGER_KINDS = {"service", "topup", "add", "fix", "gift"}
 _ledger_lock = threading.Lock()
@@ -1076,19 +1119,73 @@ def _ledger_lines(path: Path) -> list[str]:
         return []
 
 
+def _ledger_number(line: str) -> int:
+    try:
+        return int(json.loads(line).get("n") or 0)
+    except (ValueError, TypeError, AttributeError):
+        return 0
+
+
+def _ledger_old_dir(code_id: str) -> Path | None:
+    clean = re.sub(r"[^0-9A-Za-z_-]", "", str(code_id or ""))[:64]
+    return LEDGER_OLD_DIR / clean if clean else None
+
+
+def _ledger_old_parts(code_id: str) -> list[tuple[int, int, Path]]:
+    """This user's archived parts: (first line number, last line number, file), oldest first."""
+    folder = _ledger_old_dir(code_id)
+    parts = []
+    for path in folder.glob("*.jsonl.gz") if folder is not None and folder.is_dir() else []:
+        found = re.fullmatch(r"(\d{10})-(\d{10})\.jsonl\.gz", path.name)
+        if found:
+            parts.append((int(found.group(1)), int(found.group(2)), path))
+    return sorted(parts)
+
+
 def _ledger_state_of(code_id: str, path: Path) -> list:
     """(Under _ledger_lock.) This user's next line number and how many lines the file has, read once."""
     state = _ledger_state.get(code_id)
     if state is None:
         lines, last = _ledger_lines(path), 0
         for line in reversed(lines):
-            try:
-                last = int(json.loads(line).get("n") or 0)
+            last = _ledger_number(line)
+            if last:
                 break
-            except (ValueError, AttributeError):
-                continue
+        last = max([last] + [part[1] for part in _ledger_old_parts(code_id)])   # (numbers go on after the archive)
         state = _ledger_state[code_id] = [last + 1, len(lines)]
     return state
+
+
+def _ledger_archive_unlocked(code_id: str, path: Path, state: list) -> None:
+    """(Under _ledger_lock.) All but the newest LEDGER_LINES_KEPT lines go to the archive, in one part, and only then
+    the file keeps the newest. A stop in between loses nothing: the next time, lines already in a part are not
+    written again (and reading skips any it has read)."""
+    lines = _ledger_lines(path)
+    moved, kept = lines[:-LEDGER_LINES_KEPT], lines[-LEDGER_LINES_KEPT:]
+    done = max([0] + [part[1] for part in _ledger_old_parts(code_id)])
+    numbered = [(number, line) for number, line in ((_ledger_number(line), line) for line in moved) if number > done]
+    folder = _ledger_old_dir(code_id)
+    try:
+        if numbered and folder is not None:
+            for place in (LEDGER_OLD_DIR, folder):
+                place.mkdir(parents=True, exist_ok=True)
+                os.chmod(place, 0o700)
+            first, last = min(number for number, _ in numbered), max(number for number, _ in numbered)
+            target = folder / f"{first:010d}-{last:010d}.jsonl.gz"
+            temporary = folder / (target.name + ".tmp")
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(gzip.compress(("\n".join(line for _, line in numbered) + "\n").encode("utf-8")))
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, target)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text("\n".join(kept) + "\n", encoding="utf-8")
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+        state[1] = len(kept)
+    except OSError as exc:                           # (all of it stays in the file meanwhile: tried again later)
+        print(f"سجل الرصيد: تعذّر نقل الأقدم إلى الأرشيف ({exc})", flush=True)
 
 
 def ledger_add(code_id: str, entries: list[dict]) -> None:
@@ -1128,13 +1225,8 @@ def ledger_add(code_id: str, entries: list[dict]) -> None:
             print(f"سجل الرصيد: تعذّرت الكتابة ({exc})", flush=True)
             return
         state[1] += len(lines)
-        if state[1] > LEDGER_LINES_KEPT + 300:       # (only the newest are kept)
-            kept = _ledger_lines(path)[-LEDGER_LINES_KEPT:]
-            temporary = path.with_suffix(".tmp")
-            temporary.write_text("\n".join(kept) + "\n", encoding="utf-8")
-            os.chmod(temporary, 0o600)
-            os.replace(temporary, path)
-            state[1] = len(kept)
+        if state[1] > LEDGER_LINES_KEPT + LEDGER_ARCHIVE_BATCH:   # (the oldest to the archive: nothing is dropped)
+            _ledger_archive_unlocked(code_id, path, state)
 
 
 def ledger_all(code_id: str) -> list[dict]:
@@ -1163,12 +1255,53 @@ def ledger_page(code_id: str, before: str = "", limit: int = LEDGER_PAGE) -> dic
         cursor = (at, n)
     except ValueError:
         cursor = None
-    rows = [row for row in reversed(ledger_all(code_id))
+    every = ledger_all(code_id)
+    shown = every[-LEDGER_LINES_KEPT:]               # (the newest; all of it is in the panel's «تنزيل السجل كاملًا»)
+    rows = [row for row in reversed(shown)
             if cursor is None or (int(row.get("at") or 0), int(row.get("n") or 0)) < cursor]
     page = rows[:max(1, min(200, limit))]
     last = page[-1] if page else None
     return {"items": page, "more": len(rows) > len(page),
-            "next": f"{int(last.get('at') or 0)}.{int(last.get('n') or 0)}" if last and len(rows) > len(page) else ""}
+            "next": f"{int(last.get('at') or 0)}.{int(last.get('n') or 0)}" if last and len(rows) > len(page) else "",
+            "older": len(every) > len(shown) or bool(_ledger_old_parts(code_id))}
+
+
+def ledger_everything(code_id: str):
+    """Every line of this user's «سجل الرصيد», the archived ones too, oldest first (by time, then line), read a part
+    at a time so a long history is never all in memory."""
+    path = _ledger_path(code_id)
+    if path is None:
+        return
+    with _ledger_lock:                               # (the parts and the newest as they are at one moment; a part
+        parts = _ledger_old_parts(code_id)           # is never changed once written)
+        newest = _ledger_lines(path)
+
+    def lines():
+        for _, _, part in parts:
+            try:
+                yield from gzip.decompress(part.read_bytes()).decode("utf-8").splitlines()
+            except Exception as exc:
+                print(f"سجل الرصيد: تعذّرت قراءة {part.name} ({exc})", flush=True)
+        yield from newest
+
+    window, seen, order = [], 0, 0
+    for line in lines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or row.get("kind") not in LEDGER_KINDS:
+            continue
+        number = int(row.get("n") or 0)
+        if number and number <= seen:
+            continue                                 # (read already: a line both in a part and in the file)
+        seen = max(seen, number)
+        heapq.heappush(window, (int(row.get("at") or 0), number, order, row))
+        order += 1
+        if len(window) > LEDGER_SORT_WINDOW:
+            yield heapq.heappop(window)[3]
+    while window:
+        yield heapq.heappop(window)[3]
 
 
 def ledger_forget(code_id: str) -> None:
@@ -1181,6 +1314,9 @@ def ledger_forget(code_id: str) -> None:
             path.unlink()
         except OSError:
             pass
+        folder = _ledger_old_dir(code_id)
+        if folder is not None and folder.is_dir():
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 def balance_entry(kind: str, amount: float, after, note: str = "", at: int | None = None) -> dict:
@@ -2904,6 +3040,7 @@ html.loading .ldpill{display:flex}
 .bal b{color:var(--pri)}.bal.low b{color:var(--bad)}.fre b{color:var(--pri)}
 .frg{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:12px}.frg .opt{min-height:56px;padding:8px 12px}
 .frh{margin-top:12px;font-size:12.5px}
+.owg{margin-top:12px}.owa{font-size:11.5px;font-weight:400;color:var(--mut)}
 .led{grid-column:1/-1;margin-top:8px;font-size:13px}.led summary{cursor:pointer;color:var(--mut);min-height:32px;display:flex;align-items:center}
 .lel{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:6px;max-height:440px;overflow:auto;overscroll-behavior:contain}
 .lel li{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:2px 10px;padding:8px 10px;border-radius:10px;background:var(--soft)}
@@ -3135,7 +3272,7 @@ main{padding-bottom:56px}
 <details class="card prc setg" id="setg"><summary><span class="prc-h">{{ic('sliders')}}<b>الإعدادات</b></span><span class="prc-s"><span>الأسعار</span><span>الدفع</span><span>سرعة التنفيذ</span><span>الأجهزة</span><span>البرومبت</span></span>{{ic('chev')}}</summary>
 <div class="setb">
 <details class="card prc" id="pz-card"><summary><span class="prc-h">{{ic('key')}}<b>أسعار الخدمات</b></span><span class="prc-s">{% for k in ['comment', 'like', 'repost', 'bookmark'] %}<span>{{pn[k]}} <bdi dir="ltr">${{ '%g'|format(prices[k]) }}</bdi></span>{% endfor %}<span>حساب جديد <bdi dir="ltr">${{ '%g'|format(welcome) }}</bdi></span></span>{{ic('chev')}}</summary>
-<form method="post" action="/{{admin}}/prices" data-toast="تم حفظ الأسعار"><p class="mut">سعر كل خدمة ناجحة بالدولار، و0 للمجانية. «آجل»: تُجمع التكلفة. «مسبق»: تُخصم من الرصيد، ولا تبدأ مهمة إن لم يكفِ لأرخص خدماتها؛ والمهمة التي بدأت تكمل إلى آخرها ولو نفد الرصيد في نصها (يصير بالسالب، وتسدّه الشحنة التالية). السعر الجديد يُطبَّق من الآن، وما حُسب قبله يبقى. ولتجعل خدمة مجانية لمستخدم بعينه: خياراته ← «خدمات مجانية».</p>
+<form method="post" action="/{{admin}}/prices" data-toast="تم حفظ الأسعار"><p class="mut">سعر كل خدمة ناجحة بالدولار، و0 للمجانية. «آجل»: تُجمع التكلفة. «مسبق»: تُخصم من الرصيد، ولا تبدأ مهمة إن لم يكفِ لأرخص خدماتها؛ والمهمة التي بدأت تكمل إلى آخرها ولو نفد الرصيد في نصها (يصير بالسالب، وتسدّه الشحنة التالية). السعر الجديد يُطبَّق من الآن، وما حُسب قبله يبقى. ولتجعل خدمة مجانية لمستخدم بعينه: خياراته ← «خدمات مجانية»، ولسعر غير هذا لمستخدم بعينه: خياراته ← «سعر خاص».</p>
 <div class="prg">{% for k in ['comment', 'like', 'repost', 'bookmark'] %}<label class="prf"><span>{{pn[k]}}</span><input class="fs" name="{{k}}" dir="ltr" inputmode="decimal" autocomplete="off" value="{{ '%g'|format(prices[k]) }}"></label>{% endfor %}</div>
 <label class="prf prw"><span>رصيد الحساب الجديد</span><input class="fs" name="welcome" dir="ltr" inputmode="decimal" autocomplete="off" value="{{ '%g'|format(welcome) }}"></label>
 <p class="mut prh">يُضاف تلقائيًا لكل من ينشئ حسابًا جديدًا في التطبيق، مرة واحدة لكل جوال. و0 يوقفه.</p>
@@ -3214,19 +3351,19 @@ if(j.ok){show(j.comment,false,'\u2066'+j.chars+' / '+j.limit+'\u2069 حرف',j.t
 {% endif %}
 
 {% macro ucard(c) %}{% set hue = (c.id[:2]|int(0,16)) * 360 // 256 %}
-<article class="u{{ '' if c.active else ' off' }}" data-id="{{c.id}}" data-s="{{ 'on' if c.active else 'off' }}" data-name="{{c.label}}" data-code="{{c.code}}" data-bound="{{ '1' if c.device_count else '' }}" data-pay="{{c.pay}}" data-bal="{{ usd(c.balance) }}" data-free="{{ c.free|join(',') }}" data-acct="{{c.account_user}}" data-n="{{c.usage.total}}" data-x="{{ c.acts.repost + c.acts.like + c.acts.bookmark }}" data-seen="{{c.active_at}}" data-q="{{ (c.label ~ ' ' ~ c.code ~ ' ' ~ c.code|replace('-','') ~ ' ' ~ c.usage.accounts|map(attribute='name')|join(' '))|lower }}">
+<article class="u{{ '' if c.active else ' off' }}" data-id="{{c.id}}" data-s="{{ 'on' if c.active else 'off' }}" data-name="{{c.label}}" data-code="{{c.code}}" data-bound="{{ '1' if c.device_count else '' }}" data-pay="{{c.pay}}" data-bal="{{ usd(c.balance) }}" data-free="{{ c.free|join(',') }}" data-own="{% for k, v in c.own.items() %}{{k}}:{{ '%g'|format(v) }}{% if not loop.last %},{% endif %}{% endfor %}" data-acct="{{c.account_user}}" data-n="{{c.usage.total}}" data-x="{{ c.acts.repost + c.acts.like + c.acts.bookmark }}" data-seen="{{c.active_at}}" data-q="{{ (c.label ~ ' ' ~ c.code ~ ' ' ~ c.code|replace('-','') ~ ' ' ~ c.usage.accounts|map(attribute='name')|join(' '))|lower }}">
 <div class="who" role="button" tabindex="0" aria-expanded="false"><div class="av" style="--h:{{hue}}" aria-hidden="true">{{ (c.label or '؟')[:1] }}</div>
 <div class="nm"><h3>{{ c.label or 'بدون اسم' }}{% if c.account_user %}<span class="tg">حساب</span>{% endif %}{% if c.pay == 'prepaid' %}<span class="tg pp">مسبق</span>{% endif %}</h3><p><span class="st" title="{{ 'يعمل' if c.active else 'موقوف' }}">{{ 'يعمل' if c.active else 'موقوف' }}</span><span class="ls" title="آخر نشاط">{{ic('clock')}}{{ c.active_text }}</span>{% if c.pay == 'prepaid' %}<span class="sb pp{{ ' low' if c.balance < 0.05 else '' }}">رصيد <b dir="ltr">{{ usd(c.balance) }}</b></span>{% elif c.usage.cost %}<span class="sb">آجل <b dir="ltr">${{ '%.2f'|format(c.usage.cost) }}</b></span>{% endif %}</p></div>{{ic('chev')}}</div>
 <button type="button" class="ib ibm" data-more aria-label="خيارات {{ c.label or 'المستخدم' }}">{{ic('more')}}</button>
 <form method="post" action="/{{admin}}/code/toggle" data-toast="{{ 'تم إيقاف الرمز' if c.active else 'تم تشغيل الرمز' }}"><input type="hidden" name="id" value="{{c.id}}"><button class="sw{{ ' on' if c.active else '' }}" role="switch" aria-checked="{{ 'true' if c.active else 'false' }}" aria-label="رمز {{ c.label or 'بدون اسم' }} يعمل"><i></i></button></form>
 <div class="ub">
 <div class="cr"><button type="button" class="code" data-copy="{{c.code}}" aria-label="نسخ الرمز {{c.code}}"><bdi>{{c.code}}</bdi>{{ic('copy')}}</button></div>
-{% set facts %}{% if c.pay == 'prepaid' %}<span class="bal{{ ' low' if c.balance < 0.05 else '' }}" title="الرصيد المسبق">رصيد <b dir="ltr">{{ usd(c.balance) }}</b></span>{% endif %}{% if c.free %}<span class="fre" title="خدمات مجانية لهذا المستخدم">مجاني <b>{% for k in c.free %}{{ svc[k] }}{% if not loop.last %} · {% endif %}{% endfor %}</b></span>{% endif %}<span><b>{{ '{:,}'.format(c.usage.total) }}</b> تعليق</span><span title="التكلفة التقديرية"><b>${{ '%.2f'|format(c.usage.cost) }}</b></span><span class="dev{{ ' on' if c.device_count else '' }}">{{ic('phone')}}{{c.devices_text}}</span>{% endset %}
+{% set facts %}{% if c.pay == 'prepaid' %}<span class="bal{{ ' low' if c.balance < 0.05 else '' }}" title="الرصيد المسبق">رصيد <b dir="ltr">{{ usd(c.balance) }}</b></span>{% endif %}{% if c.free %}<span class="fre" title="خدمات مجانية لهذا المستخدم">مجاني <b>{% for k in c.free %}{{ svc[k] }}{% if not loop.last %} · {% endif %}{% endfor %}</b></span>{% endif %}{% if c.own %}<span class="fre" title="سعر خاص لهذا المستخدم بدل السعر العام">سعر خاص <b>{% for k, v in c.own.items() %}{{ svc[k] }} <bdi dir="ltr">${{ '%g'|format(v) }}</bdi>{% if not loop.last %} · {% endif %}{% endfor %}</b></span>{% endif %}<span><b>{{ '{:,}'.format(c.usage.total) }}</b> تعليق</span><span title="التكلفة التقديرية"><b>${{ '%.2f'|format(c.usage.cost) }}</b></span><span class="dev{{ ' on' if c.device_count else '' }}">{{ic('phone')}}{{c.devices_text}}</span>{% endset %}
 {% if c.usage.accounts %}<details class="acc"><summary class="facts" title="التعليقات حسب حساب X">{{facts}}{{ic('chev')}}</summary>
 <p class="alh">حسابات X ({{c.usage.accounts|length}})</p><ul class="al">
 {% for a in c.usage.accounts %}<li><b><bdi>{{ ('@' ~ a.name) if a.name else ('#' ~ a.id[:8]) }}</bdi></b><span>{{ '{:,}'.format(a.n) }} تعليق</span><span>${{ '%.2f'|format(a.cost) }}</span><div class="pg"><i style="width:{{ ((a.n * 100 / c.usage.total)|round|int) if c.usage.total else 0 }}%"></i></div></li>{% endfor %}
 </ul></details>{% else %}<div class="facts">{{facts}}</div>{% endif %}
-<details class="led" data-led="/{{admin}}/ledger/{{c.id}}"><summary>سجل الرصيد</summary><ul class="lel"></ul><p class="lew mut" hidden></p><div class="lea"><button type="button" class="btn sm ghost" data-ledmore hidden>المزيد</button><a class="btn sm ghost" href="/{{admin}}/ledger-csv/{{c.id}}">تنزيل CSV</a></div></details>
+<details class="led" data-led="/{{admin}}/ledger/{{c.id}}"><summary>سجل الرصيد</summary><ul class="lel"></ul><p class="lew mut" hidden></p><div class="lea"><button type="button" class="btn sm ghost" data-ledmore hidden>المزيد</button><a class="btn sm ghost" href="/{{admin}}/ledger-csv/{{c.id}}">تنزيل السجل كاملًا</a></div></details>
 {% if c.acts.at %}<div class="ax" role="group" aria-label="التنفيذ في تطبيق {{ c.label or 'المستخدم' }}">
 <div><b>{{ '{:,}'.format(c.acts.repost) }}</b><span>الرتويت</span></div>
 <div><b>{{ '{:,}'.format(c.acts.like) }}</b><span>الإعجاب</span></div>
@@ -3513,6 +3650,7 @@ f.addEventListener('change',sync);sync()})();</script>{% endif %}
 <form id="sh-pay" method="post" action="/{{admin}}/code/pay" data-toast="تم تغيير نوع الدفع"><input type="hidden" name="id"><input type="hidden" name="pay" value="prepaid"><button>{{ic('key')}}<span id="sh-pay-t">تحويل إلى دفع مسبق</span></button></form>
 <button type="button" id="sh-bal">{{ic('plus')}}<span>إضافة رصيد<small>تجريبي أو شحن، ويُخصم حسب أسعار الخدمات</small></span></button>
 <button type="button" id="sh-free">{{ic('gift')}}<span>خدمات مجانية<small id="sh-free-t">اختر ما يكون مجانيًا لهذا المستخدم وحده</small></span></button>
+<button type="button" id="sh-own">{{ic('sliders')}}<span>سعر خاص<small id="sh-own-t">سعر لهذا المستخدم وحده بدل السعر العام</small></span></button>
 <button type="button" id="sh-pw">{{ic('lock')}}<span>تعيين كلمة سر جديدة<small>لصاحب حساب نسي كلمة سره</small></span></button>
 <form id="sh-reset" method="post" action="/{{admin}}/code/reset-cost" data-title="تصفير التكلفة؟" data-confirm="سيُصفَّر عدّاد التعليقات والتكلفة لهذا المستخدم فقط، ويبقى محسوبًا في «منذ البداية» أعلى الصفحة." data-yes="تصفير التكلفة" data-kind="danger" data-toast="تم تصفير التكلفة"><input type="hidden" name="id"><button>{{ic('reset')}}تصفير التكلفة</button></form>
 <hr>
@@ -3539,6 +3677,10 @@ f.addEventListener('change',sync);sync()})();</script>{% endif %}
 <dialog id="fre" class="ask" aria-labelledby="fre-t"><form class="dg" method="post" action="/{{admin}}/code/free" data-toast="تم حفظ الخدمات المجانية"><input type="hidden" name="id"><h3 id="fre-t">خدمات مجانية</h3><p class="mut" id="fre-for"></p>
 <div class="frg">{% for k in ['repost', 'like', 'bookmark', 'comment'] %}<label class="opt"><input type="checkbox" name="{{k}}" value="1"><span><b>{{svc[k]}}</b><small>{% if prices[k] > 0 %}سعرها للباقين <bdi dir="ltr">${{ '%g'|format(prices[k]) }}</bdi>{% else %}مجانية للجميع الآن{% endif %}</small></span><span class="ck">{{ic('check')}}</span></label>{% endfor %}</div>
 <p class="mut frh">لا يُخصم ثمنها من رصيده ولا تُحسب في تكلفته، وتبدأ مهمة بها وحدها ولو كان رصيده صفرًا. ما حُسب قبل ذلك يبقى كما هو.</p>
+<div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button class="btn">حفظ</button></div></form></dialog>
+<dialog id="own" class="ask" aria-labelledby="own-t"><form class="dg" method="post" action="/{{admin}}/code/prices" data-toast="تم حفظ السعر الخاص"><input type="hidden" name="id"><h3 id="own-t">سعر خاص</h3><p class="mut" id="own-for"></p>
+<div class="prg owg">{% for k in ['comment', 'like', 'repost', 'bookmark'] %}<label class="prf"><span>{{svc[k]}} <small class="owa">العام <bdi dir="ltr">${{ '%g'|format(prices[k]) }}</bdi></small></span><input class="fs" name="{{k}}" dir="ltr" inputmode="decimal" autocomplete="off"></label>{% endfor %}</div>
+<p class="mut frh">اتركه فارغًا ليدفع السعر العام، و0 يجعلها مجانية له. يبقى سعره هذا ولو غيّرت السعر العام، ويُطبَّق من الآن؛ ما حُسب قبله يبقى كما هو.</p>
 <div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button class="btn">حفظ</button></div></form></dialog>
 <dialog id="pwd" class="ask" aria-labelledby="pwd-t"><form class="dg" method="post" action="/{{admin}}/code/password" data-toast="تم تعيين كلمة السر"><input type="hidden" name="id"><h3 id="pwd-t">كلمة سر جديدة</h3><p class="mut" id="pwd-for"></p>
 <label class="l" for="pwd-p">كلمة السر الجديدة <small>(6 أحرف على الأقل)</small></label><input id="pwd-p" class="fs" name="password" dir="ltr" minlength="6" maxlength="128" autocomplete="new-password" required>
@@ -3693,7 +3835,7 @@ sort();filter();
 (take('open')||'').split(',').forEach(function(id){var u=id&&$('.u[data-id="'+id+'"]');if(u)setOpen(u,true)});
 (take('setg')||'').split(',').forEach(function(id){var d=id&&D.getElementById(id);if(d)d.open=true});
 var y=take('y');if(y)window.scrollTo(0,+y);
-var note=take('toast');if(note)toast(note);
+var note=take('toast');if(note&&!$('.note.fl-bad[role=status]'))toast(note);
 
 /* copy and share */
 function copy(v,el){
@@ -3724,11 +3866,16 @@ var pre=d.pay==='prepaid';$('input[name=pay]',$('#sh-pay')).value=pre?'later':'p
 $('#sh-pay-t').innerHTML=pre?'تحويل إلى «آجل»<small>تُحسب التكلفة ويدفعها لاحقًا، ولا يُخصم من الرصيد</small>':'تحويل إلى «دفع مسبق»<small>لا تبدأ مهمة بخدمات مدفوعة بلا رصيد (الرصيد ⁦'+(d.bal||'$0.00')+'⁩)</small>';
 $('#sh-pw').hidden=!d.acct;
 $('#sh-free-t').textContent=d.free?'مجاني له الآن: '+d.free.split(',').map(function(k){return SV[k]||k}).join('، '):'اختر ما يكون مجانيًا لهذا المستخدم وحده';
+var own=ownOf(u);$('#sh-own-t').textContent=Object.keys(own).length?'سعره الآن: '+Object.keys(own).map(function(k){return (SV[k]||k)+' \u2066$'+own[k]+'\u2069'}).join('، '):'سعر لهذا المستخدم وحده بدل السعر العام';
 sheet.showModal()}
 var SV={repost:'الرتويت',like:'الإعجاب',bookmark:'المرجعية',comment:'التعليق'};
 $('#sh-free').onclick=function(){sheet.close();var g=$('#fre'),on=(cur.dataset.free||'').split(',');$('input[name=id]',g).value=cur.dataset.id;
 $$('input[type=checkbox]',g).forEach(function(i){i.checked=on.indexOf(i.name)>=0});
 $('#fre-for').textContent='لـ '+(cur.dataset.name||'هذا المستخدم')+' وحده، مهما كانت «أسعار الخدمات». اختر ما يكون مجانيًا له:';g.showModal()};
+function ownOf(u){var o={};(u.dataset.own||'').split(',').forEach(function(p){p=p.split(':');if(p[1])o[p[0]]=p[1]});return o}
+$('#sh-own').onclick=function(){sheet.close();var g=$('#own'),own=ownOf(cur),free=(cur.dataset.free||'').split(',');$('input[name=id]',g).value=cur.dataset.id;
+$$('input.fs',g).forEach(function(i){i.value=own[i.name]||'';i.placeholder=free.indexOf(i.name)>=0?'مجانية له':'السعر العام'});
+$('#own-for').textContent='لـ '+(cur.dataset.name||'هذا المستخدم')+' وحده، بدل «أسعار الخدمات»:';g.showModal()};
 $('#sh-bal').onclick=function(){sheet.close();var g=$('#bal');$('input[name=id]',g).value=cur.dataset.id;
 $('#bal-now').textContent=(cur.dataset.name||'المستخدم')+' · الرصيد الآن ⁦'+(cur.dataset.bal||'$0.00')+'⁩'+(cur.dataset.pay==='prepaid'?'':' (هذا المستخدم «آجل»؛ حوّله إلى «مسبق» ليُستخدم رصيده)');
 var a=$('#bal-a');a.value='';$('#bal-n').value='';g.showModal();a.focus()};
@@ -3777,7 +3924,7 @@ li.appendChild(b);li.appendChild(am);li.appendChild(s);if(e.comment){var q=D.cre
 function ledLoad(d,more){if(!d||d._busy)return;var u=$('.lel',d),m=$('[data-ledmore]',d),w=$('.lew',d);d._busy=1;m.classList.add('busy');
 fetch(d.dataset.led+(more&&d._next?'?before='+encodeURIComponent(d._next):''),{credentials:'same-origin',cache:'no-store'}).then(function(r){if(r.status===401){location.reload();throw 0}return r.json()}).then(function(j){
 if(!more)u.textContent='';(j.items||[]).forEach(function(e){u.appendChild(ledRow(e))});d._next=j.next||'';d.dataset.done='1';m.hidden=!j.more;
-w.hidden=!!u.firstChild;w.textContent='لا حركات في الرصيد بعد.'}).catch(function(x){if(x!==0){w.hidden=false;w.textContent='تعذّر التحميل. أغلقه وافتحه للمحاولة مرة أخرى.'}}).then(function(){d._busy=0;m.classList.remove('busy')})}
+w.hidden=!!u.firstChild&&(j.more||!j.older);w.textContent=u.firstChild?'هذه أحدث 3000 حركة. الأقدم محفوظ كله في «تنزيل السجل كاملًا».':'لا حركات في الرصيد بعد.'}).catch(function(x){if(x!==0){w.hidden=false;w.textContent='تعذّر التحميل. أغلقه وافتحه للمحاولة مرة أخرى.'}}).then(function(){d._busy=0;m.classList.remove('busy')})}
 D.addEventListener('toggle',function(e){var d=e.target;if(d.open&&d.dataset&&d.dataset.led&&!d.dataset.done)ledLoad(d,false)},true);
 D.addEventListener('click',function(e){var b=e.target.closest('[data-ledmore]');if(b)ledLoad(b.closest('details'),true)});
 D.addEventListener('click',function(e){var b=e.target.closest('[data-fcopy]');if(!b)return;
@@ -3863,6 +4010,7 @@ def dashboard():
         r["pay"] = pay_of(r)
         r["balance"] = balance_of(r)
         r["free"] = free_of(r)
+        r["own"] = custom_prices_of(r)
         r["account_user"] = str((r.get("account") or {}).get("user") or "")
         r.pop("ledger", None)                        # («سجل الرصيد» loads when opened on the card)
         r.pop("account", None)                       # (no password hash goes into the page)
@@ -4055,8 +4203,12 @@ def backup_restore():
     if not upload:
         flash("bad", "اختر ملف النسخة الاحتياطية.")
         return redirect(f"/{ADMIN}")
+    blob = upload.read(BACKUP_MAX + 1)
+    if len(blob) > BACKUP_MAX:
+        flash("bad", "ملف النسخة أكبر من 512MB، فلا يُستعاد من اللوحة. لم يتغيّر شيء.")
+        return redirect(f"/{ADMIN}")
     try:
-        restored = backup_unpack(upload.read(64 * 1024 * 1024), password)
+        restored = backup_unpack(blob, password)
     except ValueError as exc:
         flash("bad", str(exc))
         return redirect(f"/{ADMIN}")
@@ -4079,6 +4231,11 @@ def backup_restore():
                 LEDGER_DIR.mkdir(parents=True, exist_ok=True)
                 os.chmod(LEDGER_DIR, 0o700)
                 target, content = LEDGER_DIR / name[len("ledger/"):-len(".gz")], gzip.decompress(content)
+            elif BACKUP_LEDGER_OLD.fullmatch(name):    # (an archived part: as it is, compressed)
+                target = LEDGER_DIR / name[len("ledger/"):]
+                for place in (LEDGER_DIR, LEDGER_OLD_DIR, target.parent):
+                    place.mkdir(parents=True, exist_ok=True)
+                    os.chmod(place, 0o700)
             else:
                 target = DATA_DIR / name
             temporary = target.with_name(target.name + ".restore")
@@ -4711,6 +4868,61 @@ def code_free():
             row["free"] = chosen
         else:
             row.pop("free", None)
+        own = {name: value for name, value in custom_prices_of(row).items() if name not in chosen}
+        if own:                                      # (a service made free has no «سعر خاص» left: freed again, the
+            row["prices"] = own                      # user pays the general price)
+        else:
+            row.pop("prices", None)
+        save_codes(codes)
+    return redirect(f"/{ADMIN}")
+
+
+@app.post(f"/{ADMIN}/code/prices")
+def code_prices():
+    """«سعر خاص» for one user: a price per service in place of the general one, from now on (what was counted stays).
+    Empty: the general price again; 0: free for them (as in «خدمات مجانية»)."""
+    if not logged_in():
+        return redirect(f"/{ADMIN}")
+    code_id = request.form.get("id")
+    typed = {}
+    for name in SERVICES:
+        raw = request.form.get(name)
+        if raw is None:
+            continue                                 # (a form without the field leaves it as it is)
+        if not raw.strip():
+            typed[name] = None
+            continue
+        value = form_dollars(raw)
+        if not 0 <= value <= 100:
+            flash("bad", "اكتب السعر الخاص رقمًا بالدولار من 0 إلى 100، مثل 0.008، أو اتركه فارغًا ليدفع السعر العام. لم يتغيّر شيء.")
+            return redirect(f"/{ADMIN}")
+        typed[name] = round(value, 4)
+    with LOCK:
+        codes = load_codes()
+        row = next((item for item in codes if item.get("id") == code_id), None)
+        if row is None:
+            flash("bad", "المستخدم غير موجود.")
+            return redirect(f"/{ADMIN}")
+        own, free = custom_prices_of(row), free_of(row)
+        for name, value in typed.items():
+            own.pop(name, None)
+            if value is None:
+                continue                             # (empty: the general price, or free as it was)
+            if value > 0:
+                own[name] = value
+                free = [item for item in free if item != name]
+            elif name not in free:
+                free.append(name)
+        own = {name: own[name] for name in SERVICES if name in own}
+        free = [name for name in SERVICES if name in free]
+        if own:
+            row["prices"] = own
+        else:
+            row.pop("prices", None)
+        if free:
+            row["free"] = free
+        else:
+            row.pop("free", None)
         save_codes(codes)
     return redirect(f"/{ADMIN}")
 
@@ -5054,30 +5266,35 @@ LEDGER_WORDS = {"like": "إعجاب", "repost": "إعادة نشر", "bookmark":
 
 @app.get(f"/{ADMIN}/ledger-csv/<code_id>")
 def ledger_csv(code_id: str):
-    """All of one user's «سجل الرصيد» as a spreadsheet (CSV, opens in Excel), oldest first."""
+    """All of one user's «سجل الرصيد» since the beginning (the archived lines too) as a spreadsheet (CSV, opens in
+    Excel), oldest first, sent as it is read."""
     if not logged_in():
         return redirect(f"/{ADMIN}")
     row = next((item for item in load_codes() if item.get("id") == code_id), None)
     if row is None:
         return "المستخدم غير موجود.", 404
-    out = io.StringIO()
-    sheet = csv.writer(out)
-    sheet.writerow(["التاريخ (UTC)", "النوع", "المبلغ", "الرصيد بعده", "حساب X", "رابط التغريدة", "التعليق", "ملاحظة"])
-
     def text(value) -> str:                         # (a cell a spreadsheet would read as a formula stays text)
         value = str(value or "")
         return "'" + value if value[:1] in ("=", "+", "-", "@", "\t", "\r") else value
 
-    for entry in ledger_all(code_id):
-        kind = entry.get("action") if entry.get("kind") == "service" else entry.get("kind")
-        sheet.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(int(entry.get("at") or 0))),
-                        LEDGER_WORDS.get(str(kind), str(kind)) + (f" ×{entry['count']}" if int(entry.get("count") or 1) > 1 else ""),
-                        f"{float(entry.get('amount') or 0):.4f}".rstrip("0").rstrip("."),
-                        "" if entry.get("after") is None else f"{float(entry['after']):.4f}".rstrip("0").rstrip("."),
-                        text(entry.get("account")), text(entry.get("url")), text(entry.get("comment")),
-                        text(entry.get("note") or ("آجل" if entry.get("pay") == PAY_LATER else ""))])
+    def one(cells: list) -> str:
+        out = io.StringIO()
+        csv.writer(out).writerow(cells)
+        return out.getvalue()
+
+    def sheet():
+        yield "﻿" + one(["التاريخ (UTC)", "النوع", "المبلغ", "الرصيد بعده", "حساب X", "رابط التغريدة", "التعليق", "ملاحظة"])
+        for entry in ledger_everything(code_id):
+            kind = entry.get("action") if entry.get("kind") == "service" else entry.get("kind")
+            yield one([time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(int(entry.get("at") or 0))),
+                       LEDGER_WORDS.get(str(kind), str(kind)) + (f" ×{entry['count']}" if int(entry.get("count") or 1) > 1 else ""),
+                       f"{float(entry.get('amount') or 0):.4f}".rstrip("0").rstrip("."),
+                       "" if entry.get("after") is None else f"{float(entry['after']):.4f}".rstrip("0").rstrip("."),
+                       text(entry.get("account")), text(entry.get("url")), text(entry.get("comment")),
+                       text(entry.get("note") or ("آجل" if entry.get("pay") == PAY_LATER else ""))])
+
     name = re.sub(r"[^\w.-]", "_", str(row.get("label") or row.get("code") or code_id))[:40] or "user"
-    return app.response_class("﻿" + out.getvalue(), mimetype="text/csv; charset=utf-8",
+    return app.response_class(sheet(), mimetype="text/csv; charset=utf-8",
                               headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote('سجل-الرصيد-' + name + '.csv')}",
                                        "Cache-Control": "no-store"})
 

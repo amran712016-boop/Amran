@@ -7562,6 +7562,8 @@ def pace_update(answer) -> None:
             _pace[key] = (low, high)
     if isinstance(pace.get("in_page_on"), bool):  # («الفتح السريع» on or off, from the panel)
         _pace["in_page_on"] = pace["in_page_on"]
+    if isinstance(pace.get("via_home"), bool):    # («عبر الصفحة الرئيسية» on or off, from the panel)
+        _pace["via_home"] = pace["via_home"]
     try:                                        # (how many tweets inside the page before a full load: whole numbers)
         low, high = (int(float(value)) for value in pace.get("in_page"))
         if 1 <= low <= high <= IN_PAGE_FULL_MOST:
@@ -8070,6 +8072,8 @@ def _execute_comment_actions(page, items: list[dict], task_actions: list[str], a
             page, index = x_limit_pause(limited, results, starts, back, index, should_stop, on_progress, on_snapshot, total, page)
             refused.fresh()
             continue
+        if index + 1 < total:
+            in_page_rest(page)                      # («عبر الرئيسية»: back to X's home until the next tweet)
         page.wait_for_timeout(600)
     return results
 
@@ -10789,12 +10793,13 @@ _in_page: dict[int, dict] = {}              # id(page) -> {"since_full", "full_a
 MOVE_IN_PAGE_JS = r"""
 ({path, statusId}) => {
   if (!/(^|\.)(x|twitter)\.com$/.test(location.hostname)) return "elsewhere";
-  if (!/\/status\/\d+/.test(location.pathname)) return "not-on-a-tweet";
+  const home = location.pathname === "/home";          // («عبر الرئيسية»: from X's home, its timeline maybe still empty)
+  if (!home && !/\/status\/\d+/.test(location.pathname)) return "not-on-a-tweet";
   if (location.pathname.includes("/status/" + statusId)) return "same";
   if (document.querySelector('[role="dialog"], [data-testid="sheetDialog"]')) return "dialog";
   const articles = [...document.querySelectorAll('article[data-testid="tweet"]')];
-  if (!articles.length) return "no-tweet";
-  window.__ggBefore = new WeakSet(articles);          // the tweet before (and its replies): none may be pressed
+  if (!articles.length && !home) return "no-tweet";
+  window.__ggBefore = new WeakSet(articles);          // the page before (a tweet, its replies, or home's): none pressed
   const state = {key: Math.random().toString(36).slice(2, 8), state: undefined, usr: null,
                  idx: history.state && typeof history.state.idx === "number" ? history.state.idx + 1 : 0};
   history.pushState(state, "", path);
@@ -10815,7 +10820,9 @@ MOVED_STATE_JS = r"""
 
 
 def move_in_page(page, status_id: str, canonical: str) -> bool:
-    """Start opening this tweet inside the page now on X (True), or say it is to be loaded in full (False)."""
+    """Start opening this tweet inside the page now on X (True), or say it is to be loaded in full (False). With
+    «عبر الرئيسية», from X's home: the page goes there first (if not there already) and on only once the tweet before
+    has left it."""
     if not in_page_moves_on(page) or not status_id:
         return False
     state = _in_page_state(page)
@@ -10823,10 +10830,82 @@ def move_in_page(page, status_id: str, canonical: str) -> bool:
         return False                                # (in full; once loaded, the count starts again)
     path = canonical if re.fullmatch(r"/[A-Za-z0-9_]{1,15}/status/\d{6,25}", canonical or "") \
         else f"/i/web/status/{status_id}"
+    if via_home_on() and not go_home_in_page(page):
+        in_page_moved(page, False)                  # (a miss: two in a row and the task loads each tweet in full)
+        trace_click("عبر الرئيسية: لم تكتمل العودة إلى الصفحة الرئيسية، فتُحمَّل التغريدة كاملة")
+        return False
     try:
         return page.evaluate(MOVE_IN_PAGE_JS, {"path": path, "statusId": status_id}) == "ok"
     except Exception:
         return False
+
+
+# «عبر الصفحة الرئيسية»: between two tweets opened inside the page, X's page goes back to its home first (as a person
+# goes back to their timeline), then to the next tweet, both inside X's page with no full load. The next tweet is
+# opened only once everything of the tweet before (it, its replies, its reply box) has left the page, so nothing of
+# it is left to be read or pressed. After each tweet, while another is to come inside the page, the page goes home at
+# once and waits there (in_page_rest). When home does not come in time, the next tweet is loaded in full, as before
+# (a miss: two in a row and the task loads each tweet in full). On unless the panel's «عبر الصفحة الرئيسية» is off.
+IN_PAGE_VIA_HOME = True
+HOME_LEFT_SECONDS = 4
+
+GO_HOME_JS = r"""
+() => {
+  if (!/(^|\.)(x|twitter)\.com$/.test(location.hostname)) return "elsewhere";
+  if (location.pathname === "/home") return "home";
+  if (document.querySelector('[role="dialog"], [data-testid="sheetDialog"]')) return "dialog";
+  window.__ggBefore = new WeakSet(document.querySelectorAll('article[data-testid="tweet"]'));   // (the tweet before)
+  const state = {key: Math.random().toString(36).slice(2, 8), state: undefined, usr: null,
+                 idx: history.state && typeof history.state.idx === "number" ? history.state.idx + 1 : 0};
+  history.pushState(state, "", "/home");
+  window.dispatchEvent(new PopStateEvent("popstate", {state}));
+  return "ok";
+}
+"""
+
+AT_HOME_JS = r"""
+() => {
+  if (location.pathname !== "/home") return "away";
+  const before = window.__ggBefore;
+  if (before && [...document.querySelectorAll('article[data-testid="tweet"]')].some((article) => before.has(article))) return "before";
+  return document.querySelector('[data-testid="primaryColumn"]') ? "home" : "wait";
+}
+"""
+
+
+def via_home_on() -> bool:
+    return bool(_pace.get("via_home", IN_PAGE_VIA_HOME))
+
+
+def go_home_in_page(page) -> bool:
+    """X's page to its home, inside the page: True once it is there with nothing of the tweet before left in it."""
+    try:
+        went = page.evaluate(GO_HOME_JS) or ""
+        if went not in ("ok", "home"):
+            return False
+        limit = time.monotonic() + HOME_LEFT_SECONDS
+        while True:
+            if (page.evaluate(AT_HOME_JS) or "") == "home":
+                return True
+            if time.monotonic() >= limit:
+                return False
+            page.wait_for_timeout(120)
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
+        return False                                # (the page changing under it: the next tweet in full)
+
+
+def in_page_rest(page) -> None:
+    """(After a tweet, another to come.) «عبر الرئيسية»: while the next one is to be opened inside the page, X's page
+    goes back to its home now and waits there."""
+    if page is None or not via_home_on() or not in_page_moves_on(page):
+        return
+    state = _in_page_state(page)
+    if state["off"] or state["since_full"] >= state["full_at"]:
+        return                                      # (the next one is loaded in full anyway)
+    if not go_home_in_page(page):
+        trace_click("عبر الرئيسية: لم تكتمل العودة إلى الصفحة الرئيسية بعد التغريدة")
 
 
 def _in_page_full_at(fast: bool = False) -> int:
@@ -11954,6 +12033,8 @@ def visit_and_apply(page, items: list[dict], task_actions: list[str], on_progres
         if back is not None:
             page, index = x_limit_pause(limited, results, starts, back, index, should_stop, on_progress, on_snapshot, total, page)
             refused.fresh()
+        elif index + 1 < total:
+            in_page_rest(page)                      # («عبر الرئيسية»: back to X's home until the next tweet)
     return results
 
 

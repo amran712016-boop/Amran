@@ -790,6 +790,7 @@ def load_pace() -> dict:
             low, high = int(low), int(high)
         out[key] = [low, high] if (1 if key == "in_page" else 0) <= low <= high <= PACE_LIMITS[key] else list(default)
     out["in_page_on"] = data.get("in_page_on") is True     # «الفتح السريع»: off unless turned on in the panel
+    out["via_home"] = data.get("via_home") is not False     # «عبر الصفحة الرئيسية»: on unless turned off
     return out
 
 
@@ -3615,6 +3616,7 @@ main{padding-bottom:56px}
 <symbol id="i-msg" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
 <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
 <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></symbol>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11 12 4l9 7"/><path d="M5.5 9.5V20h4.5v-5.5h4V20h4.5V9.5"/></symbol>
 <symbol id="i-gift" viewBox="0 0 24 24"><path d="M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></symbol>
 </defs></svg>
 
@@ -3683,7 +3685,7 @@ main{padding-bottom:56px}
 <button class="btn wide" style="margin-top:14px">حفظ</button></form>
 {% if pay.has_key %}<div class="row" style="display:flex;gap:8px;margin-top:10px"><form method="post" action="/{{admin}}/binance/test" style="flex:1"><button class="btn ghost wide">اختبار الاتصال</button></form>
 <form method="post" action="/{{admin}}/binance/forget" style="flex:1" data-title="حذف مفتاح Binance؟" data-confirm="يتوقف التحقق التلقائي، وتصلك طلبات الشحن في «رسائل العملاء»." data-yes="حذف" data-kind="danger" data-toast="حُذف المفتاح"><button class="btn ghost wide">حذف المفتاح</button></form></div>{% endif %}</details>
-<details class="card prc" id="pc-card"><summary><span class="prc-h">{{ic('sort')}}<b>سرعة التنفيذ</b></span><span class="prc-s"><span>كتابة التعليق <bdi dir="ltr">{{ '%g'|format(pace.typing[0]) }}–{{ '%g'|format(pace.typing[1]) }}</bdi> ث</span><span>بين الأزرار <bdi dir="ltr">{{ '%g'|format(pace.gap[0]) }}–{{ '%g'|format(pace.gap[1]) }}</bdi> ث</span><span>بعد التحميل <bdi dir="ltr">{{ '%g'|format(pace.settle[0]) }}–{{ '%g'|format(pace.settle[1]) }}</bdi> ث</span>{% if pace.in_page_on %}<span>فتح سريع <bdi dir="ltr">{{ pace.in_page[0] }}–{{ pace.in_page[1] }}</bdi> تغريدات</span>{% else %}<span>فتح سريع: متوقف</span>{% endif %}</span>{{ic('chev')}}</summary>
+<details class="card prc" id="pc-card"><summary><span class="prc-h">{{ic('sort')}}<b>سرعة التنفيذ</b></span><span class="prc-s"><span>كتابة التعليق <bdi dir="ltr">{{ '%g'|format(pace.typing[0]) }}–{{ '%g'|format(pace.typing[1]) }}</bdi> ث</span><span>بين الأزرار <bdi dir="ltr">{{ '%g'|format(pace.gap[0]) }}–{{ '%g'|format(pace.gap[1]) }}</bdi> ث</span><span>بعد التحميل <bdi dir="ltr">{{ '%g'|format(pace.settle[0]) }}–{{ '%g'|format(pace.settle[1]) }}</bdi> ث</span>{% if pace.in_page_on %}<span>فتح سريع <bdi dir="ltr">{{ pace.in_page[0] }}–{{ pace.in_page[1] }}</bdi> تغريدات{{ '، عبر الرئيسية' if pace.via_home else '' }}</span>{% else %}<span>فتح سريع: متوقف</span>{% endif %}</span>{{ic('chev')}}</summary>
 <form method="post" action="/{{admin}}/pace" data-toast="تم حفظ سرعة التنفيذ"><p class="mut">بالثواني، ويختار التطبيق كل مرة رقمًا عشوائيًا بين «من» و«إلى». تُطبَّق على كل المستخدمين من مهمتهم التالية.</p>
 <p class="l">مدة كتابة التعليق كله</p>
 <div class="prg"><label class="prf"><span>من</span><input class="fs" name="typing_from" dir="ltr" inputmode="decimal" autocomplete="off" value="{{ '%g'|format(pace.typing[0]) }}"></label><label class="prf"><span>إلى</span><input class="fs" name="typing_to" dir="ltr" inputmode="decimal" autocomplete="off" value="{{ '%g'|format(pace.typing[1]) }}"></label></div>
@@ -3693,6 +3695,7 @@ main{padding-bottom:56px}
 <div class="prg"><label class="prf"><span>من</span><input class="fs" name="settle_from" dir="ltr" inputmode="decimal" autocomplete="off" value="{{ '%g'|format(pace.settle[0]) }}"></label><label class="prf"><span>إلى</span><input class="fs" name="settle_to" dir="ltr" inputmode="decimal" autocomplete="off" value="{{ '%g'|format(pace.settle[1]) }}"></label></div>
 <input type="hidden" name="in_page_form" value="1">
 <label class="opt au"><input type="checkbox" name="in_page_on" value="1"{% if pace.in_page_on %} checked{% endif %}><span class="pi">{{ic('sort')}}</span><span><b>الفتح السريع للتغريدات</b><small>تُفتح التغريدة داخل صفحة X بدون تحميلها كاملة، بالعدد الذي تحدده تحت. متوقف: كل تغريدة تُحمَّل كاملة</small></span><span class="ck">{{ic('check')}}</span></label>
+<label class="opt au"><input type="checkbox" name="via_home" value="1"{% if pace.via_home %} checked{% endif %}><span class="pi">{{ic('home')}}</span><span><b>عبر الصفحة الرئيسية</b><small>مع الفتح السريع والتنفيذ السريع: بعد كل تغريدة تعود صفحة X إلى الرئيسية، ومنها تُفتح التالية (بدون تحميل كامل)، فلا يبقى في الصفحة شيء من التغريدة السابقة. متوقف: من تغريدة إلى تغريدة مباشرة</small></span><span class="ck">{{ic('check')}}</span></label>
 <p class="l">عدد التغريدات التي تُفتح بدون تحميل الصفحة كاملة <small>(مع الفتح السريع؛ عدد صحيح، وبعدها تُحمَّل التغريدة التالية كاملة)</small></p>
 <div class="prg"><label class="prf"><span>من</span><input class="fs" name="in_page_from" dir="ltr" inputmode="numeric" autocomplete="off" value="{{ pace.in_page[0] }}"></label><label class="prf"><span>إلى</span><input class="fs" name="in_page_to" dir="ltr" inputmode="numeric" autocomplete="off" value="{{ pace.in_page[1] }}"></label></div>
 <button class="btn wide" style="margin-top:14px">حفظ سرعة التنفيذ</button></form></details>
@@ -5370,12 +5373,14 @@ def pace_save():
             flash("bad", f"{name} حتى {PACE_LIMITS[key]:g} ثانية على الأكثر.")
             return redirect(f"/{ADMIN}")
         pace[key] = [round(low, 2), round(high, 2)]
-    if request.form.get("in_page_form"):                  # (a form with the switch: checked or not)
+    if request.form.get("in_page_form"):                  # (a form with the switches: checked or not)
         pace["in_page_on"] = request.form.get("in_page_on") == "1"
+        pace["via_home"] = request.form.get("via_home") == "1"
     write_private_json(PACE_PATH, {"version": 1, **pace})
     flash("ok", f"حُفظت سرعة التنفيذ: كتابة التعليق من {pace['typing'][0]:g} إلى {pace['typing'][1]:g} ثانية، وبين الأزرار من "
                 f"{pace['gap'][0]:g} إلى {pace['gap'][1]:g}، وبعد تحميل التغريدة من {pace['settle'][0]:g} إلى {pace['settle'][1]:g}، "
-                + (f"والفتح السريع مشغّل: تحميل الصفحة كاملة بعد {pace['in_page'][0]} إلى {pace['in_page'][1]} تغريدات. "
+                + (f"والفتح السريع مشغّل: تحميل الصفحة كاملة بعد {pace['in_page'][0]} إلى {pace['in_page'][1]} تغريدات"
+                   + ("، والتنقل عبر الصفحة الرئيسية. " if pace.get("via_home") else "، والتنقل من تغريدة إلى تغريدة مباشرة. ")
                    if pace.get("in_page_on") else "والفتح السريع متوقف: كل تغريدة تُحمَّل كاملة. ")
                 + "تُطبَّق على كل المستخدمين من مهمتهم التالية.")
     return redirect(f"/{ADMIN}")

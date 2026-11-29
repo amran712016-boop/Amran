@@ -6053,10 +6053,16 @@ X_REPLY_LIMITED = "رفض X الرد (تقييد مؤقت)"
 X_LIMIT_CODES = {88, 185, 226, 326, 344, 348}       # rate limit, daily limit, «looks automated», locked…
 X_ALREADY_CODES = {139, 327}                        # already liked / already reposted
 X_LIMIT_WORDS = re.compile(r"rate.?limit|over the .{0,16}limit|too many|automated|try again later|temporar", re.I)
+# A press X never answered (its request lost on the way: a weak or dropped connection; X's refusals always come as an
+# answer, read above) or that X's own servers failed (5xx): not a refusal. It neither counts towards the pause nor
+# turns its button off, and «إعادة المحاولة للفاشلة» redoes it. Told apart only once X's answers are seen in this run
+# (the page's requests are heard): before that, a button put back with no answer is still taken as X's refusal.
+X_NO_ANSWER = "تعذر الاتصال بـ X: لم يكتمل الطلب (ضعف الإنترنت)"
+_x_answers_seen = False
 
 
 def x_answer(request) -> str:
-    """"ok", "already", "limited", "error", or "" when the answer cannot be read."""
+    """"ok", "already", "limited", "error", "unreachable" (X's servers failed), or "" when there is no answer."""
     try:
         response = request.response()
     except Exception:
@@ -6079,7 +6085,9 @@ def x_answer(request) -> str:
             return "already"
         if codes & X_LIMIT_CODES or X_LIMIT_WORDS.search(words):
             return "limited"
-        return "error"
+        return "unreachable" if status >= 500 else "error"
+    if status >= 500:
+        return "unreachable"                          # (X's own servers failed: not a refusal)
     if status >= 400:
         return "error"
     return "ok" if 200 <= status < 300 or (isinstance(body, dict) and body.get("data")) else ""
@@ -6110,6 +6118,7 @@ class XAnswers:
 
     def answer(self, action: str, since: int) -> str:
         """X's answer to this action's request sent since `since`, or "" while none has come."""
+        global _x_answers_seen
         name = "/" + ACTION_REQUESTS.get(action, "-")
         for index in range(since, len(self.got)):
             request = self.got[index]
@@ -6117,6 +6126,7 @@ class XAnswers:
                 if index not in self.read:
                     self.read[index] = x_answer(request)
                 if self.read[index]:
+                    _x_answers_seen = True          # (X's answers are heard in this run: no answer means a lost one)
                     return self.read[index]
         return ""
 
@@ -6141,7 +6151,7 @@ def confirm_press(page, answers: XAnswers, since: int, action: str, status_id: s
     while True:
         said = answers.answer(action, since)
         if said:
-            return {"ok": "تم التنفيذ", "already": "تم التنفيذ", "limited": X_LIMITED}.get(said, X_ERROR)
+            return {"ok": "تم التنفيذ", "already": "تم التنفيذ", "limited": X_LIMITED, "unreachable": X_NO_ANSWER}.get(said, X_ERROR)
         row = (read_action_state(page, status_id, [action]) or {}).get(action) or {}
         now = time.monotonic()
         if row.get("on"):
@@ -6154,7 +6164,7 @@ def confirm_press(page, answers: XAnswers, since: int, action: str, status_id: s
             # them apart, so it is waited for; with none, the button once the page has settled.
             said = _answer_within(page, answers, action, since, TURNED_BACK_WAIT_SECONDS)
             if said:
-                outcome = {"ok": "تم التنفيذ", "already": "تم التنفيذ", "limited": X_LIMITED}.get(said, X_ERROR)
+                outcome = {"ok": "تم التنفيذ", "already": "تم التنفيذ", "limited": X_LIMITED, "unreachable": X_NO_ANSWER}.get(said, X_ERROR)
                 trace_click(f"{action} ظهر الزر غير مفعّل بعد النقر، وجواب X: {outcome}")
                 return outcome
             page.wait_for_timeout(1200)
@@ -6162,6 +6172,10 @@ def confirm_press(page, answers: XAnswers, since: int, action: str, status_id: s
             if row.get("on"):
                 trace_click(f"{action} عاد الزر مفعّلًا بعد اكتمال التحميل: تم التنفيذ")
                 return "تم التنفيذ"
+            if _x_answers_seen:
+                # (X answers every press it gets, refusals too: none came, so the request was lost on the way)
+                trace_click(f"{action} عاد الزر غير مفعّل ولم يصل أي جواب من X: انقطع الاتصال، ولا يُعد رفضًا")
+                return X_NO_ANSWER
             trace_click(f"{action} عاد الزر غير مفعّل بعد النقر: رفضه X")
             return X_UNDONE
         if now >= deadline:
@@ -8066,7 +8080,6 @@ def _execute_comment_actions(page, items: list[dict], task_actions: list[str], a
             on_snapshot(list(results))
         if on_progress:
             on_progress(index + 1, total, "act")
-        in_page_after(page, result["actions"])
         back = None if buttons_after(refused, limited, result["actions"]) else limited.seen(index, result["actions"])
         if back is not None:
             page, index = x_limit_pause(limited, results, starts, back, index, should_stop, on_progress, on_snapshot, total, page)
@@ -8743,10 +8756,9 @@ def _run_on_account_browser(auth_token: str, work):
                 return None
             if state["playwright"] is None:
                 state["playwright"] = sync_playwright().start()
-            refused = in_page_refused(state["page"])        # (X refused earlier in this task: still each in full)
             fast = in_page_is_fast(state["page"])           # (a «تنفيذ سريع» task stays one)
             state["context"], new_page = open_saved(state["playwright"])
-            in_page_fresh(new_page, refused, fast)
+            in_page_fresh(new_page, fast)
             state["page"] = new_page
             try:
                 new_page.goto("https://www.google.com/", wait_until="domcontentloaded", timeout=60_000)
@@ -10771,8 +10783,8 @@ def tweet_flags_from_api(data, status_id: str) -> dict | None:
 # full as before; two misses in a row and the task loads each tweet in full from then on (its next task tries again).
 # After IN_PAGE_FULL_EVERY tweets opened inside the page (a number between the two, picked anew each time) the next
 # one is loaded in full, as before: the page starts fresh again. Any tweet loaded in full starts the count again.
-# Once X refuses anything in a task (see in_page_after), every tweet after it is loaded in full, as before, until
-# the task ends, the browser closed and reopened for a pause included.
+# X refusing a press does not change how tweets are opened (it used to: every tweet in full after the first refusal,
+# which a weak connection, read as a refusal, made slow for the rest of the task).
 IN_PAGE_MOVES = False                        # off: every tweet, and every silent retry, is loaded in full
 # (unless the panel's «الفتح السريع للتغريدات» is on: given with each task's start, see in_page_moves_on)
 
@@ -10926,8 +10938,7 @@ def in_page_loaded(page) -> None:
 
 def in_page_go_fast(page) -> None:
     """«تنفيذ سريع»: this task's tweets are opened inside X's page, FAST_IN_PAGE_EVERY of them, then one loaded in
-    full (whatever the panel says for the others), to the end of the task: X refusing does not change it (see
-    in_page_after)."""
+    full (whatever the panel says for the others), to the end of the task."""
     state = _in_page_state(page)
     state["fast"] = True
     state["full_at"] = _in_page_full_at(True)
@@ -10938,35 +10949,12 @@ def in_page_is_fast(page) -> bool:
     return page is not None and bool((_in_page.get(id(page)) or {}).get("fast"))
 
 
-def in_page_fresh(page, refused: bool = False, fast: bool = False) -> None:
-    """A task starts on this page (a new one, or an account's page kept open from its last task): the in-page move
-    is tried again, whatever the task before found. refused: the browser was reopened inside a task X has refused
-    in already, so this page goes on loading each tweet in full."""
+def in_page_fresh(page, fast: bool = False) -> None:
+    """A task starts on this page (a new one, an account's page kept open from its last task, or the browser opened
+    again after a pause): the in-page move is tried again, whatever was found before."""
     _in_page.pop(id(page), None)
     if fast:
         in_page_go_fast(page)
-    if refused:
-        state = _in_page_state(page)
-        state["off"] = state["refused"] = True
-
-
-def in_page_refused(page) -> bool:
-    return page is not None and bool((_in_page.get(id(page)) or {}).get("refused"))
-
-
-def in_page_after(page, notes: dict) -> None:
-    """After each tweet. X refused something on it (a press it undid or refused, a reply it refused, its error
-    answer): from the next tweet on, each one is loaded in full, as before the in-page move, for the rest of the
-    task."""
-    said = [str(note) for note in (notes or {}).values()]
-    if not any(note in X_REFUSED_NOTES or note == X_ERROR for note in said):
-        return
-    state = _in_page_state(page)
-    if state.get("fast"):
-        return                                  # («تنفيذ سريع» goes on inside the page, refused or not)
-    if not state.get("refused"):
-        state["off"] = state["refused"] = True
-        trace_click("رفض X التفاعل: كل تغريدة تُحمَّل كاملة في باقي المهمة (الطريقة السابقة)")
 
 
 def in_page_moved(page, shown: bool) -> None:
@@ -10987,7 +10975,7 @@ def in_page_moved(page, shown: bool) -> None:
 # X's page. It goes on only once the tweet has left the page, and then only once it is there again drawn anew (none
 # of the page between still showing), so nothing is pressed on what was there before. When either does not come in
 # time, the tweet is loaded in full, as before; after two such misses in a task its retries are loaded in full. While
-# the task loads each tweet in full (X refused, or the move did not work), so do its retries.
+# the task loads each tweet in full (the move did not work), so do its retries.
 REOPEN_LEFT_SECONDS = 3
 
 REOPEN_LEAVE_JS = r"""
@@ -11484,37 +11472,46 @@ class TweetsKeptFailing(Exception):
         self.why = why
 
 
-# X refusing every press on two tweets in a row (a temporary restriction, or its error answer X_ERROR): the browser
-# is closed for 3.5 minutes, then the task goes back to the first of the two and goes on. Still refused: 1 minute,
-# then on again. Refused a third time in a row: the task stops. Once X lets presses through again, a later
-# restriction starts from 3.5 minutes.
+# X refusing every press on X_LIMIT_AFTER tweets in a row (a temporary restriction, or its error answer X_ERROR): the
+# browser is closed for 3.5 minutes, then the task goes back to the first of them and goes on. Still refused: 1 minute,
+# then on again. Refused a third time: the task stops. Once X lets presses through again, a later restriction starts
+# from 3.5 minutes. (A press lost with the connection, X_NO_ANSWER, is not a refusal: it counts neither way.)
 X_LIMIT_PAUSES = (210, 60)
+X_LIMIT_AFTER = 3
 X_REFUSED_NOTES = (X_LIMITED, X_UNDONE, X_REPLY_LIMITED, "الحساب وصل حد الردود مؤقتًا")
 
 
 class LimitedTweets:
     def __init__(self):
-        self.last: int | None = None
+        self.first: int | None = None           # the first of the tweets refused in a row so far
+        self.count = 0
         self.pauses = 0
 
+    def reset(self) -> None:
+        self.first, self.count = None, 0
+
     def seen(self, index: int, notes: dict) -> int | None:
-        """This tweet's outcome. Returns the first of two refused in a row (to go back to after a pause), or None.
-        A tweet with nothing pressed (all on already…) says nothing either way."""
+        """This tweet's outcome. Returns the first of X_LIMIT_AFTER refused in a row (to go back to after a pause), or
+        None. A tweet with nothing pressed (all on already…), or only presses lost with the connection, says nothing
+        either way."""
         notes = [str(note) for note in (notes or {}).values()]
         # (as RefusedButtons counts it: X's error answer «تعذر التنفيذ: رفضه X» is a refusal too, so a button X keeps
         # refusing that way after the others were turned off pauses the task instead of being pressed on every tweet)
         refused = any(refused_by_x(note) for note in notes)
         if "تم التنفيذ" in notes:
-            self.last = None
+            self.reset()
             self.pauses = 0                 # (X lets it through again)
             return None
         if not refused:
             return None
-        before, self.last = self.last, index
-        if before is None:
+        if self.first is None:
+            self.first = index
+        self.count += 1
+        if self.count < X_LIMIT_AFTER:
             return None
-        self.last = None
-        return before
+        first = self.first
+        self.reset()
+        return first
 
     def next_pause(self) -> int | None:
         """The next wait in seconds, or None when the task is to stop (refused after both waits)."""
@@ -11525,11 +11522,11 @@ class LimitedTweets:
 
 
 # A button X keeps refusing while it lets another of the task's buttons through (it restricts that one only: the
-# bookmark, say, while the like goes through): refused on two tweets in a row, and it is not pressed again in this
-# task. The tweets after that say BUTTON_OFF for it (a failure, which «إعادة المحاولة للفاشلة» redoes later), and a
+# bookmark, say, while the like goes through): refused on BUTTON_OFF_AFTER tweets in a row, and it is not pressed
+# again in this task. The tweets after that say BUTTON_OFF for it (a failure, which «إعادة المحاولة للفاشلة» redoes later), and a
 # tweet with nothing else to do is not opened. When X refuses every button, LimitedTweets pauses the task, as before.
-BUTTON_OFF = "لم يُضغط: رفضه X مرتين متتاليتين في هذه المهمة"
-BUTTON_OFF_AFTER = 2
+BUTTON_OFF = "لم يُضغط: رفضه X ثلاث مرات متتالية في هذه المهمة"
+BUTTON_OFF_AFTER = 3
 
 
 def refused_by_x(note: str) -> bool:
@@ -11573,9 +11570,9 @@ def buttons_after(refused: RefusedButtons, limited: LimitedTweets, notes: dict) 
     that button is the trouble, and it is dealt with)."""
     turned = refused.seen(notes)
     for action in turned:
-        trace_click(f"{action}: رفضه X في تغريدتين متتاليتين، فلا يُضغط في باقي المهمة")
+        trace_click(f"{action}: رفضه X في {BUTTON_OFF_AFTER} تغريدات متتالية، فلا يُضغط في باقي المهمة")
     if turned:
-        limited.last = None
+        limited.reset()
     return bool(turned)
 
 
@@ -11803,7 +11800,8 @@ def apply_actions_immediately(page, url: str, actions: list[str]) -> dict[str, s
 COMMENT_RETRY_SAFE = (
     "تعذر فتح التغريدة", "تعذر العثور على المنشور", "لم يُرجع النموذج تعليقًا صالحًا", "لم يظهر مربع كتابة الرد",
     "زر النشر بقي معطّلًا", "لم تُفتح التغريدة في الوقت المناسب", "الحساب وصل حد الردود مؤقتًا",
-    "رفض X الرد (تقييد مؤقت)", "لم يُضغط: رفضه X مرتين متتاليتين في هذه المهمة", TAP_MISSED_NOTE, "لم يُكتب نص الرد",
+    "رفض X الرد (تقييد مؤقت)", BUTTON_OFF, "لم يُضغط: رفضه X مرتين متتاليتين في هذه المهمة", TAP_MISSED_NOTE,
+    "لم يُكتب نص الرد",
 )
 
 
@@ -12028,7 +12026,6 @@ def visit_and_apply(page, items: list[dict], task_actions: list[str], on_progres
             on_snapshot(list(results))
         if on_progress:
             on_progress(index + 1, total, "act")
-        in_page_after(page, result["actions"])
         back = None if buttons_after(refused, limited, result["actions"]) else limited.seen(index, result["actions"])
         if back is not None:
             page, index = x_limit_pause(limited, results, starts, back, index, should_stop, on_progress, on_snapshot, total, page)

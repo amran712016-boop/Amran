@@ -26,6 +26,8 @@ Useful environment variables (all optional):
 from __future__ import annotations
 
 import base64
+import bisect
+import calendar
 import csv
 import io
 import gzip
@@ -291,6 +293,7 @@ BACKUP_FILES = ("secrets.json", "codes.json", "keys.json", "usage.json", "notice
 BACKUP_LEDGER = re.compile(r"ledger/[0-9A-Za-z_-]{1,64}\.jsonl\.gz")     # («سجل الرصيد»: each user's, compressed)
 BACKUP_LEDGER_OLD = re.compile(r"ledger/old/[0-9A-Za-z_-]{1,64}/\d{10}-\d{10}\.jsonl\.gz")   # (its archived parts)
 BACKUP_MAX = 512 * 1024 * 1024
+BACKUP_ANALYTICS = re.compile(r"analytics/(?:meta|\d{4}-\d{2})\.json")      # («التحليلات»: each month's file)
 BACKUP_MAGIC = b"GGBAK1"
 
 
@@ -305,6 +308,10 @@ def _xor(data: bytes, stream: bytes) -> bytes:
 
 
 def backup_pack(password: str) -> bytes:
+    try:
+        analytics_flush()
+    except Exception:
+        pass
     files = {}
     for name in BACKUP_FILES:
         path = DATA_DIR / name
@@ -326,6 +333,9 @@ def backup_pack(password: str) -> bytes:
                     files[name] = base64.b64encode(part.read_bytes()).decode("ascii")
             except OSError:
                 continue
+    for path in sorted(ANALYTICS_DIR.glob("*.json")) if ANALYTICS_DIR.is_dir() else []:
+        if BACKUP_ANALYTICS.fullmatch(f"analytics/{path.name}"):
+            files[f"analytics/{path.name}"] = base64.b64encode(path.read_bytes()).decode("ascii")
     plain = json.dumps({"v": 1, "at": int(time.time()), "files": files}).encode("utf-8")
     salt, nonce = secrets.token_bytes(16), secrets.token_bytes(16)
     enc_key, mac_key = _backup_keys(password, salt)
@@ -346,7 +356,8 @@ def backup_unpack(blob: bytes, password: str) -> dict:
     plain = _xor(body, key_stream(enc_key, nonce, len(body)))
     data = json.loads(plain.decode("utf-8"))
     files = {name: base64.b64decode(value) for name, value in (data.get("files") or {}).items()
-             if name in BACKUP_FILES or BACKUP_LEDGER.fullmatch(name) or BACKUP_LEDGER_OLD.fullmatch(name)}
+             if name in BACKUP_FILES or BACKUP_LEDGER.fullmatch(name) or BACKUP_LEDGER_OLD.fullmatch(name)
+             or BACKUP_ANALYTICS.fullmatch(name)}
     if "secrets.json" not in files or "server.crt" not in files or "server.key" not in files:
         raise ValueError("النسخة ناقصة: لا تحمل أسرار الخادم وشهادته.")
     return {"at": int(data.get("at") or 0), "files": files}
@@ -824,6 +835,7 @@ def record_comment(code_id: str, account: str, name: str, price: float = COST_PE
             who["name"] = name[:40]
         write_private_json(USAGE_PATH, usage)
         history_add({"comment": 1})
+        analytics_count(code_id, {"comment": 1})
     income_add(price)
 
 
@@ -1188,6 +1200,9 @@ def _ledger_archive_unlocked(code_id: str, path: Path, state: list) -> None:
         print(f"سجل الرصيد: تعذّر نقل الأقدم إلى الأرشيف ({exc})", flush=True)
 
 
+_analytics_live = False             # («التحليلات»: counting from the moment its first filling is done)
+
+
 def ledger_add(code_id: str, entries: list[dict]) -> None:
     """Add these to this user's «سجل الرصيد». Each: kind, amount (+ in, − out), after (the balance it left, or None
     for a «آجل» user's service), and what it was for (action, tweet, url, account, comment, note)."""
@@ -1202,7 +1217,7 @@ def ledger_add(code_id: str, entries: list[dict]) -> None:
         except OSError:
             pass
         state = _ledger_state_of(code_id, path)
-        lines = []
+        lines, written = [], []
         for entry in entries:
             row = {"n": state[0], "at": int(entry.get("at") or time.time()), "kind": entry["kind"],
                    "amount": round(float(entry.get("amount") or 0), 4)}
@@ -1216,6 +1231,7 @@ def ledger_add(code_id: str, entries: list[dict]) -> None:
             if int(entry.get("count") or 1) > 1:
                 row["count"] = int(entry["count"])
             lines.append(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
+            written.append(row)
             state[0] += 1
         try:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -1225,6 +1241,8 @@ def ledger_add(code_id: str, entries: list[dict]) -> None:
             print(f"سجل الرصيد: تعذّرت الكتابة ({exc})", flush=True)
             return
         state[1] += len(lines)
+        if _analytics_live:
+            analytics_money(code_id, written)
         if state[1] > LEDGER_LINES_KEPT + LEDGER_ARCHIVE_BATCH:   # (the oldest to the archive: nothing is dropped)
             _ledger_archive_unlocked(code_id, path, state)
 
@@ -1644,6 +1662,7 @@ def save_acts_of(code_id: str, accounts: list, device: str = "", first_device: s
         data[code_id] = {"at": now, "changed": changed, "phones": phones, **({"kept": kept} if kept else {})}
         write_private_json(ACTS_PATH, data)
         history_add(grown)
+        analytics_count(code_id, grown)
 
 
 def acts_of(code_id: str, data: dict | None = None) -> dict:
@@ -1667,6 +1686,395 @@ def acts_of(code_id: str, data: dict | None = None) -> dict:
     accounts = sorted(merged.values(), key=lambda item: -(item["repost"] + item["like"] + item["bookmark"]))
     totals = {act: sum(item[act] for item in accounts) for act in ACT_NAMES}
     return dict(totals, accounts=accounts, at=int(row.get("at") or 0), changed=int(row.get("changed") or row.get("at") or 0))
+
+
+# ----------------------------------------------------------------------------- «التحليلات»
+# The analytics page: what each user did and spent, hour by hour (UTC hours), kept in data/analytics/<YYYY-MM>.json
+# (one file per UTC month; meta.json says when it started). Counted as the panel counts: reposts, likes and bookmarks
+# as each user's app shows them grow, comments as they are written; and from «سجل الرصيد», what each paid service cost
+# («مسبق» and «آجل» alike, as «إجمالي الدخل») and the top-ups (Binance Pay, a request confirmed by hand, or what the
+# owner added). Written at most every ANALYTICS_FLUSH seconds, and before a restart or a backup. The first time, it is
+# filled from what was kept before: each user's «سجل الرصيد» (their paid services and top-ups), and the panel's hourly
+# chart for what no user's «سجل الرصيد» has (free services, and before the prices), kept apart as «غير موزّع».
+ANALYTICS_DIR = DATA_DIR / "analytics"
+ANALYTICS_META = ANALYTICS_DIR / "meta.json"
+ANALYTICS_FLUSH = 20
+AN_WIDTH = 9                         # per user and hour: the four services' counts, what each cost, the top-ups
+AN_TOPUP = 8
+AN_OTHER = "*"
+AN_RANGES = ("today", "7d", "30d", "90d", "365d", "all")
+AN_KIND = {"today": "hour", "7d": "day", "30d": "day", "90d": "week", "365d": "month", "all": "month"}
+_an_lock = threading.Lock()
+_an_flush_lock = threading.Lock()
+_an_months: dict[str, dict] = {}     # "YYYY-MM" (UTC) -> {hour number: {user id: [AN_WIDTH numbers]}}
+_an_dirty: set[str] = set()
+_an_frozen = False                   # (a restore is putting a backup's files in place: nothing more is written)
+_an_flusher: threading.Thread | None = None
+
+
+def _an_month(hour: int) -> str:
+    return time.strftime("%Y-%m", time.gmtime(hour * 3600))
+
+
+def _an_load_unlocked(month: str) -> dict:
+    """(Under _an_lock.) One month's hours, read once."""
+    hours = _an_months.get(month)
+    if hours is None:
+        raw = (read_private_json(ANALYTICS_DIR / f"{month}.json") or {}).get("hours")
+        hours = {}
+        for key, users in raw.items() if isinstance(raw, dict) else []:
+            if not str(key).isdigit() or not isinstance(users, dict):
+                continue
+            row = {}
+            for code_id, values in users.items():
+                if not isinstance(values, list):
+                    continue
+                numbers = []
+                for value in values[:AN_WIDTH]:
+                    try:
+                        numbers.append(float(value))
+                    except (TypeError, ValueError):
+                        numbers.append(0.0)
+                row[str(code_id)[:64]] = numbers + [0.0] * (AN_WIDTH - len(numbers))
+            if row:
+                hours[int(key)] = row
+        _an_months[month] = hours
+    return hours
+
+
+def _an_add_unlocked(code_id: str, at: float, values: dict) -> None:
+    global _an_flusher
+    hour = int(at // 3600)
+    month = _an_month(hour)
+    row = _an_load_unlocked(month).setdefault(hour, {}).setdefault(code_id, [0.0] * AN_WIDTH)
+    for index, amount in values.items():
+        row[index] = round(row[index] + amount, 6)
+    _an_dirty.add(month)
+    if _an_flusher is None:
+        _an_flusher = threading.Thread(target=_an_flush_loop, daemon=True)
+        _an_flusher.start()
+
+
+def analytics_count(code_id: str, grown: dict) -> None:
+    """Services done just now: the app's numbers grew, or a comment was written."""
+    values = {index: int(grown.get(name) or 0) for index, name in enumerate(SERVICES) if int(grown.get(name) or 0) > 0}
+    if not values or not code_id or not _analytics_live or _an_frozen:
+        return
+    with _an_lock:
+        _an_add_unlocked(str(code_id), time.time(), values)
+
+
+def _an_money_of(entry: dict) -> dict:
+    """What a «سجل الرصيد» line adds: a paid service's cost, or a top-up (Binance, confirmed, added by the owner)."""
+    try:
+        amount = float(entry.get("amount") or 0)
+    except (TypeError, ValueError):
+        return {}
+    if entry.get("kind") == "service" and entry.get("action") in SERVICES and amount < 0:
+        return {len(SERVICES) + SERVICES.index(entry["action"]): -amount}
+    if entry.get("kind") in ("topup", "add") and amount > 0:
+        return {AN_TOPUP: amount}
+    return {}
+
+
+def analytics_money(code_id: str, rows: list) -> None:
+    """(From ledger_add.) The money of the lines just written to this user's «سجل الرصيد»."""
+    if not code_id or not _analytics_live or _an_frozen:
+        return
+    with _an_lock:
+        for row in rows:
+            values = _an_money_of(row)
+            if values:
+                _an_add_unlocked(str(code_id), float(row.get("at") or time.time()), values)
+
+
+def _an_write(path: Path, payload: dict) -> None:
+    """As write_private_json, without the spaces (only this server reads these files)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(path.parent, 0o700)
+    except OSError:
+        pass
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+    os.replace(temporary, path)
+
+
+def _an_number(value: float):
+    return int(value) if value == int(value) else round(value, 6)
+
+
+def analytics_flush() -> None:
+    """What was counted since the last time, to its month's file."""
+    with _an_flush_lock:
+        with _an_lock:
+            if _an_frozen or not _an_dirty:
+                return
+            snapshot = {month: {str(hour): {code_id: [_an_number(value) for value in values] for code_id, values in users.items()}
+                                for hour, users in sorted(_an_months.get(month, {}).items())}
+                        for month in _an_dirty}
+            _an_dirty.clear()
+        for month, hours in snapshot.items():
+            try:
+                _an_write(ANALYTICS_DIR / f"{month}.json", {"version": 1, "hours": hours})
+            except OSError as exc:
+                with _an_lock:
+                    _an_dirty.add(month)
+                print(f"التحليلات: تعذّرت الكتابة ({exc})", flush=True)
+
+
+def _an_flush_loop() -> None:
+    while True:
+        time.sleep(ANALYTICS_FLUSH)
+        try:
+            analytics_flush()
+        except Exception as exc:
+            print(f"التحليلات: {exc}", flush=True)
+
+
+def analytics_freeze() -> None:
+    """(A restore.) What is in memory is not written any more: the backup's files take its place."""
+    global _an_frozen
+    with _an_flush_lock, _an_lock:
+        _an_frozen = True
+        _an_dirty.clear()
+
+
+def _an_fill_once() -> None:
+    """The first time: what was kept before, from each user's «سجل الرصيد» and the panel's hourly chart."""
+    global _analytics_live
+    if ANALYTICS_META.exists():
+        _analytics_live = True
+        return
+    hours: dict[int, dict[str, list]] = {}
+
+    def add(code_id: str, at: float, values: dict) -> None:
+        row = hours.setdefault(int(at // 3600), {}).setdefault(code_id, [0.0] * AN_WIDTH)
+        for index, amount in values.items():
+            row[index] = round(row[index] + amount, 6)
+
+    try:
+        try:
+            ids = {str(row.get("id")) for row in load_codes() if row.get("id")}
+        except Exception:
+            ids = set()
+        if LEDGER_DIR.is_dir():
+            ids |= {path.stem for path in LEDGER_DIR.glob("*.jsonl")}
+        if LEDGER_OLD_DIR.is_dir():
+            ids |= {path.name for path in LEDGER_OLD_DIR.iterdir() if path.is_dir()}
+        for code_id in sorted(ids):
+            for entry in ledger_everything(code_id):
+                at = float(entry.get("at") or 0)
+                if at <= 0:
+                    continue
+                values = _an_money_of(entry)
+                if entry.get("kind") == "service" and entry.get("action") in SERVICES:
+                    index = SERVICES.index(entry["action"])
+                    values[index] = values.get(index, 0) + max(1, int(entry.get("count") or 1))
+                if values:
+                    add(code_id, at, values)
+        data = read_private_json(HISTORY_PATH) or {}
+        for key, counts in (data.get("hours") or {}).items():
+            if not str(key).isdigit() or not isinstance(counts, list):
+                continue
+            hour, rest = int(key), {}
+            users = hours.get(hour, {})
+            for index in range(len(SERVICES)):
+                try:
+                    total = int(counts[index] or 0) if index < len(counts) else 0
+                except (TypeError, ValueError):
+                    total = 0
+                known = sum(values[index] for values in users.values())
+                if total > known:
+                    rest[index] = total - known
+            if rest:
+                add(AN_OTHER, hour * 3600, rest)
+        with _an_lock:                               # (in place of anything a stop left half written before)
+            for hour, users in hours.items():
+                _an_months.setdefault(_an_month(hour), {})[hour] = users
+            _an_dirty.update(_an_months)
+        analytics_flush()
+    except Exception as exc:                         # (counting goes on from now; what was before is not filled)
+        print(f"التحليلات: تعذّر ملء ما قبلها ({exc})", flush=True)
+    try:
+        _an_write(ANALYTICS_META, {"version": 1, "started": int(time.time())})
+    except OSError as exc:
+        print(f"التحليلات: {exc}", flush=True)
+    _analytics_live = True
+
+
+def _an_months_between(start: int, end: int) -> list[str]:
+    """The UTC months from start to end (times)."""
+    year, month = time.gmtime(start)[:2]
+    last = time.gmtime(max(start, end - 1))[:2]
+    out = []
+    while (year, month) <= last:
+        out.append(f"{year:04d}-{month:02d}")
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return out
+
+
+def _an_month_start(year: int, month: int, offset: int) -> int:
+    """When a month starts on the owner's clock (offset: seconds east of UTC), as a UTC time."""
+    while month < 1:
+        year, month = year - 1, month + 12
+    return calendar.timegm((year, month, 1, 0, 0, 0)) - offset
+
+
+def _an_first_hour() -> int | None:
+    """(Under _an_lock.) The first hour anything was counted."""
+    months = set(_an_months)
+    if ANALYTICS_DIR.is_dir():
+        months |= {path.stem for path in ANALYTICS_DIR.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9].json")}
+    for month in sorted(months):
+        hours = [hour for hour, users in _an_load_unlocked(month).items() if users]
+        if hours:
+            return min(hours)
+    return None
+
+
+def _an_period(range_key: str, now: float, offset: int) -> tuple[list[int], int | None, int | None]:
+    """(Under _an_lock.) The edges of the period's buckets (UTC times; the last is now) and the period before it to
+    compare with (start, end): hours of today, days, weeks or months, as the owner's clock has them."""
+    end = int(now) + 1
+    today = int((now + offset) // 86400 * 86400 - offset)
+    if range_key == "today":
+        return list(range(today, end, 3600)) + [end], today - 86400, end - 86400
+    if range_key in ("7d", "30d"):
+        days = 7 if range_key == "7d" else 30
+        start = today - (days - 1) * 86400
+        return list(range(start, today + 1, 86400)) + [end], start - days * 86400, end - days * 86400
+    if range_key == "90d":
+        start = today - 90 * 86400
+        return [start + week * 7 * 86400 for week in range(13)] + [end], start - 91 * 86400, end - 91 * 86400
+    year, month = time.gmtime(now + offset)[:2]
+    if range_key == "365d":
+        edges = [_an_month_start(year, month - back, offset) for back in range(11, -1, -1)] + [end]
+        before = _an_month_start(year, month - 23, offset)
+        return edges, before, end - (edges[0] - before)
+    first = _an_first_hour()
+    y, m = time.gmtime(first * 3600 + offset)[:2] if first is not None else (year, month)
+    edges = []
+    while (y, m) <= (year, month):
+        edges.append(_an_month_start(y, m, offset))
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return edges + [end], None, None
+
+
+def _an_name(row: dict) -> str:
+    return str(row.get("label") or (row.get("account") or {}).get("user") or row.get("code") or "")
+
+
+def _an_user_info(row: dict) -> dict:
+    """One user as the page shows them: how they pay, their balance or what they owe, and their X accounts."""
+    code_id = row["id"]
+    usage, acts = usage_of(code_id), acts_of(code_id)
+    accounts: dict[str, dict] = {}
+    for item in acts["accounts"]:
+        name = str(item.get("name") or "")
+        slot = accounts.setdefault(name.lower() or "—", {"name": name, "comment": 0, "repost": 0, "like": 0, "bookmark": 0})
+        for key in ("repost", "like", "bookmark"):
+            slot[key] += int(item.get(key) or 0)
+    for item in usage["accounts"]:
+        name = str(item.get("name") or "")
+        slot = accounts.setdefault(name.lower() or "—", {"name": name, "comment": 0, "repost": 0, "like": 0, "bookmark": 0})
+        slot["comment"] += int(item.get("n") or 0)
+    listed = sorted(accounts.values(), key=lambda item: -(item["comment"] + item["repost"] + item["like"] + item["bookmark"]))
+    return {"id": code_id, "name": _an_name(row), "pay": pay_of(row), "balance": round(balance_of(row), 4),
+            "cost": round(float(usage.get("cost") or 0), 4), "created": int(row.get("created") or 0),
+            "last": int(acts.get("changed") or 0), "free": free_of(row), "own": custom_prices_of(row),
+            "accounts": listed[:60], "accounts_n": len(listed)}
+
+
+def analytics_query(range_key: str, tz_minutes: int, user: str = "") -> dict:
+    """The page's numbers for one period (and the one before it), for everyone or one user."""
+    range_key = range_key if range_key in AN_RANGES else "30d"
+    offset = max(-14 * 3600, min(14 * 3600, int(tz_minutes) * 60))
+    now, width = time.time(), len(SERVICES)
+    with LOCK:
+        codes = load_codes()
+    by_id = {str(row.get("id")): row for row in codes if row.get("id")}
+    user = str(user or "") if str(user or "") in by_id else ""
+    with _an_lock:
+        edges, prev_start, prev_end = _an_period(range_key, now, offset)
+        start, end, n = edges[0], edges[-1], len(edges) - 1
+        counts = [[0.0] * width for _ in range(n)]
+        spent, topup = [0.0] * n, [0.0] * n
+        totals, before, by_hour = [0.0] * AN_WIDTH, [0.0] * AN_WIDTH, [0.0] * 24
+        people: dict[str, list] = {}
+        active, active_before = set(), set()
+        low = start if prev_start is None else min(start, prev_start)
+        for month in _an_months_between(low, end):
+            for hour, users in _an_load_unlocked(month).items():
+                at = hour * 3600
+                current = start <= at < end
+                if not current and not (prev_start is not None and prev_start <= at < prev_end):
+                    continue
+                bucket = bisect.bisect_right(edges, at) - 1 if current else 0
+                for code_id, values in users.items():
+                    if user and code_id != user:
+                        continue
+                    did = any(values[:2 * width])
+                    if current:
+                        row = counts[bucket]
+                        for index in range(width):
+                            row[index] += values[index]
+                        spent[bucket] += sum(values[width:2 * width])
+                        topup[bucket] += values[AN_TOPUP]
+                        by_hour[int((at + offset) // 3600) % 24] += sum(values[:width])
+                        mine = people.setdefault(code_id, [0.0] * AN_WIDTH)
+                        for index in range(AN_WIDTH):
+                            totals[index] += values[index]
+                            mine[index] += values[index]
+                        if did and code_id != AN_OTHER:
+                            active.add(code_id)
+                    else:
+                        for index in range(AN_WIDTH):
+                            before[index] += values[index]
+                        if did and code_id != AN_OTHER:
+                            active_before.add(code_id)
+        first = _an_first_hour()
+    live_since = int((read_private_json(ANALYTICS_META) or {}).get("started") or 0)
+
+    def sums(values: list) -> dict:
+        return dict({name: int(round(values[index])) for index, name in enumerate(SERVICES)},
+                    spent=round(sum(values[width:2 * width]), 4), topup=round(values[AN_TOPUP], 4))
+
+    acts = load_acts()
+    listed, other, gone, gone_n = [], None, [0.0] * AN_WIDTH, 0
+    for code_id, values in people.items():
+        if code_id == AN_OTHER:
+            other = sums(values)
+            continue
+        row = by_id.get(code_id)
+        if row is None:
+            gone = [a + b for a, b in zip(gone, values)]
+            gone_n += 1
+            continue
+        if not any(values[:2 * width]):
+            continue                                 # (a top-up only: not activity)
+        listed.append(dict(sums(values), id=code_id, name=_an_name(row), pay=pay_of(row),
+                           last=int(acts_of(code_id, acts).get("changed") or 0)))
+    listed.sort(key=lambda item: (-item["spent"], -sum(item[name] for name in SERVICES)))
+    born = lambda low, high: sum(1 for row in codes if low <= int(row.get("created") or 0) < high)
+    out = {"range": range_key, "kind": AN_KIND[range_key], "tz": offset // 60, "now": int(now), "edges": edges,
+           "series": dict({name: [int(round(row[index])) for row in counts] for index, name in enumerate(SERVICES)},
+                          spent=[round(value, 4) for value in spent], topup=[round(value, 4) for value in topup]),
+           "totals": dict(sums(totals), active=len(active), new=0 if user else born(start, end)),
+           "before": dict(sums(before), active=len(active_before), new=0 if user else born(prev_start, prev_end))
+           if prev_start is not None else None,
+           "spent_by": {name: round(totals[width + index], 4) for index, name in enumerate(SERVICES)},
+           "hours": [int(round(value)) for value in by_hour],
+           "users": [] if user else listed, "other": None if user else other,
+           "gone": dict(sums(gone), n=gone_n) if gone_n and not user else None,
+           "people": len(codes), "first": first * 3600 if first is not None else None, "live_since": live_since,
+           "user": _an_user_info(by_id[user]) if user else None}
+    return out
+
+
+_an_fill_once()
 
 
 # ----------------------------------------------------------------------------- the users' messages («مساعدة»)
@@ -2873,7 +3281,7 @@ input::placeholder{color:var(--mut);opacity:.8}
 .tot b{font-size:42px;font-weight:300;line-height:1;font-variant-numeric:tabular-nums}
 .tot span{font-size:14px;color:#a3cbc6}
 .hb{display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 12px;border:1px solid rgba(255,255,255,.24);border-radius:10px;background:none;color:#d7ebe8;font-size:13px;font-weight:500}
-.hb:hover{background:rgba(255,255,255,.08)}
+.hb:hover{background:rgba(255,255,255,.08)}a.hb{text-decoration:none}
 .hb .i{width:16px;height:16px}
 .ratio{display:flex;height:8px;border-radius:99px;background:rgba(255,255,255,.17);overflow:hidden;margin-top:14px}
 .ratio i{border-radius:99px;background:#63d6ca}
@@ -3054,27 +3462,8 @@ html.loading .ldpill{display:flex}
 .mk{display:block;font:500 12px/1.5 var(--mono);word-break:break-all;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:6px 8px;direction:ltr;margin-bottom:4px}
 .bk{display:flex;gap:8px;align-items:center;font-size:14px;margin:10px 0 0;color:var(--pri)}.bk.none{color:var(--warn)}.bk .i{width:18px;height:18px;flex:none}
 .ckl{display:flex;gap:10px;align-items:center;margin:14px 0 0;font-size:14px;cursor:pointer}
-:root{--s1:#2a78d6;--s2:#eb6834;--s3:#1baf7a}[data-theme=dark]{--s1:#3987e5;--s2:#d95926;--s3:#199e70}
 .hch{margin:0}.hch .i{width:17px;height:17px}
-.ask.ch{max-width:620px}.ch-h{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.ch-seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-top:12px;padding:4px;border-radius:12px;background:var(--soft)}
-.ch-seg button{height:34px;border:0;border-radius:9px;background:none;color:var(--mut);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
-.ch-seg button[aria-selected=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--line)}
-.ch-lg{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
-.ch-lg button{display:inline-flex;align-items:center;gap:7px;min-height:34px;padding:0 11px;border:1px solid var(--line);border-radius:99px;background:var(--card);color:var(--ink);font:inherit;font-size:12.5px;cursor:pointer}
-.ch-lg button[aria-pressed=false]{opacity:.42}.ch-lg b{font-variant-numeric:tabular-nums}
-.ch-lg i,.ch-tip i{display:inline-block;width:14px;height:3px;border-radius:2px;background:var(--c);flex:none}.ch-lg i.sq{width:10px;height:10px;border-radius:3px}
-.ch-box{position:relative;margin-top:10px;direction:ltr;min-height:120px}#ch-svg{display:block;width:100%;height:220px;overflow:visible}
-.ch-tip{position:absolute;z-index:2;pointer-events:none;min-width:140px;padding:8px 11px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:var(--pop);font-size:12px;direction:rtl;text-align:right}
-.ch-tip .d{color:var(--mut);margin-bottom:2px}.ch-tip .r{display:flex;align-items:center;gap:7px;margin-top:3px}.ch-tip b{font-variant-numeric:tabular-nums;color:var(--ink)}.ch-tip span{color:var(--mut)}
-.ch-empty{margin:0;padding:44px 8px;text-align:center;color:var(--mut);font-size:13px;direction:rtl}
-.ch-users{display:grid;gap:12px;direction:rtl;padding:2px 0}.ch-u{display:grid;gap:6px;outline:0;border-radius:8px}.ch-u:focus-visible{box-shadow:0 0 0 3px var(--ring)}
-.ch-u .nm{display:flex;justify-content:space-between;gap:10px;font-size:13px}.ch-u .nm span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ch-u .nm b{font-variant-numeric:tabular-nums}
-.ch-u .bar{display:flex;gap:2px;height:16px}.ch-u .bar span{display:block;height:100%;background:var(--c)}.ch-u .bar span:last-child{border-radius:4px 0 0 4px}
-.ch-note{margin:10px 0 0;font-size:12px}.ch-tb{margin-top:10px}.ch-tb summary{cursor:pointer;font-size:13px;color:var(--mut)}
-.ch-tw{overflow:auto;max-height:260px;margin-top:8px;border:1px solid var(--line);border-radius:10px}
-#ch-table{width:100%;border-collapse:collapse;font-size:12.5px}#ch-table th,#ch-table td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
-#ch-table th{position:sticky;top:0;background:var(--soft);color:var(--mut);font-weight:600}#ch-table td.n{font-variant-numeric:tabular-nums}.ckl input{width:20px;height:20px;accent-color:var(--pri);flex:none}
+.ckl input{width:20px;height:20px;accent-color:var(--pri);flex:none}
 .rs{margin-top:14px}.rs summary{min-height:40px}
 .pk{display:none;margin-top:10px;max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--soft)}
 .pub:has(input[value=some]:checked) .pk,.apub:has(input[value=some]:checked) .pk,.pk.on{display:block}
@@ -3147,6 +3536,8 @@ dialog[open]{animation:pop .22s cubic-bezier(.2,.8,.2,1)}
 .shl{display:grid;padding:6px 8px 10px}
 .shl button{display:flex;gap:13px;align-items:center;width:100%;min-height:52px;padding:6px 10px;border:0;border-radius:12px;background:none;font-size:15.5px;font-weight:500;text-align:start}
 .shl button:hover{background:var(--soft)}
+.shl a{display:flex;gap:13px;align-items:center;width:100%;min-height:52px;padding:6px 10px;border-radius:12px;color:inherit;text-decoration:none;font-size:15.5px;font-weight:500}
+.shl a:hover{background:var(--soft)}.shl a .i{color:var(--mut)}
 .shl button .i{color:var(--mut)}
 .shl small{display:block;font-size:12.5px;font-weight:400;line-height:1.5;color:var(--mut)}
 .shl hr{border:0;border-top:1px solid var(--line);margin:6px 10px}
@@ -3251,7 +3642,7 @@ main{padding-bottom:56px}
 <section class="hero" aria-label="ملخّص المستخدمين">
 <div>
 <div class="ht"><div class="tot"><b>{{stats.users}}</b><span>مستخدم</span></div>
-<div class="hta"><button type="button" class="hb hch" id="ch-open" data-open="chart" aria-label="الرسم البياني">{{ic('chart')}}<span class="hbt">الرسم البياني</span></button>
+<div class="hta"><a class="hb hch" id="ch-open" href="/{{admin}}/analytics" aria-label="الرسم البياني والتحليلات">{{ic('chart')}}<span class="hbt">الرسم البياني</span></a>
 {% if stats.comments %}<form method="post" action="/{{admin}}/reset-cost-all" data-title="تصفير كل التكاليف؟" data-confirm="سيُصفَّر عدّاد التعليقات والتكلفة لكل المستخدمين، ويبقى محسوبًا في «منذ البداية» أعلى الصفحة." data-yes="تصفير التكاليف" data-kind="danger" data-toast="تم تصفير كل التكاليف"><button class="hb" aria-label="تصفير التكاليف">{{ic('reset')}}<span class="hbt">تصفير التكاليف</span></button></form>{% endif %}</div></div>
 <div class="ratio" aria-hidden="true"><i style="width:{{ stats.active * 100 / stats.users }}%"></i></div>
 <div class="rl"><span><b>{{stats.active}}</b> يعمل</span><span><b>{{stats.users - stats.active}}</b> موقوف</span></div>
@@ -3651,6 +4042,7 @@ f.addEventListener('change',sync);sync()})();</script>{% endif %}
 <button type="button" id="sh-bal">{{ic('plus')}}<span>إضافة رصيد<small>تجريبي أو شحن، ويُخصم حسب أسعار الخدمات</small></span></button>
 <button type="button" id="sh-free">{{ic('gift')}}<span>خدمات مجانية<small id="sh-free-t">اختر ما يكون مجانيًا لهذا المستخدم وحده</small></span></button>
 <button type="button" id="sh-own">{{ic('sliders')}}<span>سعر خاص<small id="sh-own-t">سعر لهذا المستخدم وحده بدل السعر العام</small></span></button>
+<a id="sh-an" href="/{{admin}}/analytics">{{ic('chart')}}<span>التحليلات<small>نشاطه ودخله بالرسوم البيانية</small></span></a>
 <button type="button" id="sh-pw">{{ic('lock')}}<span>تعيين كلمة سر جديدة<small>لصاحب حساب نسي كلمة سره</small></span></button>
 <form id="sh-reset" method="post" action="/{{admin}}/code/reset-cost" data-title="تصفير التكلفة؟" data-confirm="سيُصفَّر عدّاد التعليقات والتكلفة لهذا المستخدم فقط، ويبقى محسوبًا في «منذ البداية» أعلى الصفحة." data-yes="تصفير التكلفة" data-kind="danger" data-toast="تم تصفير التكلفة"><input type="hidden" name="id"><button>{{ic('reset')}}تصفير التكلفة</button></form>
 <hr>
@@ -3693,79 +4085,6 @@ f.addEventListener('change',sync);sync()})();</script>{% endif %}
 <bdi class="big" id="rd-code"></bdi>
 <div class="da"><button type="button" class="btn ghost" id="rd-share" data-share="" data-close>{{ic('share')}}مشاركة</button><button type="button" class="btn" id="rd-copy" data-copy="" data-close>{{ic('copy')}}نسخ الرمز</button></div></div></dialog>
 
-<dialog id="chart" class="ask ch" aria-labelledby="ch-t" data-url="/{{admin}}/chart"><div class="dg">
-<div class="ch-h"><h3 id="ch-t">نشاط المستخدمين</h3><button type="button" class="ib" data-close aria-label="إغلاق">{{ic('x')}}</button></div>
-<div class="ch-seg" role="tablist" aria-label="المدة"><button type="button" role="tab" data-r="7" aria-selected="true">7 أيام</button><button type="button" role="tab" data-r="30" aria-selected="false">30 يومًا</button><button type="button" role="tab" data-r="u" aria-selected="false">المستخدمون</button></div>
-<div class="ch-lg" id="ch-lg" aria-label="السلاسل (اضغط لإخفاء أو إظهار)"></div>
-<div class="ch-box" id="ch-box"><svg id="ch-svg" role="img" aria-labelledby="ch-t"></svg><div class="ch-users" id="ch-users" hidden></div><p class="ch-empty" id="ch-empty">جارٍ التحميل…</p><div class="ch-tip" id="ch-tip" hidden></div></div>
-<p class="mut ch-note" id="ch-note"></p>
-<details class="ch-tb"><summary>عرض كجدول</summary><div class="ch-tw"><table id="ch-table"></table></div></details>
-</div></dialog>
-<script>(function(){
-var D=document,dlg=D.getElementById('chart');if(!dlg)return;
-var NS='http://www.w3.org/2000/svg';
-var S=[{k:'like',n:'الإعجاب',c:'var(--s1)'},{k:'bookmark',n:'المرجعية',c:'var(--s2)'},{k:'comment',n:'التعليقات',c:'var(--s3)'}];
-var WD=['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
-var data=null,range='7',off={};
-var svg=D.getElementById('ch-svg'),tip=D.getElementById('ch-tip'),lg=D.getElementById('ch-lg'),us=D.getElementById('ch-users'),
-empty=D.getElementById('ch-empty'),note=D.getElementById('ch-note'),tb=D.getElementById('ch-table'),box=D.getElementById('ch-box');
-function fmt(v){return Number(v||0).toLocaleString('en-US')}
-function mk(n,a){var e=D.createElementNS(NS,n);for(var k in a)e.setAttribute(k,a[k]);return e}
-function h(t,c,x){var e=D.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
-function shown(){return S.filter(function(s){return !off[s.k]})}
-function dkey(d){return d.getFullYear()+'-'+d.getMonth()+'-'+d.getDate()}
-function dl(d){return d.getDate()+'/'+(d.getMonth()+1)}
-function days(n){var out=[],t=new Date(),base=new Date(t.getFullYear(),t.getMonth(),t.getDate()),at={};
-for(var i=n-1;i>=0;i--){var d=new Date(base);d.setDate(base.getDate()-i);var r={d:d,v:{like:0,bookmark:0,comment:0}};at[dkey(d)]=r;out.push(r)}
-var hrs=data.hours||{};for(var k in hrs){var r2=at[dkey(new Date(Number(k)*3600000))];if(r2){var row=hrs[k];r2.v.like+=row[1]||0;r2.v.bookmark+=row[2]||0;r2.v.comment+=row[3]||0}}
-if(!data.since)return out;var s=new Date(data.since*1000),s0=new Date(s.getFullYear(),s.getMonth(),s.getDate());
-return out.filter(function(r){return r.d>=s0})}
-function nice(max){var raw=max/4,p=Math.pow(10,Math.floor(Math.log10(raw))),m=raw/p;return Math.max(1,(m<=1?1:m<=2?2:m<=5?5:10)*p)}
-function legend(tot,bars){lg.replaceChildren();S.forEach(function(s){var b=h('button');b.type='button';b.setAttribute('aria-pressed',String(!off[s.k]));
-var key=h('i',bars?'sq':null);key.style.setProperty('--c',s.c);b.append(key,h('span',null,s.n),h('b',null,fmt(tot[s.k])));
-b.onclick=function(){if(!off[s.k]&&shown().length===1)return;off[s.k]=!off[s.k];draw()};lg.append(b)})}
-function table(head,body){tb.replaceChildren();var tr=h('tr');head.forEach(function(x){tr.append(h('th',null,x))});var th=h('thead');th.append(tr);
-var bd=h('tbody');body.forEach(function(r){var row=h('tr');r.forEach(function(c,i){row.append(h('td',i?'n':null,i?fmt(c):c))});bd.append(row)});tb.append(th,bd)}
-function say(text){svg.style.display='none';us.hidden=true;empty.hidden=false;empty.textContent=text}
-function place(px,py){var bw=box.clientWidth,tw=tip.offsetWidth;tip.style.left=Math.max(0,Math.min(bw-tw,px-tw/2))+'px';tip.style.top=Math.max(0,py)+'px'}
-function tipFill(title,vals){tip.replaceChildren(h('div','d',title));shown().forEach(function(s){var r=h('div','r'),k=h('i');k.style.setProperty('--c',s.c);r.append(k,h('b',null,fmt(vals[s.k])),h('span',null,s.n));tip.append(r)});tip.hidden=false}
-function lines(){var rows=days(Number(range)),tot={like:0,bookmark:0,comment:0};
-rows.forEach(function(r){S.forEach(function(s){tot[s.k]+=r.v[s.k]})});legend(tot,false);
-table(['اليوم'].concat(S.map(function(s){return s.n})),rows.slice().reverse().map(function(r){return [WD[r.d.getDay()]+' '+dl(r.d)].concat(S.map(function(s){return r.v[s.k]}))}));
-note.textContent=data.since?'يُسجَّل النشاط من '+dl(new Date(data.since*1000))+' (بتوقيت جهازك)، فالأيام قبله لا تظهر.':'يبدأ تسجيل النشاط من الآن.';
-if(!rows.some(function(r){return S.some(function(s){return r.v[s.k]})}))return say('لا يوجد نشاط مسجّل في هذه المدة بعد. يُسجَّل من الآن، فارجع بعد قليل.');
-empty.hidden=true;us.hidden=true;svg.style.display='';svg.replaceChildren();
-var W=Math.max(280,box.clientWidth),H=220,L=42,R=14,T=12,B=26,sh=shown(),n=rows.length,max=1;svg.setAttribute('viewBox','0 0 '+W+' '+H);
-rows.forEach(function(r){sh.forEach(function(s){max=Math.max(max,r.v[s.k])})});
-var st=nice(max),top=Math.ceil(max/st)*st,X=function(i){return n===1?(L+W-R)/2:L+i*(W-L-R)/(n-1)},Y=function(v){return T+(H-T-B)*(1-v/top)};
-for(var g=0;g<=top+1e-9;g+=st){svg.append(mk('line',{x1:L,x2:W-R,y1:Y(g),y2:Y(g),stroke:'var(--line)','stroke-width':1}));
-var tx=mk('text',{x:L-8,y:Y(g)+4,'text-anchor':'end','font-size':11,fill:'var(--mut)'});tx.textContent=g>=10000?fmt(g/1000)+'K':fmt(g);svg.append(tx)}
-var every=n<=8?1:Math.ceil(n/6);rows.forEach(function(r,i){if(i!==n-1&&(i%every||n-1-i<every*0.7))return;var tx2=mk('text',{x:X(i),y:H-7,'text-anchor':'middle','font-size':11,fill:'var(--mut)'});tx2.textContent=dl(r.d);svg.append(tx2)});
-sh.forEach(function(s){var d='';rows.forEach(function(r,i){d+=(i?'L':'M')+X(i).toFixed(1)+' '+Y(r.v[s.k]).toFixed(1)});
-svg.append(mk('path',{d:d,fill:'none',stroke:s.c,'stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round'}))});
-sh.forEach(function(s){rows.forEach(function(r,i){if(n<=8||i===n-1)svg.append(mk('circle',{cx:X(i),cy:Y(r.v[s.k]),r:4,fill:s.c,stroke:'var(--card)','stroke-width':2}))})});
-var cross=mk('line',{y1:T,y2:H-B,stroke:'var(--mut)','stroke-width':1,visibility:'hidden'}),hit=mk('rect',{x:0,y:0,width:W,height:H,fill:'transparent'});svg.append(cross,hit);
-function at(ev){var b=svg.getBoundingClientRect(),x=(ev.clientX-b.left)*W/b.width;return n===1?0:Math.max(0,Math.min(n-1,Math.round((x-L)*(n-1)/(W-L-R))))}
-function show(i){var r=rows[i];cross.setAttribute('x1',X(i));cross.setAttribute('x2',X(i));cross.setAttribute('visibility','visible');
-tipFill(WD[r.d.getDay()]+' '+dl(r.d),r.v);place(X(i)*svg.getBoundingClientRect().width/W,0)}
-hit.addEventListener('pointermove',function(ev){show(at(ev))});hit.addEventListener('pointerdown',function(ev){show(at(ev))});
-hit.addEventListener('pointerleave',function(){cross.setAttribute('visibility','hidden');tip.hidden=true})}
-function users(){var list=data.users||[],sh=shown(),tot={like:0,bookmark:0,comment:0};list.forEach(function(u){S.forEach(function(s){tot[s.k]+=u[s.k]})});legend(tot,true);
-table(['المستخدم'].concat(S.map(function(s){return s.n})),list.map(function(u){return [u.name].concat(S.map(function(s){return u[s.k]}))}));
-note.textContent='كل ما فعله كل مستخدم حتى الآن (الإعجاب والمرجعية كما في تطبيقه، والتعليقات المكتوبة)، الأكثر نشاطًا أولًا'+(data.more?'، ويُخفى '+data.more+' أقل نشاطًا':'')+'.';
-if(!list.length)return say('لا يوجد نشاط للمستخدمين بعد.');
-svg.style.display='none';empty.hidden=true;us.hidden=false;us.replaceChildren();
-var sum=function(u){return sh.reduce(function(a,s){return a+u[s.k]},0)},max=Math.max.apply(null,list.map(sum).concat([1]));
-list.forEach(function(u){var row=h('div','ch-u'),nm=h('div','nm'),bar=h('div','bar');nm.append(h('span',null,u.name),h('b',null,fmt(sum(u))));
-bar.style.width=Math.max(2,sum(u)*100/max)+'%';sh.forEach(function(s){if(!u[s.k])return;var seg=h('span');seg.style.setProperty('--c',s.c);seg.style.flex=u[s.k]+' 0 0';bar.append(seg)});
-row.append(nm,bar);row.tabIndex=0;var open=function(){tipFill(u.name,u);place(box.clientWidth/2,row.offsetTop+row.offsetHeight+4)};
-row.addEventListener('pointerenter',open);row.addEventListener('focus',open);row.addEventListener('pointerleave',function(){tip.hidden=true});row.addEventListener('blur',function(){tip.hidden=true});us.append(row)})}
-function draw(){tip.hidden=true;if(data)(range==='u'?users:lines)()}
-dlg.querySelectorAll('.ch-seg button').forEach(function(b){b.addEventListener('click',function(){range=b.dataset.r;
-dlg.querySelectorAll('.ch-seg button').forEach(function(x){x.setAttribute('aria-selected',String(x===b))});draw()})});
-(D.getElementById('ch-open')||D.createElement('i')).addEventListener('click',function(){   /* (no button before the first user) */say('جارٍ التحميل…');fetch(dlg.dataset.url,{cache:'no-store',credentials:'same-origin'})
-.then(function(r){return r.json()}).then(function(j){if(!j||!j.ok)throw 0;data=j;draw()}).catch(function(){say('تعذّر جلب البيانات. أعد فتح الرسم.')})});
-addEventListener('resize',function(){if(dlg.open)draw()})})();</script>
 <dialog id="cf" class="sheet" aria-labelledby="cft"><div class="grab"></div><div class="dg"><h3 id="cft"></h3><p class="mut" id="cfm"></p><div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button type="button" class="btn" id="cfok">تأكيد</button></div></div></dialog>
 <div class="toasts" aria-live="polite"></div>
 
@@ -3864,7 +4183,7 @@ $('#sh-copy').dataset.copy=d.code;$('#sh-share').dataset.share='رمز الدخ�
 $('#sh-release').hidden=!d.bound;$('#sh-reset').hidden=!+d.n;
 var pre=d.pay==='prepaid';$('input[name=pay]',$('#sh-pay')).value=pre?'later':'prepaid';
 $('#sh-pay-t').innerHTML=pre?'تحويل إلى «آجل»<small>تُحسب التكلفة ويدفعها لاحقًا، ولا يُخصم من الرصيد</small>':'تحويل إلى «دفع مسبق»<small>لا تبدأ مهمة بخدمات مدفوعة بلا رصيد (الرصيد ⁦'+(d.bal||'$0.00')+'⁩)</small>';
-$('#sh-pw').hidden=!d.acct;
+$('#sh-pw').hidden=!d.acct;$('#sh-an').href='/{{admin}}/analytics?user='+encodeURIComponent(d.id);
 $('#sh-free-t').textContent=d.free?'مجاني له الآن: '+d.free.split(',').map(function(k){return SV[k]||k}).join('، '):'اختر ما يكون مجانيًا لهذا المستخدم وحده';
 var own=ownOf(u);$('#sh-own-t').textContent=Object.keys(own).length?'سعره الآن: '+Object.keys(own).map(function(k){return (SV[k]||k)+' \u2066$'+own[k]+'\u2069'}).join('، '):'سعر لهذا المستخدم وحده بدل السعر العام';
 sheet.showModal()}
@@ -4226,6 +4545,9 @@ def backup_restore():
             if LEDGER_DIR.is_dir():
                 shutil.move(str(LEDGER_DIR), str(keep / "ledger"))
             _ledger_state.clear()
+        analytics_freeze()                          # («التحليلات»: the backup's; nothing more written from memory)
+        if ANALYTICS_DIR.is_dir():
+            shutil.move(str(ANALYTICS_DIR), str(keep / "analytics"))
         for name, content in restored["files"].items():
             if BACKUP_LEDGER.fullmatch(name):
                 LEDGER_DIR.mkdir(parents=True, exist_ok=True)
@@ -4236,6 +4558,10 @@ def backup_restore():
                 for place in (LEDGER_DIR, LEDGER_OLD_DIR, target.parent):
                     place.mkdir(parents=True, exist_ok=True)
                     os.chmod(place, 0o700)
+            elif BACKUP_ANALYTICS.fullmatch(name):     # («التحليلات»: each month's file, as it is)
+                target = DATA_DIR / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.chmod(target.parent, 0o700)
             else:
                 target = DATA_DIR / name
             temporary = target.with_name(target.name + ".restore")
@@ -4291,6 +4617,10 @@ def restart_server_soon(why: str) -> None:
     """Start this server again (the same command, so the file as it is now) once the answer has gone."""
     def again() -> None:
         time.sleep(1.5)
+        try:
+            analytics_flush()                        # («التحليلات»: what is counted, written before the restart)
+        except Exception:
+            pass
         print(why, flush=True)
         for fd in range(3, 4096):                  # (the listening socket closed, so the new start can bind it)
             try:
@@ -4629,26 +4959,382 @@ def prices_save():
     return redirect(f"/{ADMIN}")
 
 
-@app.get(f"/{ADMIN}/chart")
-def chart_data():
-    """«الرسم البياني»: the hours kept, and each user's numbers now (likes and bookmarks from the app, comments counted
-    here)."""
+ANALYTICS_PAGE = r"""<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow"><meta name="format-detection" content="telephone=no">
+<title>التحليلات</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Readex+Pro:wght@300..700&display=swap" media="print" onload="this.media='all'">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('th')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}catch(e){}</script>
+<style>
+/* the panel's tokens, and the charts': four services in the validated order (repost, like, bookmark, comment),
+   money in violet, the hour-of-day activity in the panel's teal */
+:root{--bg:#eef2f1;--card:#fff;--soft:#f3f6f5;--line:#dce4e2;--ink:#10201f;--mut:#566664;--pri:#0f6b66;--prisoft:#def0ed;
+--bad:#b42318;--pop:0 18px 48px rgba(12,32,30,.22);--grid:#e8eeec;--axis:#c3cfcc;--up:#006c10;--down:#b42318;
+--c-repost:#257de0;--c-like:#f47230;--c-bookmark:#00b894;--c-comment:#f2a600;--c-money:#6a4ce2;--c-act:#0f6b66;
+--track:rgba(106,76,226,.14);color-scheme:light}
+[data-theme=dark]{--bg:#0a1211;--card:#111b1a;--soft:#182423;--line:#243432;--ink:#e3eeec;--mut:#8c9e9b;--pri:#56c8bf;--prisoft:#12322f;
+--bad:#f6817a;--pop:0 18px 48px rgba(0,0,0,.55);--grid:#1c2a28;--axis:#334643;--up:#53c556;--down:#f6817a;
+--c-repost:#338ced;--c-like:#e76624;--c-bookmark:#00a888;--c-comment:#d28e05;--c-money:#9887ef;--c-act:#56c8bf;
+--track:rgba(152,135,239,.2);color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.6 "Readex Pro","IBM Plex Sans Arabic","Segoe UI",system-ui,-apple-system,"Noto Sans Arabic",Tahoma,sans-serif;-webkit-tap-highlight-color:transparent}
+button,select{font:inherit;color:inherit}
+h1,h2,p{margin:0}
+:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+.wrap{max-width:1120px;margin:0 auto;padding-inline:16px}
+.bar{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line)}
+.barin{display:flex;align-items:center;gap:10px;min-height:56px}
+.back{display:inline-flex;align-items:center;gap:6px;height:38px;padding:0 10px 0 12px;border:1px solid var(--line);border-radius:10px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:500;flex:none}
+.back svg,.rf svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.bar h1{font-size:17px;font-weight:600;white-space:nowrap}
+.upd{margin-inline-start:auto;font-size:12px;color:var(--mut);white-space:nowrap}
+.rf{display:grid;place-items:center;width:38px;height:38px;border:1px solid var(--line);border-radius:10px;background:none;cursor:pointer;flex:none}
+main{padding-bottom:44px;transition:opacity .2s}
+.busy main{opacity:.55}
+.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}
+.seg{display:flex;gap:2px;padding:4px;border-radius:12px;background:var(--card);border:1px solid var(--line);overflow-x:auto;max-width:100%;scrollbar-width:none}
+.seg::-webkit-scrollbar{display:none}
+.seg button{flex:none;height:34px;padding:0 11px;border:0;border-radius:9px;background:none;color:var(--mut);font-size:13.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.seg button[aria-checked=true]{background:var(--prisoft);color:var(--pri)}
+.who{flex:1 1 200px;min-width:0}
+.who select{width:100%;height:44px;padding:0 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);font-size:14px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.scope{margin-top:10px;font-size:12.5px;color:var(--mut)}
+.note{margin-top:12px;padding:12px 14px;border-radius:12px;background:var(--card);border:1px solid var(--line);font-size:13.5px}
+.note button{margin-inline-start:8px;height:32px;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:var(--soft);cursor:pointer}
+.kpis{display:grid;gap:10px;margin-top:12px}
+.hero{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 18px;display:flex;flex-direction:column;justify-content:center;min-width:0}
+.hero .lbl,.tile .lbl{font-size:13px;color:var(--mut)}
+.hero .val{display:block;font-size:48px;font-weight:600;line-height:1.12;letter-spacing:-.5px;margin-top:4px;overflow-wrap:anywhere}
+.delta{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;font-weight:600;margin-top:4px}
+.delta.up{color:var(--up)}.delta.down{color:var(--down)}.delta.flat{color:var(--mut);font-weight:500}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:11px 13px;min-width:0}
+.tile .lbl{display:flex;align-items:center;gap:6px;font-size:12.5px}
+.tile .lbl i{width:10px;height:10px;border-radius:3px;background:var(--c);flex:none}
+.tile .val{display:block;font-size:22px;font-weight:600;line-height:1.3;margin-top:2px;overflow-wrap:anywhere}
+.tile .delta{display:flex}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-top:12px;min-width:0}
+#c-user .facts{margin-top:6px}#c-user .tv{margin-top:8px}
+.card h2{font-size:16px;font-weight:600}
+.sub{font-size:12.5px;color:var(--mut);margin-top:2px}
+.plot{position:relative;margin-top:12px;direction:ltr;min-height:100px}
+.plot svg{display:block;width:100%;overflow:visible;touch-action:pan-y}
+.plot svg:focus-visible{outline:2px solid var(--pri);outline-offset:4px;border-radius:6px}
+.empty{padding:38px 8px;text-align:center;color:var(--mut);font-size:13px;direction:rtl}
+.lg{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.lg button{display:inline-flex;align-items:center;gap:7px;min-height:34px;padding:0 11px;border:1px solid var(--line);border-radius:99px;background:var(--card);font-size:12.5px;cursor:pointer}
+.lg button[aria-pressed=false]{opacity:.45}
+.lg i,.split i,.uc i{width:10px;height:10px;border-radius:3px;background:var(--c);flex:none;display:inline-block}
+.lg b{font-weight:600;font-variant-numeric:tabular-nums}
+.tv{margin-top:10px}.tv summary{cursor:pointer;font-size:13px;color:var(--mut);min-height:32px;display:flex;align-items:center}
+.tw{overflow:auto;max-height:320px;margin-top:6px;border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;width:100%;font-size:12.5px}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:start;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+th{position:sticky;top:0;background:var(--soft);font-weight:600;color:var(--mut)}
+td.n,th.n{font-variant-numeric:tabular-nums;text-align:end}
+.g2{display:grid;gap:12px;margin-top:12px}.g2>.card{margin-top:0}
+.split{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:13px}
+.split li{display:grid;grid-template-columns:1fr auto;gap:5px 10px;align-items:center}
+.split .nm{display:flex;align-items:center;gap:7px;font-size:13.5px}
+.split .v{font-size:13px;font-variant-numeric:tabular-nums}.split .v span{color:var(--mut)}
+.split .b{grid-column:1/-1;height:10px}
+.split .b i{display:block;height:100%;width:var(--w);min-width:2px;border-radius:4px 0 0 4px;background:var(--c)}
+.ulist{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:2px}
+.urow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;width:100%;padding:10px;border:0;border-radius:12px;background:none;text-align:start;cursor:pointer}
+.urow:hover{background:var(--soft)}
+.urow.dim{cursor:default;opacity:.8}.urow.dim:hover{background:none}
+.un{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.us{font-weight:600;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}.us small{font-weight:400;color:var(--mut)}
+.ub{grid-column:1/-1;height:6px;border-radius:99px;background:var(--track);overflow:hidden}
+.ub i{display:block;height:100%;border-radius:99px;background:var(--c-money)}
+.uc{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12px;color:var(--mut)}
+.uc span{display:inline-flex;align-items:center;gap:5px}.uc i{width:8px;height:8px;border-radius:2px}
+.more{margin-top:8px;width:100%;height:40px;border:1px solid var(--line);border-radius:12px;background:none;cursor:pointer;font-size:13.5px}
+.uhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.chip{display:inline-block;padding:1px 9px;border-radius:99px;background:var(--soft);border:1px solid var(--line);font-size:12px;color:var(--mut)}
+.chip.pp{background:var(--prisoft);color:var(--pri);border-color:transparent}
+.allb{margin-inline-start:auto;height:34px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:none;font-size:13px;cursor:pointer}
+.facts{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;font-size:12.5px;color:var(--mut)}.facts b{color:var(--ink);font-weight:600}
+.foot{margin-top:14px;font-size:12px;color:var(--mut);line-height:1.75}
+.tip{position:fixed;z-index:20;pointer-events:none;min-width:150px;max-width:270px;padding:9px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:var(--pop);font-size:12.5px}
+.tip .t{color:var(--mut);margin-bottom:3px}
+.tip .r{display:flex;align-items:center;gap:8px;margin-top:3px}
+.tip .r i{width:14px;height:3px;border-radius:2px;background:var(--c);flex:none}
+.tip .r b{font-variant-numeric:tabular-nums;font-weight:600}.tip .r span{color:var(--mut)}
+.tip .r.sum{border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
+@media(max-width:480px){th,td{padding:7px 6px}table{font-size:12px}}
+@media(min-width:760px){.kpis{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}.tiles{grid-template-columns:repeat(4,minmax(0,1fr))}.hero .val{font-size:52px}}
+@media(min-width:900px){.g2{grid-template-columns:1fr 1fr}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head>
+<body data-admin="{{admin}}">
+<header class="bar"><div class="wrap barin">
+<a class="back" href="/{{admin}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><span>اللوحة</span></a>
+<h1>التحليلات</h1>
+<span class="upd" id="upd" aria-live="polite"></span>
+<button type="button" class="rf" id="rf" aria-label="تحديث الأرقام"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 4v5h-5"/></svg></button>
+</div></header>
+<main class="wrap">
+<section class="filters" aria-label="المدة والمستخدم">
+<div class="seg" id="seg" role="radiogroup" aria-label="المدة">
+<button type="button" role="radio" data-r="today" aria-checked="false">اليوم</button>
+<button type="button" role="radio" data-r="7d" aria-checked="false">7 أيام</button>
+<button type="button" role="radio" data-r="30d" aria-checked="true">30 يومًا</button>
+<button type="button" role="radio" data-r="90d" aria-checked="false">3 أشهر</button>
+<button type="button" role="radio" data-r="365d" aria-checked="false">سنة</button>
+<button type="button" role="radio" data-r="all" aria-checked="false">الكل</button>
+</div>
+<label class="who"><span class="sr">المستخدم</span><select id="user"><option value="">كل المستخدمين</option>{% for u in users %}<option value="{{u.id}}">{{u.name}}</option>{% endfor %}</select></label>
+</section>
+<p class="scope" id="scope"></p>
+<div class="note" id="err" role="alert" hidden><span>تعذّر جلب الأرقام.</span><button type="button" id="retry">أعد المحاولة</button></div>
+<section class="card" id="c-user" hidden aria-labelledby="u-name"></section>
+<section class="kpis" id="kpis" aria-label="الأرقام الرئيسية"><div class="hero"><span class="lbl">الدخل</span><b class="val">…</b></div></section>
+<section class="card" aria-labelledby="h-income"><h2 id="h-income">الدخل</h2><p class="sub" id="s-income"></p>
+<div class="plot" id="p-income"><p class="empty">جارٍ التحميل…</p></div>
+<details class="tv"><summary>عرض كجدول</summary><div class="tw"><table id="t-income"></table></div></details></section>
+<section class="card" aria-labelledby="h-services"><h2 id="h-services">الخدمات المنفّذة</h2><p class="sub" id="s-services"></p>
+<div class="lg" id="lg-services" aria-label="الخدمات (اضغط لإخفاء خدمة أو إظهارها)"></div>
+<div class="plot" id="p-services"><p class="empty">جارٍ التحميل…</p></div>
+<details class="tv"><summary>عرض كجدول</summary><div class="tw"><table id="t-services"></table></div></details></section>
+<div class="g2">
+<section class="card" aria-labelledby="h-split"><h2 id="h-split">الدخل حسب الخدمة</h2><p class="sub">من أين جاء دخل هذه المدة.</p><ul class="split" id="split"></ul></section>
+<section class="card" aria-labelledby="h-hours"><h2 id="h-hours">أوقات النشاط</h2><p class="sub" id="s-hours"></p>
+<div class="plot" id="p-hours"><p class="empty">جارٍ التحميل…</p></div>
+<details class="tv"><summary>عرض كجدول</summary><div class="tw"><table id="t-hours"></table></div></details></section>
+</div>
+<section class="card" id="c-users" aria-labelledby="h-users"><h2 id="h-users">المستخدمون</h2><p class="sub" id="s-users"></p><ol class="ulist" id="ulist"></ol>
+<button type="button" class="more" id="umore" hidden></button></section>
+<p class="foot" id="foot"></p>
+</main>
+<div class="tip" id="tip" hidden></div>
+<script>{% raw %}
+(function(){
+'use strict';
+var D=document,B=D.body,ADMIN=B.dataset.admin,NS='http://www.w3.org/2000/svg';
+var SV=[{k:'repost',n:'الرتويت',c:'var(--c-repost)'},{k:'like',n:'الإعجاب',c:'var(--c-like)'},
+{k:'bookmark',n:'المرجعية',c:'var(--c-bookmark)'},{k:'comment',n:'التعليقات',c:'var(--c-comment)'}];
+var ONE={repost:'رتويت',like:'إعجاب',bookmark:'مرجعية',comment:'تعليق'};
+var MONTHS=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+var WD=['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
+var RANGE={today:'اليوم','7d':'آخر 7 أيام','30d':'آخر 30 يومًا','90d':'آخر 3 أشهر (13 أسبوعًا)','365d':'آخر 12 شهرًا',all:'منذ البداية'};
+var PREV={today:'بأمس حتى الساعة نفسها','7d':'بالأيام السبعة قبلها','30d':'بالثلاثين يومًا قبلها','90d':'بالأسابيع الـ13 قبلها','365d':'بالاثني عشر شهرًا قبلها'};
+var UNIT={hour:'لكل ساعة',day:'لكل يوم',week:'لكل أسبوع',month:'لكل شهر'};
+var st={range:'30d',user:'',data:null,off:{},all:false,seq:0};
+var tip=D.getElementById('tip'),$=function(id){return D.getElementById(id)};
+
+function el(tag,cls,text){var e=D.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+function sv(tag,attrs){var e=D.createElementNS(NS,tag);for(var k in attrs)e.setAttribute(k,attrs[k]);return e}
+function num(v){return Math.round(Number(v)||0).toLocaleString('en-US')}
+function one(v){return (Math.round(v*10)/10).toString()}
+function compact(v){var a=Math.abs(v);return a>=1e6?one(v/1e6)+'M':a>=1e4?one(v/1e3)+'K':num(v)}
+function usd(v){v=Number(v)||0;var a=Math.abs(v),s=v<0?'−':'';if(a===0)return '$0';
+if(a<0.01)return s+'$'+a.toFixed(4).replace(/0+$/,'');
+return s+'$'+a.toLocaleString('en-US',{minimumFractionDigits:a>=1e5?0:2,maximumFractionDigits:a>=1e5?0:2})}
+function tick(v,step,money){if(!money)return compact(v);var a=Math.abs(v);if(a>=1e4)return '$'+one(v/1e3)+'K';
+var d=step>=1?0:Math.min(4,Math.ceil(-Math.log10(step)-1e-9));return '$'+v.toFixed(d)}
+function pad(n){return (n<10?'0':'')+n}
+function share(part,whole){var p=whole>0?part/whole*100:0;return p>0&&p<0.5?'<1%':Math.round(p)+'%'}
+function day(t){return new Date(t*1000+43200000)}   /* (midday of a day bucket: its date, whatever the clock change) */
+function shortLabel(kind,t){var d=new Date(t*1000);if(kind==='hour')return pad(d.getHours())+':00';d=day(t);
+if(kind==='month')return MONTHS[d.getMonth()];return d.getDate()+'/'+(d.getMonth()+1)}
+function longLabel(kind,i,e){var a=new Date(e[i]*1000);
+if(kind==='hour')return 'الساعة '+pad(a.getHours())+':00 – '+pad((a.getHours()+1)%24)+':00';a=day(e[i]);
+if(kind==='day')return WD[a.getDay()]+' '+a.getDate()+'/'+(a.getMonth()+1)+'/'+a.getFullYear();
+if(kind==='week'){var b=new Date(e[i+1]*1000-43200000);return a.getDate()+'/'+(a.getMonth()+1)+' – '+b.getDate()+'/'+(b.getMonth()+1)}
+return MONTHS[a.getMonth()]+' '+a.getFullYear()}
+function dateText(t){var d=new Date(t*1000);return d.getDate()+'/'+(d.getMonth()+1)+'/'+d.getFullYear()}
+function ago(t){if(!t)return 'لم ينفّذ بعد';var s=Date.now()/1000-t;if(s<90)return 'الآن';if(s<3600)return 'قبل '+Math.round(s/60)+' دقيقة';
+if(s<86400)return 'قبل '+Math.round(s/3600)+' ساعة';var d=Math.round(s/86400);return d===1?'أمس':'قبل '+d+' يوم'}
+function nice(max){var p=Math.pow(10,Math.floor(Math.log10(max/5))),c=[1,2,2.5,5,10];for(var i=0;i<c.length;i++){if(max/(c[i]*p)<=5)return c[i]*p}return 10*p}   /* (at most five steps up to the top) */
+
+/* ---- the tooltip: values first, the series second, a short line of its color as the key ---- */
+function showTip(x,y,title,rows,sum){tip.replaceChildren(el('div','t',title));
+rows.forEach(function(r){var row=el('div','r'),k=el('i');k.style.setProperty('--c',r.c);row.append(k,el('b',null,r.v),el('span',null,r.n));tip.append(row)});
+if(sum){var s=el('div','r sum');s.append(el('b',null,sum.v),el('span',null,sum.n));tip.append(s)}
+tip.hidden=false;var tw=tip.offsetWidth,th=tip.offsetHeight,left=Math.max(8,Math.min(innerWidth-tw-8,x-tw/2)),top=y-th-14;
+if(top<64)top=y+18;tip.style.left=left+'px';tip.style.top=top+'px'}
+function hideTip(){tip.hidden=true}
+
+/* ---- columns: thin, rounded data end, square at the baseline, a 2px surface gap between stacked parts; one
+   hit area per column (the column's whole height), arrows on the keyboard ---- */
+function bar(x,y,w,yb,r){r=Math.max(0,Math.min(r,w/2,yb-y));
+return 'M'+x+' '+yb+'V'+(y+r)+'a'+r+' '+r+' 0 0 1 '+r+' '+(-r)+'H'+(x+w-r)+'a'+r+' '+r+' 0 0 1 '+r+' '+r+'V'+yb+'Z'}
+function columns(box,o){box.replaceChildren();var n=o.labels.length,vis=o.series.filter(function(s){return !s.off}),tot=[],i,max=0;
+for(i=0;i<n;i++){var t=0;vis.forEach(function(s){t+=s.v[i]||0});tot.push(t);if(t>max)max=t}
+if(!(max>0)){box.append(el('p','empty',o.empty||'لا يوجد شيء في هذه المدة.'));return}
+var step=o.money?nice(max):Math.max(1,Math.ceil(nice(max))),top=Math.ceil(max/step-1e-9)*step,g,widest=0;for(g=0;g<=top+step/1e6;g+=step)widest=Math.max(widest,tick(g,step,o.money).length);
+var W=Math.max(280,box.clientWidth),H=o.h||236,L=widest*7+12,R=6,T=22,BM=26,ph=H-T-BM,pw=W-L-R,slot=pw/n,bw=Math.max(2,Math.min(24,slot*0.62));
+var X=function(k){return L+slot*(k+0.5)},Y=function(v){return T+ph*(1-v/top)};
+var svg=sv('svg',{viewBox:'0 0 '+W+' '+H,height:H,role:'img',tabindex:'0','aria-label':o.title+'. الأسهم تعرض قيمة كل عمود.'});
+for(g=0;g<=top+step/1e6;g+=step){svg.append(sv('line',{x1:L,x2:W-R,y1:Y(g),y2:Y(g),stroke:g?'var(--grid)':'var(--axis)','stroke-width':1,'shape-rendering':'crispEdges'}));
+var tx=sv('text',{x:L-8,y:Y(g)+4,'text-anchor':'end','font-size':11,fill:'var(--mut)',style:'font-variant-numeric:tabular-nums'});tx.textContent=tick(g,step,o.money);svg.append(tx)}
+var band=sv('rect',{x:0,y:T-6,width:slot,height:ph+6,rx:6,fill:'var(--soft)',visibility:'hidden'});svg.append(band);
+for(i=0;i<n;i++){var base=T+ph,parts=vis.filter(function(s){return (s.v[i]||0)>0}),cum=0;
+parts.forEach(function(s,j){var h=(s.v[i]/top)*ph,yb=base-cum-(j?2:0),yt=base-cum-h;cum+=h;if(yb-yt<0.6)return;
+svg.append(sv('path',{d:bar(X(i)-bw/2,yt,bw,yb,j===parts.length-1?4:0),fill:s.c}))})}
+var lw=o.kind==='month'?46:o.kind==='hour'?34:30,every=Math.max(1,Math.ceil((lw+8)/slot));
+for(i=0;i<n;i++){if((o.anchor==='start'?i:n-1-i)%every)continue;var lx=sv('text',{x:X(i),y:H-8,'text-anchor':'middle','font-size':11,fill:'var(--mut)'});lx.textContent=o.labels[i];svg.append(lx)}
+if(o.mark!=null&&tot[o.mark]>0){var tw=(o.markText||'').length*6.8,ax=X(o.mark),an='middle';
+if(ax+tw/2>W-2){ax=W-2;an='end'}else if(ax-tw/2<L){ax=L;an='start'}
+var mx=sv('text',{x:ax,y:Y(tot[o.mark])-7,'text-anchor':an,'font-size':11.5,'font-weight':600,fill:'var(--ink)'});mx.textContent=o.markText||'';svg.append(mx)}
+var hit=sv('rect',{x:L,y:0,width:pw,height:H,fill:'transparent'});svg.append(hit);box.append(svg);
+var cur=-1;function show(k,cx,cy){cur=k;band.setAttribute('x',L+slot*k);band.setAttribute('visibility','visible');
+var r=svg.getBoundingClientRect(),sx=r.width/W,rows=vis.slice().reverse().map(function(s){return {c:s.c,v:o.money?usd(s.v[k]||0):num(s.v[k]||0),n:s.n}});
+showTip(cx!=null?cx:r.left+X(k)*sx,cy!=null?cy:r.top+Y(tot[k])*sx,o.tipTitle(k),rows,vis.length>1?{v:num(tot[k]),n:'المجموع'}:null)}
+function at(ev){var r=svg.getBoundingClientRect(),x=(ev.clientX-r.left)*W/r.width;return Math.max(0,Math.min(n-1,Math.floor((x-L)/slot)))}
+hit.addEventListener('pointermove',function(ev){show(at(ev),ev.clientX,ev.clientY)});
+hit.addEventListener('pointerdown',function(ev){show(at(ev),ev.clientX,ev.clientY)});
+hit.addEventListener('pointerleave',function(ev){if(ev.pointerType==='mouse'){band.setAttribute('visibility','hidden');hideTip()}});
+svg.addEventListener('focus',function(){show(cur<0?n-1:cur)});svg.addEventListener('blur',function(){band.setAttribute('visibility','hidden');hideTip()});
+svg.addEventListener('keydown',function(ev){var k=ev.key==='ArrowRight'?1:ev.key==='ArrowLeft'?-1:0;if(ev.key==='Home'){show(0);ev.preventDefault()}
+else if(ev.key==='End'){show(n-1);ev.preventDefault()}else if(k){show(Math.max(0,Math.min(n-1,(cur<0?n-1:cur)+k)));ev.preventDefault()}
+else if(ev.key==='Escape'){band.setAttribute('visibility','hidden');hideTip()}})}
+
+/* ---- the same numbers as a table ---- */
+function table(t,head,rows){t.replaceChildren();var tr=el('tr');head.forEach(function(h,i){tr.append(el('th',i?'n':null,h))});var th=el('thead');th.append(tr);
+var tb=el('tbody');rows.forEach(function(r){var row=el('tr');r.forEach(function(c,i){row.append(el('td',i?'n':null,c))});tb.append(row)});t.append(th,tb)}
+
+function delta(cur,prev){var s=el('span','delta flat');if(prev==null){s.hidden=true;return s}
+if(!prev){s.textContent=cur>0?'جديد في هذه المدة':'—';return s}
+var p=(cur-prev)/prev*100,r=Math.round(Math.abs(p));if(!r){s.textContent='كما قبلها';return s}
+s.className='delta '+(p>0?'up':'down');s.textContent=(p>0?'▲ ':'▼ ')+r+'%';s.title=(p>0?'زيادة ':'نقص ')+r+'% عن الفترة السابقة';return s}
+
+function kpis(){var d=st.data,t=d.totals,b=d.before,u=d.user,box=$('kpis');box.replaceChildren();
+var hero=el('div','hero');hero.append(el('span','lbl',u?'دخله في هذه المدة':'الدخل في هذه المدة'),el('b','val',usd(t.spent)),delta(t.spent,b&&b.spent));
+var list=[];
+if(u){list.push({n:'الشحن',v:usd(t.topup),d:delta(t.topup,b&&b.topup)});
+list.push(u.pay==='prepaid'?{n:'الرصيد الآن',v:usd(u.balance)}:{n:'عليه الآن («آجل»)',v:usd(u.cost)});}
+else{list.push({n:'المستخدمون النشطون',v:num(t.active)+' من '+num(d.people),d:delta(t.active,b&&b.active)});
+list.push({n:'مستخدمون جدد',v:num(t.new),d:delta(t.new,b&&b.new)});
+list.push({n:'الشحن',v:usd(t.topup),d:delta(t.topup,b&&b.topup)});
+list.push({n:'متوسط دخل المستخدم',t:'الدخل مقسومًا على المستخدمين النشطين',v:usd(t.active?t.spent/t.active:0),d:delta(t.active?t.spent/t.active:0,b?(b.active?b.spent/b.active:0):null)});}
+SV.forEach(function(s){list.push({n:s.n,c:s.c,v:num(t[s.k]),d:delta(t[s.k],b&&b[s.k])})});
+if(u){list.push({n:'حسابات X',v:num(u.accounts_n)});list.push({n:'آخر تنفيذ',v:ago(u.last)})}
+var tiles=el('div','tiles');list.forEach(function(x){var tile=el('div','tile'),lb=el('span','lbl');if(x.c){var sw=el('i');sw.style.setProperty('--c',x.c);lb.append(sw)}
+lb.append(D.createTextNode(x.n));if(x.t)tile.title=x.t;tile.append(lb,el('b','val',x.v));if(x.d)tile.append(x.d);tiles.append(tile)});box.append(hero,tiles)}
+
+function labels(){var d=st.data;return d.edges.slice(0,-1).map(function(t){return shortLabel(d.kind,t)})}
+function income(){var d=st.data,v=d.series.spent,peak=-1;v.forEach(function(x,i){if(x>0&&(peak<0||x>v[peak]))peak=i});
+$('s-income').textContent='ما صرفه '+(d.user?'هذا المستخدم':'المستخدمون')+' على الخدمات المدفوعة («مسبق» و«آجل»)، '+UNIT[d.kind]+'. الأعلى مكتوب فوق عموده.';
+columns($('p-income'),{kind:d.kind,labels:labels(),money:true,series:[{k:'spent',n:'الدخل',c:'var(--c-money)',v:v}],mark:peak<0?null:peak,
+markText:peak<0?'':usd(v[peak]),title:'الدخل '+UNIT[d.kind],empty:'لا دخل في هذه المدة.',tipTitle:function(i){return longLabel(d.kind,i,d.edges)}});
+table($('t-income'),['الفترة','الدخل','الشحن'],v.map(function(x,i){return [longLabel(d.kind,i,d.edges),usd(x),usd(d.series.topup[i])]}).reverse())}
+
+function services(){var d=st.data,lg=$('lg-services');lg.replaceChildren();
+var series=SV.map(function(s){return {k:s.k,n:s.n,c:s.c,v:d.series[s.k],off:!!st.off[s.k]}});
+series.forEach(function(s){var b=el('button');b.type='button';b.setAttribute('aria-pressed',String(!s.off));var k=el('i');k.style.setProperty('--c',s.c);
+b.append(k,el('span',null,s.n),el('b',null,num(d.totals[s.k])));b.onclick=function(){var on=series.filter(function(x){return !x.off}).length;
+if(!s.off&&on===1)return;st.off[s.k]=!st.off[s.k];services()};lg.append(b)});
+$('s-services').textContent='ما نفّذته تطبيقات '+(d.user?'هذا المستخدم':'المستخدمين')+' (كما في أرقام اللوحة)، '+UNIT[d.kind]+'.';
+columns($('p-services'),{kind:d.kind,labels:labels(),series:series,title:'الخدمات المنفّذة '+UNIT[d.kind],empty:'لا خدمات منفّذة في هذه المدة.',
+tipTitle:function(i){return longLabel(d.kind,i,d.edges)}});
+table($('t-services'),['الفترة'].concat(SV.map(function(s){return s.n}),['المجموع']),d.series.repost.map(function(x,i){var row=[longLabel(d.kind,i,d.edges)],sum=0;
+SV.forEach(function(s){row.push(num(d.series[s.k][i]));sum+=d.series[s.k][i]});row.push(num(sum));return row}).reverse())}
+
+function split(){var d=st.data,box=$('split'),total=0,list=SV.map(function(s){total+=d.spent_by[s.k];return {s:s,v:d.spent_by[s.k]}});box.replaceChildren();
+list.sort(function(a,b){return b.v-a.v});var max=list[0].v;
+if(!(total>0)){box.append(el('li','empty','لا دخل في هذه المدة.'));return}
+list.forEach(function(x){var li=el('li'),nm=el('span','nm'),k=el('i');k.style.setProperty('--c',x.s.c);nm.append(k,D.createTextNode(x.s.n));
+var v=el('span','v');v.append(D.createTextNode(usd(x.v)+' '),el('span',null,'· '+share(x.v,total)));
+var b=el('span','b'),f=el('i');f.style.setProperty('--c',x.s.c);f.style.setProperty('--w',(x.v/max*100)+'%');if(!(x.v>0))f.style.display='none';b.append(f);
+li.append(nm,v,b);box.append(li)})}
+
+function hours(){var d=st.data,v=d.hours,peak=-1,sum=0;v.forEach(function(x,i){sum+=x;if(x>0&&(peak<0||x>v[peak]))peak=i});
+$('s-hours').textContent='مجموع الخدمات في كل ساعة من اليوم خلال هذه المدة، بتوقيت جهازك.'+(peak<0?'':' أكثر ساعة نشاطًا: '+pad(peak)+':00.');
+columns($('p-hours'),{kind:'hour',h:200,anchor:'start',labels:v.map(function(x,i){return pad(i)+':00'}),series:[{k:'act',n:'خدمة',c:'var(--c-act)',v:v}],mark:peak<0?null:peak,
+markText:peak<0?'':num(v[peak]),title:'أوقات النشاط',empty:'لا نشاط في هذه المدة.',tipTitle:function(i){return 'الساعة '+pad(i)+':00 – '+pad((i+1)%24)+':00'}});
+table($('t-hours'),['الساعة','الخدمات'],v.map(function(x,i){return [pad(i)+':00',num(x)]}))}
+
+function counts(u){var c=el('span','uc');SV.forEach(function(s){if(!u[s.k])return;var x=el('span'),k=el('i');k.style.setProperty('--c',s.c);
+x.append(k,D.createTextNode(num(u[s.k])+' '+ONE[s.k]));c.append(x)});return c}
+function users(){var d=st.data,card=$('c-users'),list=$('ulist'),more=$('umore');card.hidden=!!d.user;if(d.user)return;list.replaceChildren();
+var total=d.totals.spent,shown=st.all?d.users:d.users.slice(0,12);
+$('s-users').textContent=d.users.length?'من نفّذ أو صرف في هذه المدة ('+num(d.users.length)+')، الأكثر دخلًا أولًا. اضغط على مستخدم لترى تحليلاته.':'';
+if(!d.users.length&&!d.other&&!d.gone){list.append(el('li','empty','لا نشاط للمستخدمين في هذه المدة.'))}
+shown.forEach(function(u){var li=el('li'),b=el('button','urow');b.type='button';var s=el('b','us',usd(u.spent));
+if(total>0&&u.spent>0)s.append(el('small',null,' · '+share(u.spent,total)));
+var meter=el('span','ub'),f=el('i');f.style.width=(total>0?u.spent/total*100:0)+'%';meter.append(f);
+b.append(el('span','un',u.name||'بدون اسم'),s,meter,counts(u));b.setAttribute('aria-label',(u.name||'بدون اسم')+'، '+usd(u.spent)+'. اعرض تحليلاته');
+b.onclick=function(){pick(u.id)};li.append(b);list.append(li)});
+[[d.other,'غير موزّع','خدمات من قبل بدء التحليلات لا يُعرف مستخدمها (المجانية، وما قبل الأسعار)'],[d.gone,'مستخدمون محذوفون',d.gone?num(d.gone.n)+' مستخدم حُذف بعد ما نفّذه':'']].forEach(function(x){
+if(!x[0])return;var li=el('li'),r=el('div','urow dim');r.append(el('span','un',x[1]),el('b','us',usd(x[0].spent)),counts(x[0]),el('span','uc',x[2]));li.append(r);list.append(li)});
+more.hidden=d.users.length<=12;more.textContent=st.all?'عرض أقل':'عرض الكل ('+num(d.users.length)+')';}
+
+function userCard(){var d=st.data,u=d.user,card=$('c-user');card.hidden=!u;if(!u)return;card.replaceChildren();
+var head=el('div','uhead'),h=el('h2',null,u.name||'بدون اسم');h.id='u-name';head.append(h,el('span','chip'+(u.pay==='prepaid'?' pp':''),u.pay==='prepaid'?'مسبق':'آجل'));
+var all=el('button','allb','كل المستخدمين');all.type='button';all.onclick=function(){pick('')};head.append(all);card.append(head);
+var f=el('p','facts');function fact(a,b){var x=el('span');x.append(D.createTextNode(a+' '),el('b',null,b));f.append(x)}
+if(u.created)fact('منذ',dateText(u.created));fact('آخر تنفيذ',ago(u.last));
+if(u.free&&u.free.length)fact('مجاني له',u.free.map(function(k){return ONE[k]}).join('، '));
+var own=Object.keys(u.own||{});if(own.length)fact('سعر خاص',own.map(function(k){return ONE[k]+' '+usd(u.own[k])}).join('، '));card.append(f);
+if(u.accounts.length){var det=el('details','tv');det.open=true;det.append(el('summary',null,'حسابات X ('+num(u.accounts_n)+')، منذ البداية'));var w=el('div','tw'),t=el('table');
+table(t,['الحساب'].concat(SV.map(function(s){return s.n})),u.accounts.map(function(a){return [a.name?'@'+a.name:'—'].concat(SV.map(function(s){return num(a[s.k])}))}));
+w.append(t);det.append(w);card.append(det)}}
+
+function scope(){var d=st.data,s=(d.user?'«'+(d.user.name||'بدون اسم')+'»':'كل المستخدمين')+' · '+RANGE[d.range];
+if(d.before)s+='، والأسهم ▲▼ مقارنةً '+PREV[d.range];$('scope').textContent=s+' · بتوقيت جهازك.';
+var f=[];if(d.live_since)f.push('يُسجَّل نشاط كل مستخدم ودخله ساعةً بساعة منذ '+dateText(d.live_since)+(d.first&&d.first<d.live_since?'، وما قبل ذلك من «سجل الرصيد» والرسم البياني السابق':'')+'.');
+f.push('«الدخل»: ما صرفه المستخدمون على الخدمات المدفوعة، كما في «إجمالي الدخل». «الشحن»: ما شحنوه من رصيد (Binance، والطلبات المؤكدة، وما تضيفه أنت).');
+$('foot').textContent=f.join(' ');var n=new Date(d.now*1000);$('upd').textContent='حُدِّث '+pad(n.getHours())+':'+pad(n.getMinutes())}
+
+function render(){if(!st.data)return;hideTip();scope();kpis();userCard();income();services();split();hours();users()}
+function charts(){if(!st.data)return;hideTip();income();services();hours()}
+
+function load(){var seq=++st.seq,tz=-new Date().getTimezoneOffset();B.classList.add('busy');$('err').hidden=true;
+fetch('/'+ADMIN+'/analytics/data?range='+st.range+'&tz='+tz+(st.user?'&user='+encodeURIComponent(st.user):''),{credentials:'same-origin',cache:'no-store'})
+.then(function(r){if(r.status===401||r.status===403){location.href='/'+ADMIN;throw 0}return r.json()})
+.then(function(j){if(seq!==st.seq)return;if(!j||!j.ok)throw 1;st.data=j;if(st.user&&!j.user){st.user='';sync()}render()})
+.catch(function(e){if(e!==0&&seq===st.seq)$('err').hidden=false}).then(function(){if(seq===st.seq)B.classList.remove('busy')})}
+function sync(){$('user').value=st.user;Array.prototype.forEach.call($('seg').children,function(b){b.setAttribute('aria-checked',String(b.dataset.r===st.range))});
+var q=new URLSearchParams();if(st.range!=='30d')q.set('range',st.range);if(st.user)q.set('user',st.user);
+try{history.replaceState(null,'',location.pathname+(q.toString()?'?'+q.toString():''))}catch(e){}}
+function pick(id){st.user=id;st.all=false;sync();scrollTo({top:0,behavior:'smooth'});load()}
+
+(function(){var q=new URLSearchParams(location.search),r=q.get('range');if(r&&RANGE[r])st.range=r;st.user=q.get('user')||'';
+if(st.user&&!D.querySelector('#user option[value="'+st.user.replace(/[^0-9A-Za-z_-]/g,'')+'"]'))st.user='';sync()})();
+$('seg').addEventListener('click',function(ev){var b=ev.target.closest('button');if(!b||b.dataset.r===st.range)return;st.range=b.dataset.r;st.all=false;sync();load()});
+$('seg').addEventListener('keydown',function(ev){var bs=Array.prototype.slice.call($('seg').children),i=bs.findIndex(function(b){return b.dataset.r===st.range}),k=ev.key==='ArrowLeft'?1:ev.key==='ArrowRight'?-1:0;
+if(!k)return;ev.preventDefault();var nb=bs[Math.max(0,Math.min(bs.length-1,i+k))];nb.focus();nb.click()});
+$('user').addEventListener('change',function(){pick(this.value)});
+$('umore').addEventListener('click',function(){st.all=!st.all;users()});
+$('rf').addEventListener('click',load);$('retry').addEventListener('click',load);
+D.addEventListener('pointerdown',function(ev){if(!ev.target.closest('.plot'))hideTip()});
+var rt=0,lastW=innerWidth;addEventListener('resize',function(){if(innerWidth===lastW)return;lastW=innerWidth;clearTimeout(rt);rt=setTimeout(charts,150)});   /* (a phone's bar showing or hiding changes only the height) */
+D.addEventListener('visibilitychange',function(){if(!D.hidden&&st.data&&Date.now()/1000-st.data.now>60)load()});
+load()})();
+{% endraw %}</script>
+</body></html>"""
+
+
+@app.get(f"/{ADMIN}/analytics")
+def analytics_page():
+    """«التحليلات»: the full page (its numbers come from analytics_data, for the period and user chosen there)."""
     if not logged_in():
-        return jsonify(ok=False), 403
-    data = read_private_json(HISTORY_PATH) or {}
-    hours = {key: [int(value or 0) for value in row[:4]] for key, row in (data.get("hours") or {}).items()
-             if str(key).isdigit() and isinstance(row, list)}
+        return redirect(f"/{ADMIN}")
     with LOCK:
         codes = load_codes()
-    usage, acts = load_usage(), load_acts()
-    users = []
-    for row in codes:
-        done = acts_of(row["id"], acts)
-        users.append({"name": row.get("label") or row.get("code") or "", "like": done["like"], "bookmark": done["bookmark"],
-                      "comment": usage_of(row["id"], usage)["total"]})
-    users = [user for user in users if user["like"] or user["bookmark"] or user["comment"]]
-    users.sort(key=lambda user: -(user["like"] + user["bookmark"] + user["comment"]))
-    return jsonify(ok=True, since=int(data.get("since") or 0), hours=hours, users=users[:12], more=max(0, len(users) - 12))
+    users = sorted(({"id": str(row["id"]), "name": _an_name(row) or "بدون اسم"} for row in codes if row.get("id")),
+                   key=lambda item: item["name"].lower())
+    return render_template_string(ANALYTICS_PAGE, admin=ADMIN, users=users)
+
+
+@app.get(f"/{ADMIN}/analytics/data")
+def analytics_data():
+    """The analytics page's numbers: range (today, 7d, 30d, 90d, 365d, all), tz (the owner's minutes east of UTC),
+    user (one user's, or everyone's)."""
+    if not logged_in():
+        return jsonify(ok=False), 401
+    try:
+        tz = int(request.args.get("tz") or 0)
+    except ValueError:
+        tz = 0
+    return jsonify(ok=True, **analytics_query(str(request.args.get("range") or "30d"), tz, str(request.args.get("user") or "")))
 
 
 @app.post(f"/{ADMIN}/pace")

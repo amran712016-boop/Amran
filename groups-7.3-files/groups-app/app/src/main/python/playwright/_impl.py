@@ -931,6 +931,11 @@ class BrowserContext:
         if not self._routes:
             self._backend.set_router(self.pages[0], None)
 
+    def set_media_blocked(self, block: bool = True) -> None:
+        """(This app's own, not Playwright's.) Images and videos stopped by the browser itself, with no question to
+        Python for each request (in the app: BrowserHost.isMedia). False lets them through again."""
+        self._backend.set_media_blocked(self.pages[0], bool(block))
+
     def new_cdp_session(self, page) -> CDPSession:
         return CDPSession(page)
 

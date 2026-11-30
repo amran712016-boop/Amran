@@ -80,6 +80,8 @@ public final class BrowserHost {
         int cssWidth = 600;
         int cssHeight = 1800;
         volatile PyObject router;
+        /** Images and videos stopped here, by isMedia, with no call into Python (see setBlockMedia). */
+        volatile boolean blockMedia;
         volatile boolean download;
         volatile boolean gone;
     }
@@ -234,6 +236,46 @@ public final class BrowserHost {
             }
             return true;
         }, 10_000, false);
+    }
+
+    /** Images and videos (isMedia) stopped by the app itself for this browser, with no call into Python for each
+     * request: the page's hundreds of requests are let through or stopped here at once. False: they go through. */
+    public static void setBlockMedia(int id, boolean block) {
+        onMain(() -> {
+            Browser b = browsers.get(id);
+            if (b != null) {
+                b.blockMedia = block;
+            }
+            return true;
+        }, 10_000, false);
+    }
+
+    /** An image or a video, as the script's «no images or videos» has it: asked for as an image (Accept: image/…),
+     * asked for in parts (Range: a video's), or from X's video host. Never the page itself. */
+    static boolean isMedia(String url, Map<String, String> headers, boolean mainFrame) {
+        if (mainFrame) {
+            return false;
+        }
+        if (url != null && url.contains("video.twimg.com")) {
+            return true;
+        }
+        if (headers != null) {
+            for (Map.Entry<String, String> header : headers.entrySet()) {
+                String name = String.valueOf(header.getKey());
+                if (name.equalsIgnoreCase("Accept") && String.valueOf(header.getValue()).startsWith("image/")) {
+                    return true;
+                }
+                if (name.equalsIgnoreCase("Range")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static WebResourceResponse blocked() {
+        return new WebResourceResponse("text/plain", "utf-8", 403, "Blocked", new HashMap<>(),
+            new ByteArrayInputStream(new byte[0]));
     }
 
     /** Whether the browser was handed a file to download since this was last asked. */
@@ -458,6 +500,7 @@ public final class BrowserHost {
     private static void destroy(Browser b) {
         b.gone = true;
         b.router = null;
+        b.blockMedia = false;
         WebView view = b.view;
         b.view = null;
         if (view == null) {
@@ -598,8 +641,20 @@ public final class BrowserHost {
 
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            if (browser.gone) {
+                return null;
+            }
+            if (browser.blockMedia) {
+                try {
+                    if (isMedia(String.valueOf(request.getUrl()), request.getRequestHeaders(), request.isForMainFrame())) {
+                        return blocked();
+                    }
+                } catch (RuntimeException e) {
+                    // (the request goes on to the routes, if any)
+                }
+            }
             PyObject decide = browser.router;
-            if (decide == null || browser.gone) {
+            if (decide == null) {
                 return null;
             }
             try {
@@ -619,8 +674,7 @@ public final class BrowserHost {
                 PyObject stop = decide.call(String.valueOf(request.getUrl()), accept, range, request.isForMainFrame(),
                     String.valueOf(request.getMethod()));
                 if (stop != null && stop.toBoolean()) {
-                    return new WebResourceResponse("text/plain", "utf-8", 403, "Blocked", new HashMap<>(),
-                        new ByteArrayInputStream(new byte[0]));
+                    return blocked();
                 }
             } catch (RuntimeException e) {
                 // (the request goes through)

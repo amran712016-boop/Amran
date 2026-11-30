@@ -142,6 +142,8 @@ class DesktopBackend(Backend):
         command += [str(arg) for arg in options.get("args") or []] + ["about:blank"]
         self._process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self._router = None
+        self._media_blocked = False
+        self._paused_on = False
         self.session = None
         try:
             deadline = time.monotonic() + 30
@@ -192,33 +194,44 @@ class DesktopBackend(Backend):
         page._call("Network.setCookies", {"cookies": rows}, 20)
 
     def set_router(self, page, decide) -> None:
-        if decide is None:
-            self._router = None
-            page._call("Fetch.disable", {}, 20)
-            return
-        first = self._router is None
         self._router = decide
+        self._fetch_update(page)
 
-        def paused(params: dict) -> None:
-            request = params.get("request") or {}
-            stop = False
-            if self._router is not None:
-                try:
-                    stop = bool(self._router(str(request.get("url") or ""), RESOURCE_TYPES.get(str(params.get("resourceType") or "Other"), "other"),
-                                             str(request.get("method") or "GET"), request.get("headers")))
-                except Exception:
-                    stop = False
+    def set_media_blocked(self, page, block: bool) -> None:
+        """Images and videos stopped, as in the app: with no routes, only those requests are paused."""
+        self._media_blocked = bool(block)
+        self._fetch_update(page)
+
+    def _fetch_update(self, page) -> None:
+        if not self._paused_on:
+            self.session.on("Fetch.requestPaused", self._paused)
+            self._paused_on = True
+        if self._router is not None:
+            page._call("Fetch.enable", {}, 20)                         # (every request: the routes are asked)
+        elif self._media_blocked:
+            page._call("Fetch.enable", {"patterns": [{"urlPattern": "*", "resourceType": "Image"},
+                                                     {"urlPattern": "*", "resourceType": "Media"},
+                                                     {"urlPattern": "*video.twimg.com*"}]}, 20)
+        else:
+            page._call("Fetch.disable", {}, 20)
+
+    def _paused(self, params: dict) -> None:
+        request = params.get("request") or {}
+        url = str(request.get("url") or "")
+        kind = RESOURCE_TYPES.get(str(params.get("resourceType") or "Other"), "other")
+        stop = self._media_blocked and (kind in ("image", "media") or "video.twimg.com" in url)
+        if not stop and self._router is not None:
             try:
-                if stop:
-                    self.session.send("Fetch.failRequest", {"requestId": params.get("requestId"), "errorReason": "Failed"}, 20)
-                else:
-                    self.session.send("Fetch.continueRequest", {"requestId": params.get("requestId")}, 20)
+                stop = bool(self._router(url, kind, str(request.get("method") or "GET"), request.get("headers")))
             except Exception:
-                pass
-
-        if first:
-            self.session.on("Fetch.requestPaused", paused)
-            page._call("Fetch.enable", {}, 20)
+                stop = False
+        try:
+            if stop:
+                self.session.send("Fetch.failRequest", {"requestId": params.get("requestId"), "errorReason": "Failed"}, 20)
+            else:
+                self.session.send("Fetch.continueRequest", {"requestId": params.get("requestId")}, 20)
+        except Exception:
+            pass
 
     def close(self) -> None:
         if self.session is not None:
@@ -389,6 +402,10 @@ class AndroidBackend(Backend):
             if cookie.get("sameSite"):
                 parts.append("SameSite=" + str(cookie["sameSite"]))
             self._host.setCookie(self.id, url, "; ".join(parts))
+
+    def set_media_blocked(self, page, block: bool) -> None:
+        """Images and videos stopped by the app (BrowserHost.isMedia): no call into Python for each request."""
+        self._host.setBlockMedia(self.id, bool(block))
 
     def set_router(self, page, decide) -> None:
         if decide is None:

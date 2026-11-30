@@ -8101,6 +8101,16 @@ def block_media(context) -> None:
         return
     state = {"allow": False}
     context._media_state = state
+    fast = getattr(context, "set_media_blocked", None)
+    if callable(fast):
+        # (the app's own browser, from app 8.1: images and videos are stopped by the app itself, with no question to
+        # Python for each of the hundreds of requests a page of X makes; an older app has no such call: the routes)
+        try:
+            fast(True)
+            state["fast"] = True
+            return
+        except Exception:
+            pass
 
     def handle(route):
         request = route.request
@@ -8123,6 +8133,11 @@ def allow_media(page) -> None:
     state = getattr(page.context, "_media_state", None)
     if state is not None:
         state["allow"] = True
+        if state.get("fast"):
+            try:
+                page.context.set_media_blocked(False)
+            except Exception:
+                pass
 
 
 # Up to three accounts, each with its own task: the tasks run at the same time, one per account
@@ -13381,11 +13396,43 @@ def program_starts(body: bytes) -> bool:
         shutil.rmtree(trial, ignore_errors=True)
 
 
+# data/backups keeps the copy each update replaced (the script's, content.py's), BACKUPS_KEPT of each kind, the newest:
+# each update used to leave its copy there for good (about 1.1 MB each). The older ones go when the program starts
+# and after each update.
+BACKUPS_KEPT = 2
+
+
+def prune_backups() -> None:
+    """Only the BACKUPS_KEPT newest copies of each kind stay in data/backups (by their version, then their date)."""
+    try:
+        files = [path for path in BACKUPS_DIR.glob("*.py") if path.is_file()]
+    except OSError:
+        return
+    kinds: dict[str, list] = {}
+    for path in files:
+        found = re.fullmatch(r"(.+?)-(\d+(?:\.\d+)*)\.py", path.name)
+        if found:
+            kinds.setdefault(found.group(1), []).append((version_tuple(found.group(2)), path))
+    for copies in kinds.values():
+        def newest(item):
+            try:
+                return item[0], item[1].stat().st_mtime
+            except OSError:
+                return item[0], 0.0
+        copies.sort(key=newest, reverse=True)
+        for _version, path in copies[BACKUPS_KEPT:]:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+
 def install_program(body: bytes) -> None:
     """Keep the running file in data/backups, then put the new one in its place."""
     script = Path(__file__).resolve()
     BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
     shutil.copy2(script, BACKUPS_DIR / f"{script.stem}-{APP_VERSION}.py")
+    prune_backups()
     temporary = script.with_name(script.name + ".new")
     temporary.write_bytes(body)
     try:
@@ -14977,6 +15024,7 @@ def install_content(body: bytes) -> None:
             shutil.copy2(CONTENT_FILE, BACKUPS_DIR / f"content-{APP_VERSION}.py")
         except OSError:
             pass
+        prune_backups()
     temporary = CONTENT_FILE.with_name(CONTENT_FILE.name + ".new")
     temporary.write_bytes(body)
     temporary.replace(CONTENT_FILE)
@@ -17369,4 +17417,5 @@ if __name__ == "__main__":
         print(f"التحديث التلقائي: {type(exc).__name__}: {exc}", flush=True)
     threading.Thread(target=auto_update_loop, name="auto-update", daemon=True).start()
     threading.Thread(target=lambda: (time.sleep(5), claim_welcome()), name="welcome-claim", daemon=True).start()
+    threading.Thread(target=prune_backups, name="old-backups", daemon=True).start()     # (the copies kept before)
     app.run(host=bind_host, port=port, debug=False, threaded=True)

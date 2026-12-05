@@ -903,7 +903,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       pointer-events: none;
     }
     .stop-field input { padding-right: 34px; padding-left: 42px; }
-    /* its lock: open (as at first) the link is emptied once a task starts; locked it stays */
+    /* its lock: locked (as at first) the link stays; open, it is emptied once its task starts */
     .stop-lock {
       position: absolute;
       top: 50%;
@@ -1790,8 +1790,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
               <div class="stop-field">
                 <input id="stop-tweet" name="stop_tweet" type="text" maxlength="300" autocomplete="off" spellcheck="false"
                        placeholder="رابط التغريدة المحددة لهذا القروب" aria-label="رابط التغريدة المحددة لهذا القروب">
-                <button id="stop-lock" class="stop-lock" type="button" aria-pressed="false" aria-label="قفل الرابط: يبقى بعد التنفيذ"
-                        title="مفتوح: يُمسح الرابط بعد بدء المهمة"><i class="i i-unlock" aria-hidden="true"></i></button>
+                <button id="stop-lock" class="stop-lock" type="button" aria-pressed="true" aria-label="فتح القفل: يُمسح الرابط بعد التنفيذ"
+                        title="مقفل: يبقى الرابط بعد بدء المهمة"><i class="i i-lock" aria-hidden="true"></i></button>
               </div>
             </div>
             <ul id="group-list" class="saved-list"></ul>
@@ -2055,11 +2055,15 @@ EMBEDDED_PAGE = r'''<!doctype html>
   const tokenField = document.getElementById("auth_token");
   function lockToken() {}
   const stopField = document.getElementById("stop-tweet");
-  // Its lock: open (as at first) the link is emptied once a task starts; locked it stays for the next task.
-  // Kept on this phone.
+  // Its lock: locked at first (the link stays for the next task); opened, the link is emptied once its task
+  // starts. Kept on this phone, under a new name: a choice kept when it was open at first is not carried over,
+  // so every phone starts locked once.
   const stopLock = document.getElementById("stop-lock");
-  let stopLocked = false;
-  try { stopLocked = localStorage.getItem("x_stop_lock") === "1"; } catch (_) {}
+  let stopLocked = true;
+  try {
+    localStorage.removeItem("x_stop_lock");
+    stopLocked = localStorage.getItem("x_stop_open") !== "1";
+  } catch (_) {}
   function paintStopLock() {
     stopLock.setAttribute("aria-pressed", String(stopLocked));
     stopLock.querySelector(".i").className = "i " + (stopLocked ? "i-lock" : "i-unlock");
@@ -2069,7 +2073,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
   paintStopLock();
   stopLock.addEventListener("click", () => {
     stopLocked = !stopLocked;
-    try { localStorage.setItem("x_stop_lock", stopLocked ? "1" : "0"); } catch (_) {}
+    try { if (stopLocked) localStorage.removeItem("x_stop_open"); else localStorage.setItem("x_stop_open", "1"); } catch (_) {}
     paintStopLock();
     showNotice(stopLocked ? "قُفل رابط التغريدة المحددة: يبقى بعد التنفيذ (في كل القروبات)." : "فُتح القفل: يُمسح رابط التغريدة المحددة لكل قروب بعد بدء مهمته.", true);
   });

@@ -883,8 +883,13 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .links-foot .btn { min-height: 30px; padding: 0 10px; font-size: 12px; }
     #links-count.is-bad { color: var(--bad); font-weight: 500; }
 
-    .stop-row { position: relative; margin-top: 8px; }
-    .stop-row::before {
+    /* the picked group's own tweet (each group keeps its own link): above the groups, named for its group */
+    .stop-row { margin: 0 0 8px; padding: 8px; border: 1px solid var(--brand-line); border-radius: 14px; background: var(--brand-soft); }
+    .stop-for { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0 2px 6px; font-size: 12px; font-weight: 600; color: var(--brand-2); }
+    .stop-for .i { flex: none; width: 13px; height: 13px; }
+    .stop-for bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .stop-field { position: relative; }
+    .stop-field::before {
       content: "";
       position: absolute;
       top: 50%;
@@ -897,7 +902,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       mask: var(--ic-target) center / contain no-repeat;
       pointer-events: none;
     }
-    .stop-row input { padding-right: 34px; padding-left: 42px; }
+    .stop-field input { padding-right: 34px; padding-left: 42px; }
     /* its lock: open (as at first) the link is emptied once a task starts; locked it stays */
     .stop-lock {
       position: absolute;
@@ -1780,6 +1785,15 @@ EMBEDDED_PAGE = r'''<!doctype html>
           </div>
           <div id="group-box" class="saved-sessions" hidden>
             <p class="field-label">اختر قروبًا</p>
+            <div id="stop-row" class="stop-row" hidden>
+              <p class="stop-for"><i class="i i-hash" aria-hidden="true"></i><bdi id="stop-group"></bdi></p>
+              <div class="stop-field">
+                <input id="stop-tweet" name="stop_tweet" type="text" maxlength="300" autocomplete="off" spellcheck="false"
+                       placeholder="رابط التغريدة المحددة لهذا القروب" aria-label="رابط التغريدة المحددة لهذا القروب">
+                <button id="stop-lock" class="stop-lock" type="button" aria-pressed="false" aria-label="قفل الرابط: يبقى بعد التنفيذ"
+                        title="مفتوح: يُمسح الرابط بعد بدء المهمة"><i class="i i-unlock" aria-hidden="true"></i></button>
+              </div>
+            </div>
             <ul id="group-list" class="saved-list"></ul>
           </div>
           <div id="links-box" class="links-box" hidden>
@@ -1789,12 +1803,6 @@ EMBEDDED_PAGE = r'''<!doctype html>
               <span id="links-count" aria-live="polite"></span>
               <button id="links-clear" class="btn btn-ghost ic i-x" type="button">مسح</button>
             </div>
-          </div>
-          <div id="stop-row" class="stop-row">
-            <input id="stop-tweet" name="stop_tweet" type="text" maxlength="300" autocomplete="off" spellcheck="false"
-                   placeholder="رابط التغريدة المحددة" aria-label="التغريدة المحددة">
-            <button id="stop-lock" class="stop-lock" type="button" aria-pressed="false" aria-label="قفل الرابط: يبقى بعد التنفيذ"
-                    title="مفتوح: يُمسح الرابط بعد بدء المهمة"><i class="i i-unlock" aria-hidden="true"></i></button>
           </div>
         </section>
 
@@ -2063,7 +2071,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     stopLocked = !stopLocked;
     try { localStorage.setItem("x_stop_lock", stopLocked ? "1" : "0"); } catch (_) {}
     paintStopLock();
-    showNotice(stopLocked ? "قُفل رابط التغريدة المحددة: يبقى بعد التنفيذ." : "فُتح القفل: يُمسح رابط التغريدة المحددة بعد بدء المهمة.", true);
+    showNotice(stopLocked ? "قُفل رابط التغريدة المحددة: يبقى بعد التنفيذ (في كل القروبات)." : "فُتح القفل: يُمسح رابط التغريدة المحددة لكل قروب بعد بدء مهمته.", true);
   });
   const pinField = document.getElementById("chat-pin");
   const groupsButton = document.getElementById("groups-button");
@@ -2137,7 +2145,6 @@ EMBEDDED_PAGE = r'''<!doctype html>
     linksMode = on;
     linksButton.setAttribute("aria-pressed", on ? "true" : "false");
     linksBox.hidden = !on;
-    stopRow.hidden = on;
     waitGroupsLabel.hidden = on;
     groupsButton.textContent = on ? "القروبات" : "عرض القروبات";
     groupBox.hidden = on || groupNames.length === 0;
@@ -2253,6 +2260,39 @@ EMBEDDED_PAGE = r'''<!doctype html>
   try {
     ["x_selected_group", "x_tweet_links", "x_links_mode"].forEach((name) => localStorage.removeItem(name));
   } catch (_) {}
+  // Each group its own tweet (group name -> its link): the box above the groups shows the picked group's, and
+  // another group shows its own (or nothing). Kept with the account's setup and in its panel.
+  let groupStops = {};
+  const stopGroupName = document.getElementById("stop-group");
+  function cleanStops(value) {
+    const out = {};
+    if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+    Object.keys(value).slice(0, 300).forEach((name) => {
+      const group = String(name || "").replace(/\s+/g, " ").trim();
+      const link = String(value[name] || "").trim().slice(0, 300);
+      if (group && group.length <= 80 && link) out[group] = link;
+    });
+    return out;
+  }
+  // (a setup kept before each group had its own: its one link was its group's)
+  function stopsFrom(state) {
+    if (state && state.stops && typeof state.stops === "object") return cleanStops(state.stops);
+    if (state && state.group && state.stop) return cleanStops({[state.group]: state.stop});
+    return {};
+  }
+  function paintStopBox() {
+    stopRow.hidden = !selectedGroup;
+    stopGroupName.textContent = selectedGroup;
+    const link = (selectedGroup && groupStops[selectedGroup]) || "";
+    if (stopField.value !== link) stopField.value = link;
+  }
+  stopField.addEventListener("input", () => {
+    if (!selectedGroup) return;
+    const link = stopField.value.trim().slice(0, 300);
+    if (link) groupStops[selectedGroup] = link; else delete groupStops[selectedGroup];
+    snapshotActive();
+    pushScreen();
+  });
 
   function clientId() {
     const key = "x_desk_client";
@@ -2598,7 +2638,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     accountState[activeToken] = {
       group: selectedGroup,
       groups: groupNames.slice(0, 200),
-      stop: stopField.value.trim(),
+      stops: cleanStops(groupStops),
       pin: pinField.value.trim(),
       actions: selectedActions(),
       links: linksMode,
@@ -2611,7 +2651,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     if (state) {
       groupNames = Array.isArray(state.groups) ? state.groups : [];
       selectedGroup = state.group || "";
-      stopField.value = state.stop || "";
+      groupStops = stopsFrom(state);
       if (Array.isArray(state.actions) && state.actions.length) {
         ["repost", "like", "bookmark", "comment"].forEach((key) => {
           const box = document.getElementById("action-" + key);
@@ -2625,7 +2665,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     } else {
       groupNames = [];
       selectedGroup = "";
-      stopField.value = "";
+      groupStops = {};
       linksField.value = "";
       setLinksMode(false);
       renderGroups();
@@ -2665,6 +2705,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
   }
   function selectAccount(token) {
     if (token === activeToken) { setAccountPanel(false); return; }
+    flushScreen();
     snapshotActive();
     activeToken = token;
     const row = sessionRows.find((item) => item.token === token);
@@ -2688,12 +2729,13 @@ EMBEDDED_PAGE = r'''<!doctype html>
       showNotice("الحد الأقصى " + MAX_ACCOUNTS + " حسابات. احذف حسابًا لإضافة آخر.", false);
       return;
     }
+    flushScreen();
     snapshotActive();
     activeToken = "";
     tokenField.value = "";
     lockToken(true);
     pinField.value = "";
-    stopField.value = "";
+    groupStops = {};
     groupNames = [];
     selectedGroup = "";
     setLinksMode(false);
@@ -4010,6 +4052,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       item.append(pick);
       groupList.appendChild(item);
     });
+    paintStopBox();
   }
 
   groupsButton.addEventListener("click", async () => {
@@ -4071,7 +4114,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
     fastRun = false;
     const authToken = tokenField.value.trim();
     const pin = pinField.value.trim();
-    const stopRaw = stopField.value.trim();
+    const taskGroup = selectedGroup;          // (its own box: the link shown is this group's)
+    const stopRaw = taskGroup ? stopField.value.trim() : "";
     const stopMatch = stopRaw.match(/status\/(\d{6,25})/);
     const stopId = stopMatch ? stopMatch[1] : (/^\d{15,25}$/.test(stopRaw) ? stopRaw : "");
     const actions = selectedActions();
@@ -4085,7 +4129,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     } else {
       if (!/^\d{4,8}$/.test(pin)) { showNotice("أدخل رمز الدردشة.", false); revealField(pinField); return; }
       if (!selectedGroup) { showNotice("اعرض القروبات ثم اختر واحدًا.", false); return; }
-      if (!stopId) { showNotice("الصق رابط التغريدة المحددة أو رقمها.", false); stopField.focus(); return; }
+      if (!stopId) { showNotice("الصق رابط التغريدة المحددة لقروب «" + taskGroup + "» أو رقمها.", false); stopField.focus(); return; }
     }
     if (!actions.length) { showNotice("اختر إجراءً واحدًا على الأقل.", false); return; }
     if (usageData && usageData.pay === "prepaid") {
@@ -4121,21 +4165,22 @@ EMBEDDED_PAGE = r'''<!doctype html>
         reply_voice: selectedVoice()
       };
       if (byLinks) task.links = links;
-      else Object.assign(task, {group: selectedGroup, stop_tweet: stopRaw, keep_stop: stopLocked});
+      else Object.assign(task, {group: taskGroup, stop_tweet: stopRaw, keep_stop: stopLocked});
       if (fast) task.fast = true;
       const started = await postJson("/group-run", task, 90000);
       if (!started.success || !started.job_id || !started.job_key) {
         showNotice(started.message || "تعذّر بدء التنفيذ.", false);
         return;
       }
-      if (!byLinks && !stopLocked) {        // (the task has its tweet: the box is emptied for the next one, unless locked)
-        stopField.value = "";
+      if (!byLinks && !stopLocked) {        // (the task has its tweet: its group's box is emptied for the next one, unless locked)
+        if ((groupStops[taskGroup] || "") === stopRaw) delete groupStops[taskGroup];
+        paintStopBox();
         snapshotActive();
         pushScreen();
       }
       const accountRow = sessionRows.find((item) => item.token === authToken);
       const account = accountRow && accountRow.username ? "@" + accountRow.username : "";
-      const name = byLinks ? "روابط (" + links.length + ")" : selectedGroup;
+      const name = byLinks ? "روابط (" + links.length + ")" : taskGroup;
       followTask({
         id: started.job_id,
         key: started.job_key,
@@ -4145,7 +4190,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       });
       showNotice(started.queued
         ? "أُضيفت المهمة إلى الانتظار: " + (started.message || "تبدأ تلقائيًا بعد انتهاء ما قبلها على هذا الحساب.").replace(/^في الانتظار: /, "")
-        : (byLinks ? "بدأت مهمة على " + links.length + " تغريدة من الروابط." : "بدأت مهمة «" + selectedGroup + "»."), true);
+        : (byLinks ? "بدأت مهمة على " + links.length + " تغريدة من الروابط." : "بدأت مهمة «" + taskGroup + "»."), true);
     } catch (_) {
       showNotice("تعذّر الاتصال أثناء التنفيذ.", false);
     } finally {
@@ -4174,19 +4219,27 @@ EMBEDDED_PAGE = r'''<!doctype html>
   }
 
   let screenTimer = 0;
+  function sendScreen() {
+    screenTimer = 0;
+    const payload = {
+      auth_token: tokenField.value.trim(),
+      chat_pin: pinField.value.trim(),
+      group: selectedGroup,
+      stops: cleanStops(groupStops),
+      actions: selectedActions()
+    };
+    if (groupNames.length) payload.groups = groupNames;
+    postJson("/screen", payload).catch(() => {});
+  }
   function pushScreen() {
     clearTimeout(screenTimer);
-    screenTimer = setTimeout(() => {
-      const payload = {
-        auth_token: tokenField.value.trim(),
-        chat_pin: pinField.value.trim(),
-        group: selectedGroup,
-        stop_tweet: stopField.value.trim(),
-        actions: selectedActions()
-      };
-      if (groupNames.length) payload.groups = groupNames;
-      postJson("/screen", payload).catch(() => {});
-    }, 350);
+    screenTimer = setTimeout(sendScreen, 350);
+  }
+  // (a change not saved yet goes now, to its own account's panel, before another account is shown)
+  function flushScreen() {
+    if (!screenTimer) return;
+    clearTimeout(screenTimer);
+    sendScreen();
   }
 
   function applyScreen(data) {
@@ -4194,7 +4247,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
     if (data.auth_token) tokenField.value = data.auth_token;
     lockToken(true);
     if (data.chat_pin) pinField.value = data.chat_pin;
-    if (typeof data.stop_tweet === "string") stopField.value = data.stop_tweet;
+    if (data.stops && typeof data.stops === "object") groupStops = cleanStops(data.stops);
+    else if (typeof data.stop_tweet === "string") groupStops = data.group ? cleanStops({[data.group]: data.stop_tweet}) : {};
     if (Array.isArray(data.actions) && data.actions.length) {
       ["repost", "like", "bookmark", "comment"].forEach((key) => {
         const box = document.getElementById("action-" + key);
@@ -4209,6 +4263,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     } else if (data.group) {
       selectedGroup = data.group;
     }
+    paintStopBox();
   }
 
   async function restoreScreen() {
@@ -13857,8 +13912,24 @@ active_token = ""
 
 
 def blank_screen() -> dict:
-    return {"auth_token": "", "chat_pin": "", "groups": [], "group": "", "stop_tweet": "",
+    return {"auth_token": "", "chat_pin": "", "groups": [], "group": "", "stops": {},
             "actions": ["repost", "like", "bookmark"], "job_id": "", "job_key": "", "started_at": 0}
+
+
+GROUP_STOPS_KEPT = 300
+
+
+def clean_group_stops(value) -> dict[str, str]:
+    """Each group's own tweet (group name -> the link pasted for it), as the page keeps them."""
+    out: dict[str, str] = {}
+    if not isinstance(value, dict):
+        return out
+    for name, link in list(value.items())[:GROUP_STOPS_KEPT]:
+        group = re.sub(r"\s+", " ", str(name or "")).strip()
+        link = str(link or "").strip()[:300]
+        if group and len(group) <= 80 and link:
+            out[group] = link
+    return out
 
 
 def clean_screen(loaded: dict) -> dict:
@@ -13875,7 +13946,10 @@ def clean_screen(loaded: dict) -> dict:
         picked = [action for action in actions if isinstance(action, str) and action in ALLOWED_ACTIONS]
         if picked:
             row["actions"] = list(dict.fromkeys(picked))
-    row["stop_tweet"] = str(loaded.get("stop_tweet") or "")
+    row["stops"] = clean_group_stops(loaded.get("stops"))
+    if not row["stops"] and loaded.get("stop_tweet") and row["group"]:
+        # (a panel saved before each group had its own tweet: its one link was its group's)
+        row["stops"] = clean_group_stops({row["group"]: loaded.get("stop_tweet")})
     try:
         row["started_at"] = float(loaded.get("started_at") or 0)
     except (TypeError, ValueError):
@@ -13997,7 +14071,7 @@ def screen_payload(token: str | None = None) -> dict:
         "chat_pin": row.get("chat_pin") or "",
         "groups": list(row.get("groups") or []),
         "group": row.get("group") or "",
-        "stop_tweet": row.get("stop_tweet") or "",
+        "stops": dict(row.get("stops") or {}),
         "actions": list(row.get("actions") or []),
         "job_id": row.get("job_id") or "",
         "job_key": row.get("job_key") or "",
@@ -14035,8 +14109,8 @@ def save_screen_endpoint(access_path: str):
     group_name = re.sub(r"\s+", " ", str(data.get("group") or "")).strip()
     if group_name and len(group_name) <= 80:
         fields["group"] = group_name
-    if "stop_tweet" in data:
-        fields["stop_tweet"] = str(data.get("stop_tweet") or "").strip()[:300]
+    if isinstance(data.get("stops"), dict):
+        fields["stops"] = clean_group_stops(data["stops"])
     actions = data.get("actions")
     if isinstance(actions, list):
         picked = [action for action in actions if isinstance(action, str) and action in ALLOWED_ACTIONS]
@@ -14221,11 +14295,16 @@ def group_run_endpoint(access_path: str):
         save_screen(auth_token=auth_token, actions=requested_actions, job_id=job_id, job_key=job_key, started_at=time.time())
     else:
         job_id, job_key = begin_job(owner, client_id, requested_count, "login", "فتح القروب…", "execute", group_name)
+        stops = dict(account_screen(auth_token).get("stops") or {})
+        if data.get("keep_stop") is True:
+            stops[group_name] = stop_raw[:300]
+        else:
+            stops.pop(group_name, None)                 # (this group's emptied for the next one, unless locked)
         save_screen(
             auth_token=auth_token,
             chat_pin=pin,
             group=group_name,
-            stop_tweet=stop_raw if data.get("keep_stop") is True else "",   # (emptied for the next one, unless locked)
+            stops=clean_group_stops(stops),
             actions=requested_actions,
             job_id=job_id,
             job_key=job_key,

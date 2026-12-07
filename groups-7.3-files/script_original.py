@@ -4433,8 +4433,14 @@ EMBEDDED_PAGE = r'''<!doctype html>
       const data = await response.json();
       if (!data.success) return;
       if (data.available && !appButton.disabled) {
-        appText.textContent = "نسخة جديدة من التطبيق " + data.version + (data.installed ? " (عندك " + data.installed + ")" : "");
-        appButton.textContent = "تنزيل التطبيق" + (data.size_text ? " · " + data.size_text : "");
+        if (data.downloaded) {
+          // (already in the phone's downloads: it is installed, not downloaded again)
+          appReady("نسخة " + data.version + " من التطبيق نُزّلت وجاهزة للتثبيت" + (data.installed ? " (عندك " + data.installed + ")" : ""));
+        } else {
+          appText.textContent = "نسخة جديدة من التطبيق " + data.version + (data.installed ? " (عندك " + data.installed + ")" : "");
+          appButton.dataset.mode = "download";
+          appButton.textContent = "تنزيل التطبيق" + (data.size_text ? " · " + data.size_text : "");
+        }
         if (!appWatch) document.getElementById("app-progress").hidden = true;
       }
       appBar.hidden = !data.available;
@@ -4452,7 +4458,40 @@ EMBEDDED_PAGE = r'''<!doctype html>
     appWatch = null;
     if (text) appText.textContent = text;
     appButton.disabled = false;
+    appButton.dataset.mode = "download";
     appButton.textContent = "تنزيل مرة أخرى";
+  }
+  // Downloaded: the button installs it (Android's install screen, or the phone's downloads for an older app).
+  function appReady(text) {
+    clearInterval(appWatch);
+    appWatch = null;
+    if (text) appText.textContent = text;
+    appButton.disabled = false;
+    appButton.dataset.mode = "install";
+    appButton.textContent = "تثبيت";
+  }
+  async function installApp() {
+    appButton.disabled = true;
+    appText.textContent = "يُفتح التثبيت…";
+    let data = null;
+    try {
+      const response = await fetchWithTimeout(apiRoot + "/app-install", {method: "POST", cache: "no-store"}, 30000);
+      data = await response.json();
+    } catch (_) {}
+    appButton.disabled = false;
+    if (!data) {
+      appText.textContent = "تعذّر الاتصال. اضغط «تثبيت» مرة أخرى.";
+    } else if (data.success && data.how === "installer") {
+      appText.textContent = "فُتحت شاشة التثبيت: اضغط «تحديث». إن طلب أندرويد السماح بالتثبيت من BOT GROB فاسمح به ثم ارجع.";
+    } else if (data.success) {
+      appText.textContent = "فُتحت التنزيلات: اضغط على ملف " + (data.name || "التطبيق") + " ثم «تحديث».";
+    } else if (data.downloaded === false) {
+      appText.textContent = data.message || "ملف التطبيق ليس في التنزيلات. اضغط «تنزيل التطبيق».";
+      appButton.dataset.mode = "download";
+      appButton.textContent = "تنزيل التطبيق";
+    } else {
+      appText.textContent = data.message || "تعذّر فتح التثبيت. اضغط «تثبيت» مرة أخرى.";
+    }
   }
   function watchAppDownload(since) {
     clearInterval(appWatch);
@@ -4481,7 +4520,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       appFill.style.width = percent + "%";
       if (data.state === "done") {
         appFill.style.width = "100%";
-        appIdle("اكتمل التنزيل ✓ افتح إشعار «اكتمل التنزيل» واضغط «تحديث».");
+        appReady("اكتمل التنزيل ✓ اضغط «تثبيت» (التحديث يغلق التطبيق، ثم افتحه من جديد).");
       } else if (data.state === "broken") {
         brokenSince = brokenSince || Date.now();
         appText.textContent = "انقطع الاتصال عند " + percent + "%… يكمل وحده لما يرجع الإنترنت.";
@@ -4493,6 +4532,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     }, 1000);
   }
   appButton.addEventListener("click", async () => {
+    if (appButton.dataset.mode === "install") return installApp();
     appButton.disabled = true;
     appText.textContent = "جارٍ التجهيز…";
     try {
@@ -16896,6 +16936,15 @@ _app_update_cache: dict = {"at": 0.0, "latest": None}
 _installed_app: dict = {}
 
 
+def _android_app():
+    """This app's own Android side (its Application: the context Android's services are asked through)."""
+    from java import jclass
+    try:
+        return jclass("com.chaquo.python.Python").getPlatform().getApplication()
+    except Exception:
+        return jclass("android.app.ActivityThread").currentApplication()
+
+
 def installed_app() -> dict:
     """This app as installed (its package, versionCode and versionName), or {} outside the app."""
     if not IN_APP:
@@ -16903,11 +16952,7 @@ def installed_app() -> dict:
     if _installed_app:
         return _installed_app
     try:
-        from java import jclass
-        try:
-            context = jclass("com.chaquo.python.Python").getPlatform().getApplication()
-        except Exception:
-            context = jclass("android.app.ActivityThread").currentApplication()
+        context = _android_app()
         package = str(context.getPackageName())
         info = context.getPackageManager().getPackageInfo(package, 0)
         try:
@@ -16921,7 +16966,8 @@ def installed_app() -> dict:
 
 
 def app_update_info(fresh: bool = False) -> dict:
-    """{"available": a newer build of this same app is on the control server, "version", "size", "name", "installed"}."""
+    """{"available": a newer build of this same app is on the control server, "version", "size", "name", "installed",
+    "downloaded": that build is already in the phone's downloads, finished (the page then offers «تثبيت»)}."""
     installed = installed_app()
     if not installed or not control_configured():
         return {"available": False}
@@ -16944,8 +16990,124 @@ def app_update_info(fresh: bool = False) -> dict:
             and int(latest.get("code") or 0) > installed["code"]
     except (TypeError, ValueError):
         newer = False
+    downloaded = newer and downloaded_app_build(latest) is not None
     return {"available": newer, "version": str(latest.get("version") or "")[:40], "size": int(latest.get("size") or 0),
-            "name": str(latest.get("name") or "BOT-GROB.apk")[:80], "installed": installed["version"]}
+            "name": str(latest.get("name") or "BOT-GROB.apk")[:80], "installed": installed["version"],
+            "downloaded": downloaded}
+
+
+# «تثبيت»: a build of this app that the page downloaded is in the phone's downloads (Android's downloads got it through
+# this app). While it is the newest, the page offers to install it, not to download it again. It is found there by
+# where it came from (this app's «app-download»), its size and its fingerprint (each file read once). «تثبيت» hands
+# it to Android's own install screen. Android lets an app open that screen only when the app declares that it may ask
+# for installs (from 8.2 on); for an older app the phone's downloads open instead, the file at the top, to be tapped.
+APK_MIME = "application/vnd.android.package-archive"
+_apk_fingerprints: dict = {}            # (download id, its time in the downloads) -> the file's sha256
+
+
+def _android_downloads():
+    from java import jclass
+    return _android_app().getSystemService(jclass("android.content.Context").DOWNLOAD_SERVICE)
+
+
+def _apk_fingerprint(manager, download_id: int, size: int, known: str = "") -> str:
+    """The sha256 of a finished download, read through Android's downloads (known: read before, the file is only
+    checked to be still there); "" when it is not there or not that size."""
+    try:
+        handle = manager.openDownloadedFile(download_id)
+    except Exception:
+        return ""
+    try:
+        if int(handle.getStatSize()) != size:
+            return ""
+        if known:
+            return known
+        digest = hashlib.sha256()
+        with os.fdopen(int(handle.detachFd()), "rb") as source:
+            for chunk in iter(lambda: source.read(1 << 20), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except Exception:
+        return ""
+    finally:
+        try:
+            handle.close()
+        except Exception:
+            pass
+
+
+def downloaded_app_build(latest: dict | None) -> int | None:
+    """The id in Android's downloads of this build (the control server's newest: its size and fingerprint), as this
+    app downloaded it, finished and still there (the newest such); None when it is not."""
+    try:
+        size, wanted = int((latest or {}).get("size") or 0), str((latest or {}).get("sha256") or "")
+    except (TypeError, ValueError):
+        return None
+    if not IN_APP or size <= 0 or not wanted:
+        return None
+    rows = []
+    cursor = None
+    try:
+        from java import jclass
+        downloads = jclass("android.app.DownloadManager")
+        manager = _android_downloads()
+        query = downloads.Query()
+        query.setFilterByStatus(downloads.STATUS_SUCCESSFUL)
+        cursor = manager.query(query)
+        while cursor is not None and cursor.moveToNext():
+            link = str(cursor.getString(cursor.getColumnIndex(downloads.COLUMN_URI)) or "")
+            if link.split("?", 1)[0].endswith("/app-download") \
+                    and int(cursor.getLong(cursor.getColumnIndex(downloads.COLUMN_TOTAL_SIZE_BYTES))) == size:
+                rows.append((int(cursor.getLong(cursor.getColumnIndex(downloads.COLUMN_LAST_MODIFIED_TIMESTAMP))),
+                             int(cursor.getLong(cursor.getColumnIndex(downloads.COLUMN_ID)))))
+    except Exception:
+        return None
+    finally:
+        try:
+            if cursor is not None:
+                cursor.close()
+        except Exception:
+            pass
+    for when, download_id in sorted(rows, reverse=True):
+        seen = _apk_fingerprint(manager, download_id, size, _apk_fingerprints.get((download_id, when), ""))
+        if seen:
+            _apk_fingerprints[(download_id, when)] = seen
+        if seen and hmac.compare_digest(seen, wanted):
+            return download_id
+    return None
+
+
+def app_may_install() -> bool:
+    """Whether this app declares that it may ask Android for installs (8.2 on): then it opens the install screen."""
+    try:
+        from java import jclass
+        context = _android_app()
+        info = context.getPackageManager().getPackageInfo(
+            context.getPackageName(), jclass("android.content.pm.PackageManager").GET_PERMISSIONS)
+        return "android.permission.REQUEST_INSTALL_PACKAGES" in [str(name) for name in (info.requestedPermissions or [])]
+    except Exception:
+        return False
+
+
+def open_app_install(download_id: int) -> str:
+    """Android's install screen for this download ("installer"); for an app that may not open it, the phone's
+    downloads, where the file is ("downloads")."""
+    from java import jclass
+    intent_class = jclass("android.content.Intent")
+    context = _android_app()
+    if app_may_install():
+        try:
+            intent = intent_class(intent_class.ACTION_VIEW)
+            intent.setDataAndType(_android_downloads().getUriForDownloadedFile(download_id), APK_MIME)
+            intent.addFlags(intent_class.FLAG_GRANT_READ_URI_PERMISSION | intent_class.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            return "installer"
+        except Exception as exc:
+            print(f"تعذّر فتح شاشة التثبيت ({exc}): تُفتح التنزيلات.", flush=True)
+    intent = intent_class(jclass("android.app.DownloadManager").ACTION_VIEW_DOWNLOADS)
+    intent.addFlags(intent_class.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
+    return "downloads"
 
 
 def _control_open(action: str, body: dict, seconds: float = 60):
@@ -16983,6 +17145,44 @@ def app_update_endpoint(access_path: str):
     info = app_update_info(fresh=bool(request.args.get("fresh")))
     size = int(info.get("size") or 0)
     return jsonify(success=True, size_text=(f"{size / 1048576:.1f} ميجابايت" if size >= 1048576 else ""), **info)
+
+
+@app.post("/<access_path>/app-install")
+def app_install_endpoint(access_path: str):
+    """«تثبيت»: the newest build, as downloaded into the phone's downloads, handed to Android's install screen (or,
+    for an app before 8.2, the phone's downloads open with it). Not there (deleted, or another build was published
+    since): the page offers the download again."""
+    if not hmac.compare_digest(access_path, ACCESS_PATH):
+        abort(404)
+    if not installed_app():
+        return jsonify(success=False, downloaded=False, message="التثبيت من داخل التطبيق فقط.")
+    with _app_update_lock:
+        latest = _app_update_cache["latest"]
+    found = downloaded_app_build(latest)
+    with _app_download_lock:
+        just_done = _app_download["state"] == "done" and time.time() - _app_download["at"] < 120
+    deadline = time.monotonic() + (10 if just_done else 0)       # (Android's downloads may still be closing the file)
+    while found is None and time.monotonic() < deadline:
+        time.sleep(1)
+        found = downloaded_app_build(latest)
+    if found is None:
+        app_update_info(fresh=True)                              # (another build published since: its own download)
+        with _app_update_lock:
+            latest = _app_update_cache["latest"]
+        found = downloaded_app_build(latest)
+    if found is None:
+        return jsonify(success=False, downloaded=False,
+                       message="ملف التطبيق ليس في التنزيلات (حُذف أو لم يكتمل أو نُشر إصدار أحدث). اضغط «تنزيل التطبيق».")
+    try:
+        how = open_app_install(found)
+    except Exception as exc:
+        print(f"تعذّر فتح التثبيت: {exc}", flush=True)
+        return jsonify(success=False, downloaded=True,
+                       message="تعذّر فتح شاشة التثبيت. افتح التنزيلات في الهاتف واضغط على ملف التطبيق.")
+    print("تثبيت التطبيق: " + ("فُتحت شاشة التثبيت" if how == "installer" else "فُتحت التنزيلات (هذا الإصدار لا يفتح التثبيت مباشرة)"),
+          flush=True)
+    return jsonify(success=True, downloaded=True, how=how, name=str((latest or {}).get("name") or "BOT-GROB.apk")[:80],
+                   version=str((latest or {}).get("version") or "")[:40])
 
 
 # What Android's downloads got of the app so far, for the page's progress bar (the bytes this app passed on to them).

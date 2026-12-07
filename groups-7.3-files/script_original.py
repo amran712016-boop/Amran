@@ -10853,8 +10853,10 @@ def tweet_flags_from_api(data, status_id: str) -> dict | None:
 # «الانتقال داخل الصفحة»: once the page is on a tweet, the next tweet is opened inside X's own page, as when a
 # person taps a tweet there (its address changes and X draws the tweet), instead of loading X anew for each one:
 # quicker, and lighter on the phone. It goes on only once the tweet before has left the page and the new one is
-# there, so nothing is ever pressed on the one before. When the new one does not come in time, it is loaded in
-# full as before; two misses in a row and the task loads each tweet in full from then on (its next task tries again).
+# there, so nothing is ever pressed on the one before. When the new one does not come in time, that one is loaded
+# in full, and the next one is opened inside the page again: misses, however many, never turn the rest of the task
+# to full loads (they used to: two in a row, and every tweet in full to the end of the task, slow for the rest of it
+# after a moment of weak connection).
 # After IN_PAGE_FULL_EVERY tweets opened inside the page (a number between the two, picked anew each time) the next
 # one is loaded in full, as before: the page starts fresh again. Any tweet loaded in full starts the count again.
 # X refusing a press does not change how tweets are opened (it used to: every tweet in full after the first refusal,
@@ -10874,7 +10876,7 @@ IN_PAGE_WAIT_SECONDS = 7
 IN_PAGE_FULL_EVERY = (1, 3)                 # (unless the panel's «سرعة التنفيذ» says otherwise: _pace["in_page"])
 IN_PAGE_FULL_MOST = 50
 FAST_IN_PAGE_EVERY = (3, 15)                # («تنفيذ سريع»: this many tweets inside the page, then one loaded in full)
-_in_page: dict[int, dict] = {}              # id(page) -> {"since_full", "full_at", "missed", "off", "refused"}
+_in_page: dict[int, dict] = {}              # id(page) -> {"since_full", "full_at", "fast"}
 
 MOVE_IN_PAGE_JS = r"""
 ({path, statusId}) => {
@@ -10912,13 +10914,13 @@ def move_in_page(page, status_id: str, canonical: str) -> bool:
     if not in_page_moves_on(page) or not status_id:
         return False
     state = _in_page_state(page)
-    if state["off"] or state["since_full"] >= state["full_at"]:
+    if state["since_full"] >= state["full_at"]:
         return False                                # (in full; once loaded, the count starts again)
     path = canonical if re.fullmatch(r"/[A-Za-z0-9_]{1,15}/status/\d{6,25}", canonical or "") \
         else f"/i/web/status/{status_id}"
     if via_home_on() and not go_home_in_page(page):
-        in_page_moved(page, False)                  # (a miss: two in a row and the task loads each tweet in full)
-        trace_click("عبر الرئيسية: لم تكتمل العودة إلى الصفحة الرئيسية، فتُحمَّل التغريدة كاملة")
+        # (this one only: the one after goes through home again)
+        trace_click("عبر الرئيسية: لم تكتمل العودة إلى الصفحة الرئيسية، فتُحمَّل هذه التغريدة وحدها كاملة، والتالية عبر الرئيسية كالعادة")
         return False
     try:
         return page.evaluate(MOVE_IN_PAGE_JS, {"path": path, "statusId": status_id}) == "ok"
@@ -10930,8 +10932,8 @@ def move_in_page(page, status_id: str, canonical: str) -> bool:
 # goes back to their timeline), then to the next tweet, both inside X's page with no full load. The next tweet is
 # opened only once everything of the tweet before (it, its replies, its reply box) has left the page, so nothing of
 # it is left to be read or pressed. After each tweet, while another is to come inside the page, the page goes home at
-# once and waits there (in_page_rest). When home does not come in time, the next tweet is loaded in full, as before
-# (a miss: two in a row and the task loads each tweet in full). On unless the panel's «عبر الصفحة الرئيسية» is off.
+# once and waits there (in_page_rest). When home does not come in time, the next tweet is loaded in full, as before,
+# that one only: the one after goes through home again. On unless the panel's «عبر الصفحة الرئيسية» is off.
 IN_PAGE_VIA_HOME = True
 HOME_LEFT_SECONDS = 4
 
@@ -10988,7 +10990,7 @@ def in_page_rest(page) -> None:
     if page is None or not via_home_on() or not in_page_moves_on(page):
         return
     state = _in_page_state(page)
-    if state["off"] or state["since_full"] >= state["full_at"]:
+    if state["since_full"] >= state["full_at"]:
         return                                      # (the next one is loaded in full anyway)
     if not go_home_in_page(page):
         trace_click("عبر الرئيسية: لم تكتمل العودة إلى الصفحة الرئيسية بعد التغريدة")
@@ -11000,7 +11002,7 @@ def _in_page_full_at(fast: bool = False) -> int:
 
 
 def _in_page_state(page) -> dict:
-    return _in_page.setdefault(id(page), {"since_full": 0, "full_at": _in_page_full_at(), "missed": 0, "off": False})
+    return _in_page.setdefault(id(page), {"since_full": 0, "full_at": _in_page_full_at()})
 
 
 def in_page_loaded(page) -> None:
@@ -11032,15 +11034,12 @@ def in_page_fresh(page, fast: bool = False) -> None:
 
 
 def in_page_moved(page, shown: bool) -> None:
-    state = _in_page_state(page)
+    """A tweet opened inside the page counts toward the next full load. One that did not show inside the page in time
+    was loaded in full instead, that one only: the next one is opened inside the page again."""
     if shown:
-        state["since_full"] += 1
-        state["missed"] = 0
-        return
-    state["missed"] += 1
-    if state["missed"] >= 2 and not state["off"]:
-        state["off"] = True
-        trace_click("الانتقال داخل الصفحة لم ينجح مرتين متتاليتين: كل تغريدة تُحمَّل كاملة في باقي المهمة")
+        _in_page_state(page)["since_full"] += 1
+    else:
+        trace_click("لم تظهر التغريدة داخل الصفحة في وقتها: حُمّلت هذه وحدها كاملة، والتالية تُفتح داخل الصفحة كالعادة")
 
 
 # The silent retry («إعادة صامتة») of a button no touch reached opens its tweet again inside the page too, with no
@@ -11048,8 +11047,8 @@ def in_page_moved(page, shown: bool) -> None:
 # (as a person tapping the author's name; home when the author is not known), then to the tweet again, both inside
 # X's page. It goes on only once the tweet has left the page, and then only once it is there again drawn anew (none
 # of the page between still showing), so nothing is pressed on what was there before. When either does not come in
-# time, the tweet is loaded in full, as before; after two such misses in a task its retries are loaded in full. While
-# the task loads each tweet in full (the move did not work), so do its retries.
+# time, the tweet is loaded in full, as before, for that retry only: the next retry tries inside the page again,
+# however many missed before (they used to: after two misses, every retry of the task in full).
 REOPEN_LEFT_SECONDS = 3
 
 REOPEN_LEAVE_JS = r"""
@@ -11104,16 +11103,10 @@ def reopen_in_page(page, status_id: str, path: str) -> bool:
     if not in_page_moves_on(page) or not status_id:
         return False
     state = _in_page_state(page)
-    if state["off"]:
-        trace_click("إعادة صامتة: الانتقال داخل الصفحة متوقف في هذه المهمة")
-        return False
-    if state.get("reopen_missed", 0) >= 2:
-        return False
     back = path if re.fullmatch(r"/[A-Za-z0-9_]{1,15}/status/\d{6,25}", path or "") else f"/i/web/status/{status_id}"
 
     def missed(why: str) -> bool:
-        state["reopen_missed"] = state.get("reopen_missed", 0) + 1
-        trace_click(f"إعادة صامتة: {why}")
+        trace_click(f"إعادة صامتة: {why}")    # (this retry in full; the next one tries inside the page again)
         return False
 
     try:
@@ -11146,7 +11139,6 @@ def reopen_in_page(page, status_id: str, path: str) -> bool:
             raise
         return missed(f"تعذر الفتح داخل الصفحة ({type(exc).__name__})")
     state["since_full"] += 1
-    state["reopen_missed"] = 0
     via = "الرئيسية" if went.get("away") == "/home" else "صفحة صاحبها"
     trace_click(f"إعادة صامتة: فُتحت التغريدة من جديد داخل الصفحة عبر {via}، بدون تحميل كامل")
     return True

@@ -8940,16 +8940,23 @@ def goto_x(page, url: str) -> None:
 
 # «التعليقات بمتصفح ويندوز»: while a task with comments works, X sees its browser as Chrome on Windows (a desktop
 # computer): the user agent, what the browser says of itself where a site asks for more (its brands, the platform
-# Windows, not a phone) and navigator.platform, all of the same Chrome version as the browser's own. Nothing else of
-# the browser changes: the page keeps its own width and height (the phone's), so the presses are the same. From the
-# task's start to its end: its first tweet is loaded in full, so X's page starts as Windows; a browser opened again
-# in the task (after a pause) is Windows again; at the end the account's browser is the phone's again, as before
-# (tasks without comments keep the phone's own browser). A browser that already says it is Windows is left as it is.
-# Meanwhile the page's requests go straight to X, not through X's service worker: a request a service worker sends on
-# leaves with the browser's own user agent (the phone's), whatever the page says of itself.
+# Windows, not a phone) and navigator.platform, all of the same Chrome version as the browser's own; and the page has
+# a computer's width and height (WINDOWS_PAGE, on a WINDOWS_SCREEN screen: a laptop's, the page as Chrome shows it
+# there under its own bars and above Windows' taskbar), so X draws its desktop layout. The page is drawn at density 1
+# as on such a screen (fewer pixels than the phone's own page, so no heavier for the phone); the view on the phone
+# keeps its own size and the presses land where they are aimed, as before (they go by the page's own pixels). Nothing
+# else of the browser changes. From the task's start to its end: its first tweet is loaded in full, so X's page starts
+# as Windows; a browser opened again in the task (after a pause) is Windows again; at the end the account's browser is
+# the phone's again, its size too, as before (tasks without comments keep the phone's own browser). A browser that
+# already says it is Windows is left as it is (a computer's: its own size too). Meanwhile the page's requests go
+# straight to X, not through X's service worker: a request a service worker sends on leaves with the browser's own
+# user agent (the phone's), whatever the page says of itself.
 COMMENTS_ON_WINDOWS = True
 WINDOWS_PLATFORM_VERSION = "10.0.0"         # (Windows 10 as Chrome tells it; its user agent says "Windows NT 10.0")
-_windows_pages: dict[int, dict] = {}        # id(page) -> {"session": the DevTools session that set it, "listener"}
+WINDOWS_SCREEN = {"width": 1366, "height": 768}
+WINDOWS_PAGE = {"width": 1366, "height": 657}
+_windows_pages: dict[int, dict] = {}        # id(page) -> {"session": the DevTools session that set it, "listener",
+                                            #              "size": the page's while it is Windows, "before": its own}
 
 OWN_BROWSER_JS = r"""
 async () => {
@@ -9050,11 +9057,80 @@ def windows_browser_on(page) -> bool:
         if browser_closed_error(exc):
             raise
         trace_click("ويندوز: لم يتوقف المرور عبر عامل خدمة X (service worker) في هذا المتصفح")
+    desk = windows_size_on(page, session, held)
     state = _in_page_state(page)
     state["since_full"] = state["full_at"]          # (the next tweet is loaded in full: X's page starts as Windows)
     trace_click(f"مهمة تعليقات: X يرى المتصفح Chrome {metadata['fullVersion'].split('.')[0]} على ويندوز (سطح المكتب) "
-                "حتى نهاية المهمة، والصفحة بعرض الجوال نفسه؛ أول تغريدة تُحمَّل كاملة")
+                "حتى نهاية المهمة، " + (f"والصفحة بحجم شاشة الكمبيوتر {WINDOWS_PAGE['width']}×{WINDOWS_PAGE['height']}"
+                                       if desk else "والصفحة بحجم الجوال (لم يأخذ المتصفح حجم سطح المكتب)")
+                + "؛ أول تغريدة تُحمَّل كاملة")
     return True
+
+
+def _page_shows(page, size: dict, seconds: float = 3.0, same: bool = True) -> bool:
+    """Whether the page's width and height are this size (same False: are no longer it), waited for up to seconds."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            seen = page.evaluate("() => [innerWidth, innerHeight]") or [0, 0]
+        except Exception as exc:
+            if browser_closed_error(exc):
+                raise
+            seen = None
+        if seen:
+            alike = abs(float(seen[0]) - size["width"]) <= 2 and abs(float(seen[1]) - size["height"]) <= 2
+            if alike == same:
+                return True
+        if time.monotonic() >= deadline:
+            return False
+        page.wait_for_timeout(100)
+
+
+def windows_size_on(page, session, held: dict) -> bool:
+    """The page gets a computer's width and height (WINDOWS_PAGE) for the task. True once it has it; else it keeps
+    its own (the phone's) and nothing of it is left changed."""
+    before = page.viewport_size
+    metrics = {"width": WINDOWS_PAGE["width"], "height": WINDOWS_PAGE["height"], "deviceScaleFactor": 1,
+               "mobile": False, "screenWidth": WINDOWS_SCREEN["width"], "screenHeight": WINDOWS_SCREEN["height"],
+               "dontSetVisibleSize": True}     # (the view keeps its size; no scale: the presses land where aimed)
+    problem = ""
+    try:
+        session.send("Emulation.setDeviceMetricsOverride", metrics)
+        took = _page_shows(page, WINDOWS_PAGE)
+        if took:
+            # The size the page's driver knows (the presses and the live view go by it). The app's browser reads it
+            # from the page; a driver that sets the size itself through this same session (the app's code on a
+            # computer) is given the screen's size again after it.
+            page.set_viewport_size(dict(WINDOWS_PAGE))
+            session.send("Emulation.setDeviceMetricsOverride", metrics)
+            took = _page_shows(page, WINDOWS_PAGE)
+        problem = "" if took else "بقيت الصفحة بحجمها"
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
+        problem = (str(exc).strip().splitlines() or [type(exc).__name__])[0][:160]
+    if not problem:
+        held["size"], held["before"] = dict(WINDOWS_PAGE), dict(before) if before else None
+        return True
+    trace_click(f"ويندوز: تعذّر جعل الصفحة بحجم شاشة الكمبيوتر ({problem})")
+    windows_size_off(page, session, WINDOWS_PAGE, before)
+    return False
+
+
+def windows_size_off(page, session, size: dict, before: dict | None) -> None:
+    """The page's own width and height again (the phone's), and its driver knows it."""
+    try:
+        session.send("Emulation.clearDeviceMetricsOverride")
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
+    _page_shows(page, size, same=False)
+    if before:
+        try:
+            page.set_viewport_size(dict(before))
+        except Exception as exc:
+            if browser_closed_error(exc):
+                raise
 
 
 def windows_browser_reopened(old_page, new_page) -> None:
@@ -9079,9 +9155,15 @@ def windows_browser_off(page, put_back: bool = True) -> None:
     if put_back:
         try:
             session.send("Emulation.setUserAgentOverride", {"userAgent": ""})     # (none: the browser's own)
-            trace_click("انتهت مهمة التعليقات: رجع متصفح هذا الحساب متصفح الجوال كما كان")
+            trace_click("انتهت مهمة التعليقات: رجع متصفح هذا الحساب متصفح الجوال كما كان"
+                        + (" وبحجم الجوال" if held.get("size") else ""))
         except Exception:
             pass
+        if held.get("size"):
+            try:
+                windows_size_off(page, session, held["size"], held.get("before"))
+            except Exception:
+                pass
         try:
             session.send("Network.setBypassServiceWorker", {"bypass": False})
         except Exception:

@@ -8833,6 +8833,7 @@ def _run_on_account_browser(auth_token: str, work):
             fast = in_page_is_fast(state["page"])           # (a «تنفيذ سريع» task stays one)
             state["context"], new_page = open_saved(state["playwright"])
             in_page_fresh(new_page, fast)
+            windows_browser_reopened(state["page"], new_page)   # (a task with comments: Windows before X opens)
             state["page"] = new_page
             try:
                 new_page.goto("https://www.google.com/", wait_until="domcontentloaded", timeout=60_000)
@@ -8870,6 +8871,8 @@ def _run_on_account_browser(auth_token: str, work):
         finally:
             browser_restart.fn = None
             still_open = _kept_browser(slot_name) if same_browser else None
+            # (a task with comments has ended: the browser kept open for the next task is the phone's again)
+            windows_browser_off(state["page"], put_back=still_open is not None)
             if still_open:
                 with _task_browsers_lock:
                     still_open["idle_since"] = time.monotonic()
@@ -8926,12 +8929,172 @@ def goto_x(page, url: str) -> None:
         finally:
             if cdp is not None:
                 try:
-                    cdp.send("Network.setBypassServiceWorker", {"bypass": False})
+                    # (a task with comments keeps going past X's service worker: see windows_browser_on)
+                    cdp.send("Network.setBypassServiceWorker", {"bypass": id(page) in _windows_pages})
                     cdp.send("Network.setCacheDisabled", {"cacheDisabled": False})
                     cdp.detach()
                 except Exception:
                     pass
         page.wait_for_timeout(1500)
+
+
+# «التعليقات بمتصفح ويندوز»: while a task with comments works, X sees its browser as Chrome on Windows (a desktop
+# computer): the user agent, what the browser says of itself where a site asks for more (its brands, the platform
+# Windows, not a phone) and navigator.platform, all of the same Chrome version as the browser's own. Nothing else of
+# the browser changes: the page keeps its own width and height (the phone's), so the presses are the same. From the
+# task's start to its end: its first tweet is loaded in full, so X's page starts as Windows; a browser opened again
+# in the task (after a pause) is Windows again; at the end the account's browser is the phone's again, as before
+# (tasks without comments keep the phone's own browser). A browser that already says it is Windows is left as it is.
+# Meanwhile the page's requests go straight to X, not through X's service worker: a request a service worker sends on
+# leaves with the browser's own user agent (the phone's), whatever the page says of itself.
+COMMENTS_ON_WINDOWS = True
+WINDOWS_PLATFORM_VERSION = "10.0.0"         # (Windows 10 as Chrome tells it; its user agent says "Windows NT 10.0")
+_windows_pages: dict[int, dict] = {}        # id(page) -> {"session": the DevTools session that set it, "listener"}
+
+OWN_BROWSER_JS = r"""
+async () => {
+  let full = "";
+  try {
+    const values = navigator.userAgentData ? await navigator.userAgentData.getHighEntropyValues(["fullVersionList"]) : null;
+    const chromium = values && (values.fullVersionList || []).find((row) => row.brand === "Chromium");
+    full = chromium ? String(chromium.version || "") : "";
+  } catch (_) {}
+  return {agent: navigator.userAgent, full};
+}
+"""
+
+
+def windows_identity(own_agent: str, own_full: str = "") -> tuple[str, dict]:
+    """Chrome on Windows of this browser's version (its own user agent, and its full version where it tells it): the
+    user agent, and what that Chrome says of itself where a site asks for more (its brands in Chrome's own order and
+    names for that version)."""
+    found = re.search(r"Chrome/(\d+)((?:\.\d+)*)", own_agent or "")
+    major = int(found.group(1)) if found else 131
+    full = next((value for value in (own_full, found.group(1) + found.group(2) if found else "")
+                 if re.fullmatch(rf"{major}(?:\.\d+){{3}}", value or "")), f"{major}.0.0.0")
+    agent = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+             f"Chrome/{major}.0.0.0 Safari/537.36")
+    marks = (" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_")
+    other = ("Not" + marks[major % 11] + "A" + marks[(major + 1) % 11] + "Brand", ("8", "99", "24")[major % 3])
+    brands: list = [None, None, None]
+    for place, brand in zip(((0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0))[major % 6],
+                            (other, ("Chromium", str(major)), ("Google Chrome", str(major)))):
+        brands[place] = brand
+    metadata = {
+        "brands": [{"brand": name, "version": version} for name, version in brands],
+        "fullVersionList": [{"brand": name, "version": version + ".0.0.0" if (name, version) == other else full}
+                            for name, version in brands],
+        "fullVersion": full, "platform": "Windows", "platformVersion": WINDOWS_PLATFORM_VERSION,
+        "architecture": "x86", "model": "", "mobile": False, "bitness": "64", "wow64": False,
+        "formFactors": ["Desktop"],
+    }
+    return agent, metadata
+
+
+def windows_browser_on(page) -> bool:
+    """X sees this page's browser as Chrome on Windows from now to the task's end (COMMENTS_ON_WINDOWS). True once
+    it is so; when the browser does not take it, the task goes on with the phone's browser, as before."""
+    if page is None or not COMMENTS_ON_WINDOWS:
+        return False
+    if id(page) in _windows_pages:
+        return True
+    session = None
+    problem = ""
+    try:
+        session = page.context.new_cdp_session(page)
+        try:
+            seen = page.evaluate(OWN_BROWSER_JS) or {}
+            own, own_full = str(seen.get("agent") or ""), str(seen.get("full") or "")
+        except Exception as exc:
+            if browser_closed_error(exc):
+                raise
+            own, own_full = str((session.send("Browser.getVersion") or {}).get("userAgent") or ""), ""
+        if "Windows NT" in own and "Mobile" not in own:
+            try:
+                session.detach()
+            except Exception:
+                pass
+            return False                                # (already Windows: a computer's browser)
+        agent, metadata = windows_identity(own, own_full)
+        for params in ({"userAgent": agent, "platform": "Win32", "userAgentMetadata": metadata},
+                       {"userAgent": agent, "platform": "Win32",
+                        "userAgentMetadata": {key: value for key, value in metadata.items() if key != "formFactors"}},
+                       {"userAgent": agent, "platform": "Win32"}):     # (a browser that knows less of it)
+            try:
+                session.send("Emulation.setUserAgentOverride", params)
+                problem = ""
+                break
+            except Exception as exc:
+                if browser_closed_error(exc):
+                    raise
+                problem = (str(exc).strip().splitlines() or [type(exc).__name__])[0][:160]
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
+        problem = (str(exc).strip().splitlines() or [type(exc).__name__])[0][:160]
+    if problem or session is None:
+        trace_click(f"تعذّر جعل المتصفح متصفح ويندوز ({problem}): تعمل المهمة بمتصفح الجوال كالعادة")
+        try:
+            session.detach()
+        except Exception:
+            pass
+        return False
+    held = _windows_pages[id(page)] = {"session": session, "listener": None}
+    try:
+        # (straight to X, not through its service worker: the app's browser has its network events on meanwhile)
+        listener = held["listener"] = lambda _request: None
+        page.on("requestfinished", listener)
+        session.send("Network.enable")
+        session.send("Network.setBypassServiceWorker", {"bypass": True})
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
+        trace_click("ويندوز: لم يتوقف المرور عبر عامل خدمة X (service worker) في هذا المتصفح")
+    state = _in_page_state(page)
+    state["since_full"] = state["full_at"]          # (the next tweet is loaded in full: X's page starts as Windows)
+    trace_click(f"مهمة تعليقات: X يرى المتصفح Chrome {metadata['fullVersion'].split('.')[0]} على ويندوز (سطح المكتب) "
+                "حتى نهاية المهمة، والصفحة بعرض الجوال نفسه؛ أول تغريدة تُحمَّل كاملة")
+    return True
+
+
+def windows_browser_reopened(old_page, new_page) -> None:
+    """The task's browser was closed and opened again (a pause): Windows again, if it was."""
+    held = _windows_pages.pop(id(old_page), None) if old_page is not None else None
+    if held is None:
+        return
+    try:
+        held["session"].detach()
+    except Exception:
+        pass
+    windows_browser_on(new_page)
+
+
+def windows_browser_off(page, put_back: bool = True) -> None:
+    """The task has ended: the page's browser is its own again (the phone's), for what it does next. put_back False:
+    the browser is being closed (nothing to put back)."""
+    held = _windows_pages.pop(id(page), None) if page is not None else None
+    if held is None:
+        return
+    session = held["session"]
+    if put_back:
+        try:
+            session.send("Emulation.setUserAgentOverride", {"userAgent": ""})     # (none: the browser's own)
+            trace_click("انتهت مهمة التعليقات: رجع متصفح هذا الحساب متصفح الجوال كما كان")
+        except Exception:
+            pass
+        try:
+            session.send("Network.setBypassServiceWorker", {"bypass": False})
+        except Exception:
+            pass
+        if held.get("listener") is not None:
+            try:
+                page.remove_listener("requestfinished", held["listener"])
+            except Exception:
+                pass
+    try:
+        session.detach()
+    except Exception:
+        pass
 
 
 # The session, checked on X's settings list (a light page: no timeline). X sends a signed-out session to its
@@ -12311,6 +12474,8 @@ def run_group_job(job_id: str, auth_token: str, pin: str, group_name: str, reque
     def work(page):
         if fast:
             in_page_go_fast(page)
+        if "comment" in actions:
+            windows_browser_on(page)            # (X sees Chrome on Windows to the task's end: the phone's after it)
         try:
             # Pick up any change to the ignored-accounts list (the owner sets it in «توزيع البرنامج»,
             # which shares this folder; a user's copy keeps it current from its check-in).

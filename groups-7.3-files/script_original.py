@@ -3319,7 +3319,9 @@ EMBEDDED_PAGE = r'''<!doctype html>
     topupSend.addEventListener("click", async () => {
       if (topupBusy) return;
       const amount = Number(latin(topupAmount.value));
-      const ref = topupRef.value.trim();
+      // (the Order ID with Arabic digits, as some keyboards type them, in Latin digits)
+      const ref = topupRef.value.trim().replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
+        .replace(/[۰-۹]/g, (d) => "۰۱۲۳۴۵۶۷۸۹".indexOf(d));
       if (!(amount > 0)) { topupSay("اكتب المبلغ الذي حوّلته.", "is-bad"); topupAmount.focus(); return; }
       if (ref.replace(/[^A-Za-z0-9]/g, "").length < 6) { topupSay("اكتب رقم العملية (Order ID) من تفاصيل التحويل في Binance.", "is-bad"); topupRef.focus(); return; }
       topupBusy = true;

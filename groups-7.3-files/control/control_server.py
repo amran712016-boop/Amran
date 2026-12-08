@@ -675,6 +675,12 @@ TOPUPS_PATH = DATA_DIR / "topups.json"          # the transfers used already: ea
 BINANCE_API = os.environ.get("CONTROL_BINANCE_API", "https://api.binance.com").rstrip("/")
 TOPUP_COINS = ("USDT", "USDC", "FDUSD")         # counted as dollars, one for one
 TOPUP_LOOKBACK_DAYS = 30
+# A transfer is searched newest first: the last day, then the week, then the rest of TOPUP_LOOKBACK_DAYS (Binance
+# gives at most TOPUP_PAGE records an answer: a window that comes back full is searched again in halves). Each search
+# weighs 3000 of the 180000 a minute Binance allows an account, so one check makes TOPUP_SEARCH_CALLS at most.
+TOPUP_WINDOWS_DAYS = (1, 7, TOPUP_LOOKBACK_DAYS)
+TOPUP_PAGE = 100
+TOPUP_SEARCH_CALLS = 8
 TOPUP_TRIES_PER_HOUR = 12
 TOPUP_MAX = 10000.0
 _topup_tries: dict[str, list] = {}
@@ -714,10 +720,13 @@ class BinanceError(RuntimeError):
         self.restricted = restricted            # (Binance refuses this server's location: HTTP 451)
 
 
-def binance_history(key: str, secret: str) -> list:
-    """The owner's Binance Pay transactions of the last TOPUP_LOOKBACK_DAYS (GET /sapi/v1/pay/transactions)."""
+def binance_history(key: str, secret: str, start: int | None = None, end: int | None = None) -> list:
+    """The owner's Binance Pay transactions from «start» to «end» (ms; by default the last TOPUP_LOOKBACK_DAYS), at
+    most TOPUP_PAGE of them (GET /sapi/v1/pay/transactions)."""
     now = int(time.time() * 1000)
-    query = urllib.parse.urlencode({"startTime": now - TOPUP_LOOKBACK_DAYS * 86_400_000, "endTime": now, "limit": 100,
+    end = now if end is None else int(end)
+    start = end - TOPUP_LOOKBACK_DAYS * 86_400_000 if start is None else int(start)
+    query = urllib.parse.urlencode({"startTime": start, "endTime": end, "limit": TOPUP_PAGE,
                                     "recvWindow": 10000, "timestamp": now})
     signature = hmac.new(secret.encode("utf-8"), query.encode("utf-8"), hashlib.sha256).hexdigest()
     request_ = urllib.request.Request(f"{BINANCE_API}/sapi/v1/pay/transactions?{query}&signature={signature}",
@@ -741,8 +750,11 @@ def binance_history(key: str, secret: str) -> list:
     return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
 
+_ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
 def _tx_key(value) -> str:
-    return re.sub(r"[^A-Z0-9]", "", str(value or "").upper())
+    return re.sub(r"[^A-Z0-9]", "", str(value or "").translate(_ARABIC_DIGITS).upper())
 
 
 def tx_matches(tx_id, typed: str) -> bool:
@@ -751,6 +763,63 @@ def tx_matches(tx_id, typed: str) -> bool:
     if len(b) < 6 or not a:
         return False
     return a == b or (len(b) >= 8 and a.endswith(b)) or (len(a) >= 8 and b.endswith(a))
+
+
+def topup_ids(tx: dict) -> list:
+    """A Binance Pay transfer's own numbers: «orderId», the Order ID its receipt shows in the Binance app, and
+    Binance's «transactionId» (not always the same number). Either one, typed, finds the transfer."""
+    ids = []
+    for field in ("orderId", "transactionId"):
+        value = str(tx.get(field) or "").strip()
+        if value and value not in ids:
+            ids.append(value)
+    return ids
+
+
+def _tx_amount(tx: dict) -> float:
+    """What a transfer brought (positive: received; negative: the owner sent it)."""
+    try:
+        return float(tx.get("amount") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def topup_pick(rows: list, typed: str) -> dict | None:
+    """The transfer whose Order ID (or transactionId) is the one typed; a received one before a sent one."""
+    matches = [tx for tx in rows if any(tx_matches(value, typed) for value in topup_ids(tx))]
+    return next((tx for tx in matches if _tx_amount(tx) > 0), matches[0] if matches else None)
+
+
+def topup_used(topups: dict, ids) -> bool:
+    """Whether a balance was topped up already with this transfer, by any of its numbers (automatically: kept under
+    its transactionId with its other numbers; by hand: under the Order ID the user wrote)."""
+    ids = [value for value in ids if value]
+    for used, entry in topups["used"].items():
+        known = [used] + ([str(value) for value in (entry.get("ids") or [])] if isinstance(entry, dict) else [])
+        if any(tx_matches(old, new) for old in known for new in ids):
+            return True
+    return False
+
+
+def binance_find(key: str, secret: str, typed: str) -> tuple:
+    """The transfer of this Order ID in the owner's Binance Pay history (or None), and every transfer looked at.
+    Newest first (TOPUP_WINDOWS_DAYS); a window that comes back full is searched again in halves, newer half first."""
+    now = int(time.time() * 1000)
+    edges = [now] + [now - days * 86_400_000 for days in TOPUP_WINDOWS_DAYS]
+    windows = [(edges[i + 1], edges[i]) for i in range(len(edges) - 1)]
+    seen, calls = [], 0
+    while windows and calls < TOPUP_SEARCH_CALLS:
+        start, end = windows.pop(0)
+        rows = binance_history(key, secret, start, end)
+        calls += 1
+        seen.extend(rows)
+        found = topup_pick(rows, typed)
+        if found:
+            return found, seen
+        if len(rows) >= TOPUP_PAGE and end - start > 3_600_000:
+            middle = (start + end) // 2
+            windows[:0] = [(middle, end), (start, middle)]
+    return None, seen
 
 
 def load_topups() -> dict:
@@ -5440,8 +5509,12 @@ def binance_test():
             flash("bad", f"لم ينجح الاتصال: {exc}")
         return redirect(f"/{ADMIN}")
     binance_mark_blocked(False)
-    received = [row for row in rows if topup_amount(row.get("amount")) > 0 and float(row.get("amount") or 0) > 0]
-    last = "، ".join(f"{row.get('transactionId')} ({row.get('amount')} {row.get('currency')})" for row in received[:3])
+    received = sorted((row for row in rows if topup_amount(row.get("amount")) > 0 and _tx_amount(row) > 0),
+                      key=lambda row: int(row.get("transactionTime") or 0), reverse=True)
+    # (both numbers: the user types the Order ID of the receipt; either one is accepted)
+    last = "، ".join(f"{row.get('amount')} {row.get('currency')}: " + " · ".join(
+        f"{name} {row.get(field)}" for field, name in (("orderId", "Order ID"), ("transactionId", "Transaction ID"))
+        if row.get(field)) for row in received[:3])
     flash("ok", f"الاتصال يعمل: {len(rows)} عملية في آخر {TOPUP_LOOKBACK_DAYS} يومًا، منها {len(received)} واردة."
                 + (f" آخرها: {last}." if last else ""))
     return redirect(f"/{ADMIN}")
@@ -5844,7 +5917,7 @@ def topup_confirm():
             return redirect(f"/{ADMIN}")
         order = asked["order_id"]
         topups = load_topups()
-        if order and any(tx_matches(used, order) for used in topups["used"]):
+        if order and topup_used(topups, [order]):
             flash("bad", f"رقم العملية {order} استُخدم من قبل لشحن رصيد.")
             return redirect(f"/{ADMIN}")
         codes = load_codes()
@@ -6701,33 +6774,37 @@ def api_topup():
         if len(tries) >= TOPUP_TRIES_PER_HOUR:
             return api_err("محاولات كثيرة خلال ساعة. انتظر قليلًا ثم أعد المحاولة.")
         _topup_tries[row["id"]] = tries + [now]
-        if any(tx_matches(used, typed) for used in load_topups()["used"]):
+        if topup_used(load_topups(), [typed]):
             return api_err("رقم العملية هذا استُخدم من قبل لشحن رصيد.")
     try:
-        rows = binance_history(settings["key"], settings["secret"])
+        found, seen = binance_find(settings["key"], settings["secret"], typed)
     except BinanceError as exc:
         # (not lost: the request goes to the owner, who checks it by hand)
         print(f"شحن رصيد: تعذّر التحقق من Binance، يُرسل للمالك: {exc}", flush=True)
         if exc.restricted:
             binance_mark_blocked(True)
         return api_ok(manual=True)
-    found = next((tx for tx in rows if tx_matches(tx.get("transactionId"), typed)), None)
-    try:
-        came = float((found or {}).get("amount") or 0)          # (positive: received; negative: the owner sent it)
-    except (TypeError, ValueError):
-        came = 0.0
+    came = _tx_amount(found or {})                  # (positive: received; negative: the owner sent it)
     coin = str((found or {}).get("currency") or "").upper()
     if not found or came <= 0:
+        # (for the owner: the received transfers of that amount, with both their numbers, to compare with the receipt)
+        alike = {tuple(topup_ids(tx)): tx for tx in seen if _tx_amount(tx) > 0 and abs(_tx_amount(tx) - amount) <= 0.01}
+        print(f"شحن رصيد: لم يُعثر على رقم العملية {typed} ({money(amount)}) في {len(seen)} عملية لـ "
+              f"{row.get('label') or row['id']}"
+              + ("؛ الواردة بالمبلغ نفسه: " + "، ".join(" / ".join(ids) for ids in list(alike)[:5]) if alike else ""),
+              flush=True)
         return api_err("لم يُعثر على هذا التحويل في حساب صاحب البرنامج بعد. تأكد من رقم العملية، أو انتظر دقيقة ثم أعد المحاولة.")
     if coin not in TOPUP_COINS:
         return api_err(f"التحويل بعملة {coin}، والمقبول: {'، '.join(TOPUP_COINS)}.")
     received = round(came, 2)
     if abs(received - amount) > 0.01:
         return api_err("المبلغ الذي كتبته لا يطابق مبلغ هذا التحويل.")
-    tx_id = str(found.get("transactionId") or typed)
+    ids = topup_ids(found) or [typed]
+    tx_id = str(found.get("transactionId") or ids[0])                # (kept as used under it, with its other numbers)
+    shown = str(found.get("orderId") or typed)                       # (the number on the user's receipt)
     with LOCK:
         topups = load_topups()
-        if any(tx_matches(used, tx_id) for used in topups["used"]):
+        if topup_used(topups, ids):
             return api_err("رقم العملية هذا استُخدم من قبل لشحن رصيد.")
         codes = load_codes()
         target = next((item for item in codes if item.get("id") == row["id"]), None)
@@ -6735,17 +6812,17 @@ def api_topup():
             return api_err("المستخدم غير موجود.")
         target["balance"] = round(balance_of(target) + received, 4)
         ledger = target.get("ledger") if isinstance(target.get("ledger"), list) else []
-        ledger.insert(0, {"at": int(now), "amount": received, "note": f"Binance Pay · {tx_id[-8:]}",
+        ledger.insert(0, {"at": int(now), "amount": received, "note": f"Binance Pay · {shown[-8:]}",
                           "after": round(target["balance"], 2)})
         target["ledger"] = ledger[:LEDGER_KEEP]
         save_codes(codes)
-        ledger_add(target["id"], [balance_entry("topup", received, target["balance"], f"Binance Pay · {tx_id} ({coin})", int(now))])
-        topups["used"][tx_id] = {"code_id": row["id"], "amount": received, "coin": coin, "at": int(now)}
+        ledger_add(target["id"], [balance_entry("topup", received, target["balance"], f"Binance Pay · {shown} ({coin})", int(now))])
+        topups["used"][tx_id] = {"code_id": row["id"], "amount": received, "coin": coin, "at": int(now), "ids": ids}
         write_private_json(TOPUPS_PATH, {"version": 1, **topups})
         support = load_support()
         support["seq"] += 1
         support["items"].insert(0, {"id": support["seq"], "code_id": row["id"], "label": row.get("label") or "",
-                                    "text": f"شُحن رصيده تلقائيًا عبر Binance Pay: {money(received)} ({coin}).\nرقم العملية: {tx_id}",
+                                    "text": f"شُحن رصيده تلقائيًا عبر Binance Pay: {money(received)} ({coin}).\nرقم العملية: {shown}",
                                     "files": [], "meta": {}, "at": int(now), "read": False, "replies": [], "kind": "topup",
                                     "handled": {"at": int(now), "amount": received, "auto": True}})
         del support["items"][SUPPORT_MAX:]

@@ -8875,7 +8875,6 @@ def _run_on_account_browser(auth_token: str, work):
             fast = in_page_is_fast(state["page"])           # (a «تنفيذ سريع» task stays one)
             state["context"], new_page = open_saved(state["playwright"])
             in_page_fresh(new_page, fast)
-            windows_browser_reopened(state["page"], new_page)   # (a task with comments: Windows before X opens)
             state["page"] = new_page
             try:
                 new_page.goto("https://www.google.com/", wait_until="domcontentloaded", timeout=60_000)
@@ -8913,8 +8912,6 @@ def _run_on_account_browser(auth_token: str, work):
         finally:
             browser_restart.fn = None
             still_open = _kept_browser(slot_name) if same_browser else None
-            # (a task with comments has ended: the browser kept open for the next task is the phone's again)
-            windows_browser_off(state["page"], put_back=still_open is not None)
             if still_open:
                 with _task_browsers_lock:
                     still_open["idle_since"] = time.monotonic()
@@ -8971,254 +8968,12 @@ def goto_x(page, url: str) -> None:
         finally:
             if cdp is not None:
                 try:
-                    # (a task with comments keeps going past X's service worker: see windows_browser_on)
-                    cdp.send("Network.setBypassServiceWorker", {"bypass": id(page) in _windows_pages})
+                    cdp.send("Network.setBypassServiceWorker", {"bypass": False})
                     cdp.send("Network.setCacheDisabled", {"cacheDisabled": False})
                     cdp.detach()
                 except Exception:
                     pass
         page.wait_for_timeout(1500)
-
-
-# «التعليقات بمتصفح ويندوز»: while a task with comments works, X sees its browser as Chrome on Windows (a desktop
-# computer): the user agent, what the browser says of itself where a site asks for more (its brands, the platform
-# Windows, not a phone) and navigator.platform, all of the same Chrome version as the browser's own; and the page has
-# a computer's width and height (WINDOWS_PAGE, on a WINDOWS_SCREEN screen: a laptop's, the page as Chrome shows it
-# there under its own bars and above Windows' taskbar), so X draws its desktop layout. The page is drawn at density 1
-# as on such a screen (fewer pixels than the phone's own page, so no heavier for the phone); the view on the phone
-# keeps its own size and the presses land where they are aimed, as before (they go by the page's own pixels). Nothing
-# else of the browser changes. From the task's start to its end: its first tweet is loaded in full, so X's page starts
-# as Windows; a browser opened again in the task (after a pause) is Windows again; at the end the account's browser is
-# the phone's again, its size too, as before (tasks without comments keep the phone's own browser). A browser that
-# already says it is Windows is left as it is (a computer's: its own size too). Meanwhile the page's requests go
-# straight to X, not through X's service worker: a request a service worker sends on leaves with the browser's own
-# user agent (the phone's), whatever the page says of itself.
-COMMENTS_ON_WINDOWS = True
-WINDOWS_PLATFORM_VERSION = "10.0.0"         # (Windows 10 as Chrome tells it; its user agent says "Windows NT 10.0")
-WINDOWS_SCREEN = {"width": 1366, "height": 768}
-WINDOWS_PAGE = {"width": 1366, "height": 657}
-_windows_pages: dict[int, dict] = {}        # id(page) -> {"session": the DevTools session that set it, "listener",
-                                            #              "size": the page's while it is Windows, "before": its own}
-
-OWN_BROWSER_JS = r"""
-async () => {
-  let full = "";
-  try {
-    const values = navigator.userAgentData ? await navigator.userAgentData.getHighEntropyValues(["fullVersionList"]) : null;
-    const chromium = values && (values.fullVersionList || []).find((row) => row.brand === "Chromium");
-    full = chromium ? String(chromium.version || "") : "";
-  } catch (_) {}
-  return {agent: navigator.userAgent, full};
-}
-"""
-
-
-def windows_identity(own_agent: str, own_full: str = "") -> tuple[str, dict]:
-    """Chrome on Windows of this browser's version (its own user agent, and its full version where it tells it): the
-    user agent, and what that Chrome says of itself where a site asks for more (its brands in Chrome's own order and
-    names for that version)."""
-    found = re.search(r"Chrome/(\d+)((?:\.\d+)*)", own_agent or "")
-    major = int(found.group(1)) if found else 131
-    full = next((value for value in (own_full, found.group(1) + found.group(2) if found else "")
-                 if re.fullmatch(rf"{major}(?:\.\d+){{3}}", value or "")), f"{major}.0.0.0")
-    agent = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-             f"Chrome/{major}.0.0.0 Safari/537.36")
-    marks = (" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_")
-    other = ("Not" + marks[major % 11] + "A" + marks[(major + 1) % 11] + "Brand", ("8", "99", "24")[major % 3])
-    brands: list = [None, None, None]
-    for place, brand in zip(((0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0))[major % 6],
-                            (other, ("Chromium", str(major)), ("Google Chrome", str(major)))):
-        brands[place] = brand
-    metadata = {
-        "brands": [{"brand": name, "version": version} for name, version in brands],
-        "fullVersionList": [{"brand": name, "version": version + ".0.0.0" if (name, version) == other else full}
-                            for name, version in brands],
-        "fullVersion": full, "platform": "Windows", "platformVersion": WINDOWS_PLATFORM_VERSION,
-        "architecture": "x86", "model": "", "mobile": False, "bitness": "64", "wow64": False,
-        "formFactors": ["Desktop"],
-    }
-    return agent, metadata
-
-
-def windows_browser_on(page) -> bool:
-    """X sees this page's browser as Chrome on Windows from now to the task's end (COMMENTS_ON_WINDOWS). True once
-    it is so; when the browser does not take it, the task goes on with the phone's browser, as before."""
-    if page is None or not COMMENTS_ON_WINDOWS:
-        return False
-    if id(page) in _windows_pages:
-        return True
-    session = None
-    problem = ""
-    try:
-        session = page.context.new_cdp_session(page)
-        try:
-            seen = page.evaluate(OWN_BROWSER_JS) or {}
-            own, own_full = str(seen.get("agent") or ""), str(seen.get("full") or "")
-        except Exception as exc:
-            if browser_closed_error(exc):
-                raise
-            own, own_full = str((session.send("Browser.getVersion") or {}).get("userAgent") or ""), ""
-        if "Windows NT" in own and "Mobile" not in own:
-            try:
-                session.detach()
-            except Exception:
-                pass
-            return False                                # (already Windows: a computer's browser)
-        agent, metadata = windows_identity(own, own_full)
-        for params in ({"userAgent": agent, "platform": "Win32", "userAgentMetadata": metadata},
-                       {"userAgent": agent, "platform": "Win32",
-                        "userAgentMetadata": {key: value for key, value in metadata.items() if key != "formFactors"}},
-                       {"userAgent": agent, "platform": "Win32"}):     # (a browser that knows less of it)
-            try:
-                session.send("Emulation.setUserAgentOverride", params)
-                problem = ""
-                break
-            except Exception as exc:
-                if browser_closed_error(exc):
-                    raise
-                problem = (str(exc).strip().splitlines() or [type(exc).__name__])[0][:160]
-    except Exception as exc:
-        if browser_closed_error(exc):
-            raise
-        problem = (str(exc).strip().splitlines() or [type(exc).__name__])[0][:160]
-    if problem or session is None:
-        trace_click(f"تعذّر جعل المتصفح متصفح ويندوز ({problem}): تعمل المهمة بمتصفح الجوال كالعادة")
-        try:
-            session.detach()
-        except Exception:
-            pass
-        return False
-    held = _windows_pages[id(page)] = {"session": session, "listener": None}
-    try:
-        # (straight to X, not through its service worker: the app's browser has its network events on meanwhile)
-        listener = held["listener"] = lambda _request: None
-        page.on("requestfinished", listener)
-        session.send("Network.enable")
-        session.send("Network.setBypassServiceWorker", {"bypass": True})
-    except Exception as exc:
-        if browser_closed_error(exc):
-            raise
-        trace_click("ويندوز: لم يتوقف المرور عبر عامل خدمة X (service worker) في هذا المتصفح")
-    desk = windows_size_on(page, session, held)
-    state = _in_page_state(page)
-    state["since_full"] = state["full_at"]          # (the next tweet is loaded in full: X's page starts as Windows)
-    trace_click(f"مهمة تعليقات: X يرى المتصفح Chrome {metadata['fullVersion'].split('.')[0]} على ويندوز (سطح المكتب) "
-                "حتى نهاية المهمة، " + (f"والصفحة بحجم شاشة الكمبيوتر {WINDOWS_PAGE['width']}×{WINDOWS_PAGE['height']}"
-                                       if desk else "والصفحة بحجم الجوال (لم يأخذ المتصفح حجم سطح المكتب)")
-                + "؛ أول تغريدة تُحمَّل كاملة")
-    return True
-
-
-def _page_shows(page, size: dict, seconds: float = 3.0, same: bool = True) -> bool:
-    """Whether the page's width and height are this size (same False: are no longer it), waited for up to seconds."""
-    deadline = time.monotonic() + seconds
-    while True:
-        try:
-            seen = page.evaluate("() => [innerWidth, innerHeight]") or [0, 0]
-        except Exception as exc:
-            if browser_closed_error(exc):
-                raise
-            seen = None
-        if seen:
-            alike = abs(float(seen[0]) - size["width"]) <= 2 and abs(float(seen[1]) - size["height"]) <= 2
-            if alike == same:
-                return True
-        if time.monotonic() >= deadline:
-            return False
-        page.wait_for_timeout(100)
-
-
-def windows_size_on(page, session, held: dict) -> bool:
-    """The page gets a computer's width and height (WINDOWS_PAGE) for the task. True once it has it; else it keeps
-    its own (the phone's) and nothing of it is left changed."""
-    before = page.viewport_size
-    metrics = {"width": WINDOWS_PAGE["width"], "height": WINDOWS_PAGE["height"], "deviceScaleFactor": 1,
-               "mobile": False, "screenWidth": WINDOWS_SCREEN["width"], "screenHeight": WINDOWS_SCREEN["height"],
-               "dontSetVisibleSize": True}     # (the view keeps its size; no scale: the presses land where aimed)
-    problem = ""
-    try:
-        session.send("Emulation.setDeviceMetricsOverride", metrics)
-        took = _page_shows(page, WINDOWS_PAGE)
-        if took:
-            # The size the page's driver knows (the presses and the live view go by it). The app's browser reads it
-            # from the page; a driver that sets the size itself through this same session (the app's code on a
-            # computer) is given the screen's size again after it.
-            page.set_viewport_size(dict(WINDOWS_PAGE))
-            session.send("Emulation.setDeviceMetricsOverride", metrics)
-            took = _page_shows(page, WINDOWS_PAGE)
-        problem = "" if took else "بقيت الصفحة بحجمها"
-    except Exception as exc:
-        if browser_closed_error(exc):
-            raise
-        problem = (str(exc).strip().splitlines() or [type(exc).__name__])[0][:160]
-    if not problem:
-        held["size"], held["before"] = dict(WINDOWS_PAGE), dict(before) if before else None
-        return True
-    trace_click(f"ويندوز: تعذّر جعل الصفحة بحجم شاشة الكمبيوتر ({problem})")
-    windows_size_off(page, session, WINDOWS_PAGE, before)
-    return False
-
-
-def windows_size_off(page, session, size: dict, before: dict | None) -> None:
-    """The page's own width and height again (the phone's), and its driver knows it."""
-    try:
-        session.send("Emulation.clearDeviceMetricsOverride")
-    except Exception as exc:
-        if browser_closed_error(exc):
-            raise
-    _page_shows(page, size, same=False)
-    if before:
-        try:
-            page.set_viewport_size(dict(before))
-        except Exception as exc:
-            if browser_closed_error(exc):
-                raise
-
-
-def windows_browser_reopened(old_page, new_page) -> None:
-    """The task's browser was closed and opened again (a pause): Windows again, if it was."""
-    held = _windows_pages.pop(id(old_page), None) if old_page is not None else None
-    if held is None:
-        return
-    try:
-        held["session"].detach()
-    except Exception:
-        pass
-    windows_browser_on(new_page)
-
-
-def windows_browser_off(page, put_back: bool = True) -> None:
-    """The task has ended: the page's browser is its own again (the phone's), for what it does next. put_back False:
-    the browser is being closed (nothing to put back)."""
-    held = _windows_pages.pop(id(page), None) if page is not None else None
-    if held is None:
-        return
-    session = held["session"]
-    if put_back:
-        try:
-            session.send("Emulation.setUserAgentOverride", {"userAgent": ""})     # (none: the browser's own)
-            trace_click("انتهت مهمة التعليقات: رجع متصفح هذا الحساب متصفح الجوال كما كان"
-                        + (" وبحجم الجوال" if held.get("size") else ""))
-        except Exception:
-            pass
-        if held.get("size"):
-            try:
-                windows_size_off(page, session, held["size"], held.get("before"))
-            except Exception:
-                pass
-        try:
-            session.send("Network.setBypassServiceWorker", {"bypass": False})
-        except Exception:
-            pass
-        if held.get("listener") is not None:
-            try:
-                page.remove_listener("requestfinished", held["listener"])
-            except Exception:
-                pass
-    try:
-        session.detach()
-    except Exception:
-        pass
 
 
 # The session, checked on X's settings list (a light page: no timeline). X sends a signed-out session to its
@@ -12598,8 +12353,6 @@ def run_group_job(job_id: str, auth_token: str, pin: str, group_name: str, reque
     def work(page):
         if fast:
             in_page_go_fast(page)
-        if "comment" in actions:
-            windows_browser_on(page)            # (X sees Chrome on Windows to the task's end: the phone's after it)
         try:
             # Pick up any change to the ignored-accounts list (the owner sets it in «توزيع البرنامج»,
             # which shares this folder; a user's copy keeps it current from its check-in).

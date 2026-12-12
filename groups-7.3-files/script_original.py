@@ -6163,9 +6163,30 @@ X_NO_ANSWER = "تعذر الاتصال بـ X: لم يكتمل الطلب (ضع�
 _x_answers_seen = False
 
 
-def x_answer(request) -> str:
-    """"ok", "already", "limited", "duplicate" (a reply with the same words as one already posted), "error",
-    "unreachable" (X's servers failed), or "" when there is no answer."""
+def x_post_made(body) -> str | None:
+    """What X's answer to a new post (a reply) says of it: the new post's id; "" when X took the request but made no
+    post (its tweet_results empty: X does that when it will not post it, without an error); None when the answer is
+    not about a new post, or not in a form known here (then it is not read as either)."""
+    data = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(data, dict):
+        return None
+    made = data.get("create_tweet") or data.get("notetweet_create")
+    if not isinstance(made, dict) or "tweet_results" not in made:
+        return None
+    results = made.get("tweet_results")
+    if results == {}:
+        return ""
+    result = results.get("result") if isinstance(results, dict) else None
+    if isinstance(result, dict) and isinstance(result.get("tweet"), dict):
+        result = result["tweet"]                  # (TweetWithVisibilityResults)
+    post_id = str(result.get("rest_id") or "") if isinstance(result, dict) else ""
+    return post_id if post_id.isdigit() else None
+
+
+def x_answer(request, bodies: dict | None = None) -> str:
+    """"ok", "already", "limited", "duplicate" (a reply with the same words as one already posted), "dropped" (X took
+    a new post's request but made no post: x_post_made), "error", "unreachable" (X's servers failed), or "" when
+    there is no answer. bodies: X's answer is kept there too (under "body"), when it could be read."""
     try:
         response = request.response()
     except Exception:
@@ -6179,6 +6200,8 @@ def x_answer(request) -> str:
         body = response.json()
     except Exception:
         body = None
+    if bodies is not None and body is not None:
+        bodies["body"] = body
     errors = body.get("errors") if isinstance(body, dict) else None
     if errors:
         rows = [row for row in errors if isinstance(row, dict)]
@@ -6195,28 +6218,51 @@ def x_answer(request) -> str:
         return "unreachable"                          # (X's own servers failed: not a refusal)
     if status >= 400:
         return "error"
+    if x_post_made(body) == "":
+        return "dropped"
     return "ok" if 200 <= status < 300 or (isinstance(body, dict) and body.get("data")) else ""
+
+
+def _x_action_request(request) -> bool:
+    address = str(getattr(request, "url", "") or "")
+    return "/graphql/" in address and any("/" + name in address for name in ACTION_REQUESTS.values())
 
 
 class XAnswers:
     """X's answers to the presses on this page, kept as they arrive (read later: reading one inside the event would
-    wait on the page from its own messages)."""
+    wait on the page from its own messages). Also the requests on their way (sending: what became of a reply's
+    request before X answered it)."""
 
     def __init__(self, page):
         self.page = page
         self.got: list = []
         self.read: dict[int, str] = {}
+        self.bodies: dict[int, object] = {}
         self.listening = False
+        self.watched: list = []             # (the requests seen on their way, sending())
+        self.went: list = []                # (Playwright: each request as it goes out)
+        self.told_going = False
         try:
             page.on("requestfinished", self._finished)
             self.listening = True
         except Exception:
             pass
+        # The app's browser keeps the page's requests on their way (page._requests); Playwright tells of each one
+        # as it goes out.
+        if self.listening and not isinstance(getattr(page, "_requests", None), dict):
+            try:
+                page.on("request", self._going)
+                self.told_going = True
+            except Exception:
+                pass
 
     def _finished(self, request) -> None:
-        address = str(getattr(request, "url", "") or "")
-        if "/graphql/" in address and any("/" + name in address for name in ACTION_REQUESTS.values()):
+        if _x_action_request(request):
             self.got.append(request)
+
+    def _going(self, request) -> None:
+        if _x_action_request(request):
+            self.went.append(request)
 
     def mark(self) -> int:
         return len(self.got)
@@ -6229,11 +6275,60 @@ class XAnswers:
             request = self.got[index]
             if name in str(getattr(request, "url", "") or ""):
                 if index not in self.read:
-                    self.read[index] = x_answer(request)
+                    kept: dict = {}
+                    self.read[index] = x_answer(request, kept)
+                    if "body" in kept:
+                        self.bodies[index] = kept["body"]
                 if self.read[index]:
                     _x_answers_seen = True          # (X's answers are heard in this run: no answer means a lost one)
                     return self.read[index]
         return ""
+
+    def post_id(self, action: str, since: int) -> str:
+        """The id of the post X's answer (read by answer()) says it made, or ""."""
+        name = "/" + ACTION_REQUESTS.get(action, "-")
+        for index in range(since, len(self.got)):
+            if name in str(getattr(self.got[index], "url", "") or "") and index in self.bodies:
+                return x_post_made(self.bodies[index]) or ""
+        return ""
+
+    def sending(self, action: str) -> list | None:
+        """This action's requests seen going out from this page (on their way, or since finished or failed), or None
+        when requests going out cannot be seen here."""
+        name = "/" + ACTION_REQUESTS.get(action, "-")
+        pending = getattr(self.page, "_requests", None)
+        if isinstance(pending, dict) and self.listening:
+            rows: list = []
+            for _ in range(3):
+                try:
+                    rows = list(pending.values())
+                    break
+                except RuntimeError:            # (changed while read, from the browser's own thread)
+                    continue
+            for request in rows:
+                if name in str(getattr(request, "url", "") or "") and not any(request is seen for seen in self.watched):
+                    self.watched.append(request)
+            return [request for request in self.watched if name in str(getattr(request, "url", "") or "")]
+        if self.told_going:
+            return [request for request in self.went if name in str(getattr(request, "url", "") or "")]
+        return None
+
+    def fate(self, action: str, since: int, before: list) -> str:
+        """What became of this action's request sent since `since` (mark()); before: its requests already seen
+        then. "answered" (finished: answer() reads X's answer), "lost" (it failed on the way), "going" (on its way),
+        "unsent" (none went out), or "" when requests going out cannot be seen here."""
+        name = "/" + ACTION_REQUESTS.get(action, "-")
+        if any(name in str(getattr(request, "url", "") or "") for request in self.got[since:]):
+            return "answered"
+        went = self.sending(action)
+        if went is None:
+            return ""
+        went = [request for request in went if not any(request is old for old in before)]
+        if not went:
+            return "unsent"
+        if any(getattr(request, "failure", None) for request in went):
+            return "lost"
+        return "going"
 
     @property
     def heard(self) -> bool:
@@ -6244,6 +6339,11 @@ class XAnswers:
         if self.listening:
             try:
                 self.page.remove_listener("requestfinished", self._finished)
+            except Exception:
+                pass
+        if self.told_going:
+            try:
+                self.page.remove_listener("request", self._going)
             except Exception:
                 pass
 
@@ -7893,6 +7993,17 @@ REPLY_UNSEEN = "أُرسل الطلب لكن الرد لم يظهر في الص�
 # X never answered (X_NO_ANSWER), the reply is looked for and sent again (publish_reply_online).
 REPLY_NO_ANSWER = "أُرسل الطلب ولم يصل جواب X (انقطع الاتصال)"
 REPLY_DUPLICATE = "رفض X الرد: النص نفسه نُشر من قبل"
+REPLY_NOT_SENT = "لم يُرسل الرد: زر النشر لم يستجب"
+X_REPLY_DROPPED = "لم ينشر X الرد: قبل الطلب دون أن يُنشئه"
+# After «نشر», X's own answer to the reply's request (CreateTweet) says what came of it, not the page: X does not always
+# draw a new reply on the tweet's page at once (or at all), and the request may take a while on a slow connection.
+# No request for the reply within REPLY_SENT_SECONDS of the press: «نشر» did not send it (pressed once more through
+# the page). On its way for REPLY_ANSWER_SECONDS with no answer: taken as lost (REPLY_NO_ANSWER: looked for on the
+# tweet, then sent again, by publish_reply_online; X turns away the same words twice, so it is never posted twice).
+REPLY_SENT_SECONDS = 6
+REPLY_ANSWER_SECONDS = 60
+REPLY_SAID = {"limited": X_REPLY_LIMITED, "duplicate": REPLY_DUPLICATE, "dropped": X_REPLY_DROPPED,
+              "unreachable": REPLY_NO_ANSWER}
 
 
 def publish_reply(page, text: str, path: str) -> tuple[bool, str]:
@@ -7908,37 +8019,93 @@ def publish_reply(page, text: str, path: str) -> tuple[bool, str]:
     page.wait_for_timeout(pace_ms("gap"))               # (before «send»)
     answers = XAnswers(page)
     try:
-        since = answers.mark()
-        click_reply_send(page)
-        snippet = text[:24]
-        deadline = time.monotonic() + 12
-        while True:
-            said = answers.answer("comment", since)
-            if said == "ok":
-                return True, ""
-            if said == "limited":
-                return False, X_REPLY_LIMITED
-            if said == "duplicate":
-                return False, REPLY_DUPLICATE
-            if said == "error":
-                return False, reply_block_reason(page) or "رفض X نشر الرد"
-            try:
-                if page.evaluate(REPLY_SHOWN_JS, snippet):
-                    return True, ""
-            except Exception as exc:
-                if browser_closed_error(exc):
-                    raise
-            if time.monotonic() >= deadline:
-                break
-            page.wait_for_timeout(200)
-        blocked = reply_block_reason(page)
-        if blocked:
-            return False, blocked
-        if _x_answers_seen and answers.answer("comment", since) in ("", "unreachable"):
-            return False, REPLY_NO_ANSWER
-        return False, REPLY_UNSEEN
+        return _send_reply_hear_x(page, answers, text)
     finally:
         answers.close()
+
+
+def _send_reply_hear_x(page, answers: XAnswers, text: str) -> tuple[bool, str]:
+    """Press «نشر», then wait for X's answer to the reply's request: posted (X says the new reply's id), refused (and
+    why), or it is lost on the way. The reply drawn on the page meanwhile is posted too. Where the page's requests
+    going out cannot be seen, as before: X's answer or the page, for 12 s."""
+    snippet = text[:24]
+    since = answers.mark()
+    before = list(answers.sending("comment") or [])
+    click_reply_send(page)
+    pressed = time.monotonic()
+    again = False
+    while True:
+        fate = answers.fate("comment", since, before)       # (before its answer: one finished meanwhile is read)
+        said = answers.answer("comment", since)
+        if said == "ok":
+            made = answers.post_id("comment", since)
+            trace_click("reply: X أكّد نشر الرد" + (f" (معرّف الرد {made})" if made else ""))
+            return True, ""
+        if said in REPLY_SAID:
+            trace_click(f"reply: جواب X: {said}")
+            return False, REPLY_SAID[said]
+        if said:
+            return False, reply_block_reason(page) or "رفض X نشر الرد"
+        if fate in ("lost", "answered"):
+            trace_click("reply: انقطع طلب الرد في الطريق ولم يصل جواب X")
+            return False, REPLY_NO_ANSWER
+        try:
+            if page.evaluate(REPLY_SHOWN_JS, snippet):
+                trace_click("reply: الرد ظاهر في الصفحة")
+                return True, ""
+        except Exception as exc:
+            if browser_closed_error(exc):
+                raise
+        waited = time.monotonic() - pressed
+        if fate == "unsent" and waited >= REPLY_SENT_SECONDS:
+            blocked = reply_block_reason(page)
+            if blocked:
+                return False, blocked
+            if again or not reply_still_typed(page) or not reply_button_ready(page):
+                trace_click("reply: لم يخرج طلب الرد بعد الضغط على «نشر»")
+                return False, REPLY_NOT_SENT
+            trace_click("reply: لم يخرج طلب الرد بعد الضغط على «نشر»: ضغطه مرة أخرى عبر الصفحة")
+            again = True
+            since = answers.mark()
+            before = list(answers.sending("comment") or [])
+            press_reply_send_again(page)
+            pressed = time.monotonic()
+            continue
+        if fate == "" and waited >= 12:
+            break
+        if fate == "going" and waited >= REPLY_ANSWER_SECONDS:
+            trace_click(f"reply: طلب الرد في الطريق منذ {REPLY_ANSWER_SECONDS} ث بلا جواب من X")
+            return False, REPLY_NO_ANSWER
+        page.wait_for_timeout(200)
+    blocked = reply_block_reason(page)
+    if blocked:
+        return False, blocked
+    if _x_answers_seen and answers.answer("comment", since) in ("", "unreachable"):
+        return False, REPLY_NO_ANSWER
+    return False, REPLY_UNSEEN
+
+
+REPLY_STILL_TYPED_JS = """() => [...document.querySelectorAll('[data-testid="tweetTextarea_0"]')]
+  .some((box) => box.getClientRects().length > 0 && (box.value || box.innerText || "").trim().length > 0)"""
+
+
+def reply_still_typed(page) -> bool:
+    """Whether a reply box shows with words still in it (any of them: the tweet's own box may be there, hidden)."""
+    try:
+        return bool(page.evaluate(REPLY_STILL_TYPED_JS))
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
+        return False
+
+
+def press_reply_send_again(page) -> None:
+    """«نشر» once more, through the page (its own handler), when the first press sent nothing."""
+    if IN_APP:
+        sent = page.evaluate(PRESS_SEND_JS)
+        trace_click(f"reply نشر مباشر {sent}")
+        return
+    real_click(page.locator(SEND_SELECTOR).last)
 
 
 def comment_failure_text(exc: Exception) -> str:
@@ -11797,7 +11964,7 @@ def publish_reply_online(page, text: str, path: str, outage: Outage) -> tuple[bo
     answered (REPLY_NO_ANSWER; or no answer and the reply not seen, REPLY_UNSEEN, with the internet gone now), the
     internet is waited for if it is gone, and the tweet is opened again. A reply already there is done; else it is
     sent once more. X turns away the same words twice from one account (REPLY_DUPLICATE), and then the first one was
-    posted."""
+    posted. Not sent at all (REPLY_NOT_SENT) with the internet gone: as before the reply was sent."""
     try:
         posted, detail = publish_reply(page, text, path)
     except BrowserClosed:
@@ -11807,15 +11974,20 @@ def publish_reply_online(page, text: str, path: str, outage: Outage) -> tuple[bo
             raise
         trace_click("الرد بعد عودة الإنترنت: يُكتب ويُرسل من جديد")
         return publish_reply(page, text, path)
-    if posted or detail not in (REPLY_UNSEEN, REPLY_NO_ANSWER):
+    if posted or detail not in (REPLY_UNSEEN, REPLY_NO_ANSWER, REPLY_NOT_SENT):
         return posted, detail
     down = net_down()
+    if detail == REPLY_NOT_SENT:
+        if not down or not outage.wait() or not _reopen_for_reply(page, path, outage):
+            return posted, detail
+        trace_click("الرد بعد عودة الإنترنت: يُكتب ويُرسل من جديد")
+        return publish_reply(page, text, path)
     if (detail == REPLY_UNSEEN and not down) or (down and not outage.wait()) or not _reopen_for_reply(page, path, outage):
         return posted, detail
     if _reply_seen(page, text):
-        trace_click("الرد ظاهر في التغريدة بعد عودة الإنترنت: نُشر")
+        trace_click("الرد ظاهر في التغريدة بعد إعادة فتحها: نُشر")
         return True, ""
-    trace_click("الرد لم يظهر بعد عودة الإنترنت: يُرسل مرة أخرى")
+    trace_click("الرد لم يظهر في التغريدة بعد إعادة فتحها: يُرسل مرة أخرى")
     posted, detail = publish_reply(page, text, path)
     if detail == REPLY_DUPLICATE:
         return True, ""                     # (the same words were posted already: the first time)
@@ -11855,7 +12027,7 @@ def _reply_seen(page, text: str) -> bool:
 # from 3.5 minutes. (A press lost with the connection, X_NO_ANSWER, is not a refusal: it counts neither way.)
 X_LIMIT_PAUSES = (210, 60)
 X_LIMIT_AFTER = 3
-X_REFUSED_NOTES = (X_LIMITED, X_UNDONE, X_REPLY_LIMITED, "الحساب وصل حد الردود مؤقتًا")
+X_REFUSED_NOTES = (X_LIMITED, X_UNDONE, X_REPLY_LIMITED, X_REPLY_DROPPED, "الحساب وصل حد الردود مؤقتًا")
 
 
 class LimitedTweets:

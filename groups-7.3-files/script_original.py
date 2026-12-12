@@ -6153,6 +6153,7 @@ X_UNDONE = "ألغى X التفاعل بعد النقر (تقييد مؤقت)"
 X_REPLY_LIMITED = "رفض X الرد (تقييد مؤقت)"
 X_LIMIT_CODES = {88, 185, 226, 326, 344, 348}       # rate limit, daily limit, «looks automated», locked…
 X_ALREADY_CODES = {139, 327}                        # already liked / already reposted
+X_DUPLICATE_CODE = 187                              # a post with the same words as one this account already posted
 X_LIMIT_WORDS = re.compile(r"rate.?limit|over the .{0,16}limit|too many|automated|try again later|temporar", re.I)
 # A press X never answered (its request lost on the way: a weak or dropped connection; X's refusals always come as an
 # answer, read above) or that X's own servers failed (5xx): not a refusal. It neither counts towards the pause nor
@@ -6163,7 +6164,8 @@ _x_answers_seen = False
 
 
 def x_answer(request) -> str:
-    """"ok", "already", "limited", "error", "unreachable" (X's servers failed), or "" when there is no answer."""
+    """"ok", "already", "limited", "duplicate" (a reply with the same words as one already posted), "error",
+    "unreachable" (X's servers failed), or "" when there is no answer."""
     try:
         response = request.response()
     except Exception:
@@ -6184,6 +6186,8 @@ def x_answer(request) -> str:
         words = " ".join(str(row.get("message") or "") for row in rows)
         if codes & X_ALREADY_CODES:
             return "already"
+        if X_DUPLICATE_CODE in codes:
+            return "duplicate"
         if codes & X_LIMIT_CODES or X_LIMIT_WORDS.search(words):
             return "limited"
         return "unreachable" if status >= 500 else "error"
@@ -7884,6 +7888,11 @@ def click_reply_send(page) -> None:
 
 REPLY_SHOWN_JS = """(snippet) => [...document.querySelectorAll('article[data-testid="tweet"]')]
   .some((article) => (article.innerText || "").includes(snippet))"""
+REPLY_UNSEEN = "أُرسل الطلب لكن الرد لم يظهر في الصفحة"
+# Sent, and no answer from X at all (its request lost on the way), where X's answers are heard in this run: as a press
+# X never answered (X_NO_ANSWER), the reply is looked for and sent again (publish_reply_online).
+REPLY_NO_ANSWER = "أُرسل الطلب ولم يصل جواب X (انقطع الاتصال)"
+REPLY_DUPLICATE = "رفض X الرد: النص نفسه نُشر من قبل"
 
 
 def publish_reply(page, text: str, path: str) -> tuple[bool, str]:
@@ -7909,6 +7918,8 @@ def publish_reply(page, text: str, path: str) -> tuple[bool, str]:
                 return True, ""
             if said == "limited":
                 return False, X_REPLY_LIMITED
+            if said == "duplicate":
+                return False, REPLY_DUPLICATE
             if said == "error":
                 return False, reply_block_reason(page) or "رفض X نشر الرد"
             try:
@@ -7921,7 +7932,11 @@ def publish_reply(page, text: str, path: str) -> tuple[bool, str]:
                 break
             page.wait_for_timeout(200)
         blocked = reply_block_reason(page)
-        return False, blocked or "أُرسل الطلب لكن الرد لم يظهر في الصفحة"
+        if blocked:
+            return False, blocked
+        if _x_answers_seen and answers.answer("comment", since) in ("", "unreachable"):
+            return False, REPLY_NO_ANSWER
+        return False, REPLY_UNSEEN
     finally:
         answers.close()
 
@@ -8019,6 +8034,7 @@ def _execute_comment_actions(page, items: list[dict], task_actions: list[str], a
     failures = FailedTweets()
     limited = LimitedTweets()
     refused = refused if refused is not None else RefusedButtons()
+    outage = Outage(should_stop, on_progress, total)
     # Where each tweet's result starts in results: going back after a pause drops them from there on.
     starts: dict[int, int] = {}
     if on_progress:
@@ -8033,6 +8049,8 @@ def _execute_comment_actions(page, items: list[dict], task_actions: list[str], a
         plain = [action for action in actions if action != "comment" and action not in off]
         if should_stop and should_stop():
             break
+        if outage.gone:
+            raise TweetsKeptFailing(results, index + 1, "net")
         starts[index] = len(results)
         result = {"url": item.get("url", ""), "text": item.get("text", ""), "actions": {}, "comment": ""}
         if off and len(off) == len(actions):
@@ -8083,6 +8101,12 @@ def _execute_comment_actions(page, items: list[dict], task_actions: list[str], a
                     on_snapshot(list(results))
                 raise BrowserClosed() from exc
             raise
+        if reason == "offline":
+            # The internet is gone: wait for it here, then this same tweet again (not one that would not open).
+            if outage.wait():
+                failures.opened()
+            index -= 1
+            continue
         if opened or reason == "gone":
             failures.opened()
         else:
@@ -8139,7 +8163,8 @@ def _execute_comment_actions(page, items: list[dict], task_actions: list[str], a
             page.wait_for_timeout(300)
             result["actions"].update({key: BUTTON_OFF for key in off if key != "comment"})
             if left:
-                result["actions"].update(apply_actions_on_path(page, target_path, left))
+                pressed = apply_actions_on_path(page, target_path, left)
+                result["actions"].update(redo_lost_presses(page, "https://x.com" + target_path, pressed, outage))
             if replied_before or ("comment" in actions and already_done_recently(account, tweet_status_id(target_path), ["comment"])):
                 result["actions"]["comment"] = "سبق الرد خلال ٨ ساعات — تم التخطي"
             elif "comment" in off:
@@ -8150,7 +8175,8 @@ def _execute_comment_actions(page, items: list[dict], task_actions: list[str], a
                 if comment:
                     print(f"تعليق التغريدة {reply_to} كان جاهزًا قبل فتحها", flush=True)
                 else:
-                    comment = reply_from_page(page, card, item, content, api_key, model, voice, account, reply_to)
+                    comment = written_online(
+                        lambda: reply_from_page(page, card, item, content, api_key, model, voice, account, reply_to), outage)
                 if len(comment.split()) < 4:
                     result["actions"]["comment"] = "لم يُرجع النموذج تعليقًا صالحًا"
                 else:
@@ -8158,8 +8184,14 @@ def _execute_comment_actions(page, items: list[dict], task_actions: list[str], a
                     # (before the reply button: the gap after another button, else the wait after the tweet loaded)
                     pressed_before = any(str(note) in ("تم التنفيذ", UNCONFIRMED) for note in result["actions"].values())
                     page.wait_for_timeout(pace_ms("gap" if pressed_before else "settle"))
-                    posted, detail = publish_reply(page, comment, target_path)
+                    posted, detail = publish_reply_online(page, comment, target_path, outage)
                     result["actions"]["comment"] = "تم التنفيذ" if posted else (detail or "أُرسل الطلب لكن تعذر تأكيد الحالة")
+        except JobStopped:
+            raise                                   # (stopped while waiting for the internet)
+        except BrowserClosed:
+            if on_snapshot and results:
+                on_snapshot(list(results))
+            raise
         except RuntimeError as exc:
             result["actions"]["comment"] = "تعذر توليد التعليق: " + str(exc)[:120]
         except Exception as exc:
@@ -11551,13 +11583,131 @@ TWEET_FAIL_PATIENCE = 2
 TWEET_RETRY_GAP_MS = 3000
 
 
+# The internet, as a task sees it. When it is gone (or so weak that nothing gets through), the task waits for it
+# instead of going on: no tweet is opened and nothing is pressed meanwhile. Once it is back, the task goes on from the
+# tweet it was on. That tweet is not counted as one that would not open, and what was lost on it with the connection
+# is done again (a press X never answered, a reply not written or not sent). The internet is asked about only after
+# something did not work. Three small addresses are asked at once: Google's and Cloudflare's connection checks (the
+# ones phones use to tell whether a network has internet) and X itself. Any answer from any of them is internet; no
+# answer from all three within NET_PROBE_SECONDS is none. It is back after NET_BACK_CHECKS answers in a row, so a
+# connection that comes and goes is waited out. Gone for NET_WAIT_MAX_SECONDS, the task stops there, keeping what it did.
+NET_PROBES = ("https://connectivitycheck.gstatic.com/generate_204", "https://cp.cloudflare.com/generate_204",
+              "https://x.com/robots.txt")
+NET_PROBE_SECONDS = 6
+NET_CHECK_GAP_SECONDS = 3
+NET_BACK_CHECKS = 2
+NET_WAIT_MAX_SECONDS = 30 * 60
+NET_REDO_TIMES = 2                  # (a tweet's presses lost with the connection: done again at most this many times)
+
+
+def net_probe(seconds: float | None = None) -> bool:
+    """Whether the internet answers now: True at the first answer from any of NET_PROBES, False when none came within
+    `seconds` (NET_PROBE_SECONDS). Any answer counts: an error page, or a certificate this Python does not know, came
+    over the internet too."""
+    import ssl
+
+    seconds = NET_PROBE_SECONDS if seconds is None else seconds
+    answers: queue.Queue = queue.Queue()
+
+    def ask(url: str) -> None:
+        try:
+            asking = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "x-group-tool/1.0",
+                                                                         "Cache-Control": "no-cache"})
+            with urllib.request.urlopen(asking, timeout=seconds):
+                pass
+            answers.put(True)
+        except urllib.error.HTTPError:
+            answers.put(True)
+        except urllib.error.URLError as exc:
+            answers.put(isinstance(exc.reason, ssl.SSLCertVerificationError))
+        except ssl.SSLCertVerificationError:
+            answers.put(True)
+        except Exception:
+            answers.put(False)
+
+    # (threads of their own, not waited for past `seconds`: a name lookup that hangs is not bound by the timeout)
+    for url in NET_PROBES:
+        threading.Thread(target=ask, args=(url,), name="net-probe", daemon=True).start()
+    end = time.monotonic() + seconds + 0.5
+    for _ in NET_PROBES:
+        try:
+            if answers.get(timeout=max(0.0, end - time.monotonic())):
+                return True
+        except queue.Empty:
+            break
+    return False
+
+
+def net_down() -> bool:
+    """Whether the internet is gone now (asked after something did not work)."""
+    if net_probe():
+        return False
+    trace_click(f"فحص الإنترنت: لم يُجب أيٌّ من عناوين الفحص خلال {NET_PROBE_SECONDS} ث")
+    return True
+
+
+def wait_for_internet(should_stop=None, on_progress=None, total: int = 0) -> str:
+    """The internet is gone: wait for it here, opening and pressing nothing, until it answers NET_BACK_CHECKS times in
+    a row. Returns "back", "stopped" (the task was stopped meanwhile), or "gone" (none for NET_WAIT_MAX_SECONDS).
+    on_progress(seconds so far, total, "net") every few seconds, then (seconds, total, "net_back") once it is back."""
+    began = time.monotonic()
+    trace_click("انقطع الإنترنت (أو ضعف حتى لا يصل شيء): المهمة تنتظر عودته، ولا يُفتح ولا يُضغط شيء")
+    answered = 0
+    shown = None
+    while True:
+        if should_stop and should_stop():
+            return "stopped"
+        waited = int(time.monotonic() - began)
+        if waited >= NET_WAIT_MAX_SECONDS:
+            trace_click(f"لم يعد الإنترنت خلال {NET_WAIT_MAX_SECONDS // 60} دقيقة")
+            return "gone"
+        if on_progress and (shown is None or waited - shown >= 5):
+            on_progress(waited, total, "net")
+            shown = waited
+        answered = answered + 1 if net_probe() else 0
+        if answered >= NET_BACK_CHECKS:
+            waited = int(time.monotonic() - began)
+            trace_click(f"عاد الإنترنت بعد {waited} ث: المتابعة من التغريدة نفسها")
+            if on_progress:
+                on_progress(waited, total, "net_back")
+            return "back"
+        end = time.monotonic() + NET_CHECK_GAP_SECONDS
+        while (left := end - time.monotonic()) > 0:
+            if should_stop and should_stop():
+                return "stopped"
+            time.sleep(min(0.5, left))
+
+
+class Outage:
+    """A task's waits for the internet (wait_for_internet). gone: it did not come back within NET_WAIT_MAX_SECONDS
+    (the task stops at its next turn, TweetsKeptFailing with why "net")."""
+
+    def __init__(self, should_stop=None, on_progress=None, total: int = 0):
+        self.should_stop = should_stop
+        self.on_progress = on_progress
+        self.total = total
+        self.gone = False
+
+    def stopped(self) -> bool:
+        return bool(self.should_stop and self.should_stop())
+
+    def wait(self) -> bool:
+        """True once the internet is back; False when the task was stopped meanwhile, or it did not come back."""
+        said = wait_for_internet(self.should_stop, self.on_progress, self.total)
+        self.gone = self.gone or said == "gone"
+        return said == "back"
+
+
 def open_task_tweet(page, url: str, skip_if_on, patience: float = 1.0, should_stop=None):
-    """Open a task's tweet with two tries (more, with patience). Returns (opened path or None, reason)."""
+    """Open a task's tweet with two tries (more, with patience). Returns (opened path or None, reason). The reason is
+    "offline" when it would not open because the internet is gone (net_down): it is not tried again then."""
     began = time.monotonic()
     if patience > 1:
         trace_click(f"التغريدة السابقة لم تُفتح: انتظار هذه التغريدة {patience:g} أضعاف المعتاد (قد يكون الإنترنت ضعف لحظيًا)")
     opened, reason = open_status_page(page, url, skip_if_on, patience)
     if not opened and reason != "gone":
+        if net_down():
+            return None, "offline"
         opened, reason = open_status_page(page, url, skip_if_on, patience)
     while (patience > 1 and not opened and reason != "gone" and time.monotonic() - began < TWEET_OPEN_SECONDS * patience
            and not (should_stop and should_stop())):
@@ -11565,19 +11715,138 @@ def open_task_tweet(page, url: str, skip_if_on, patience: float = 1.0, should_st
         opened, reason = open_status_page(page, url, skip_if_on, patience)
     if patience > 1:
         trace_click(f"التغريدة بعد الانتظار الأطول: {'فُتحت' if opened else 'لم تُفتح'} ({time.monotonic() - began:.0f} ث)")
+    if not opened and reason != "gone" and net_down():
+        return None, "offline"
     return opened, reason
 
 
 class TweetsKeptFailing(Exception):
-    """Two tweets in a row would not open a third time in one task (why "open"), or X kept refusing the presses after
-    its pauses (why "limited"), so it stops. results: what it did before; at: the number of the tweet it stopped at
-    (from 1)."""
+    """Two tweets in a row would not open a third time in one task (why "open"), X kept refusing the presses after
+    its pauses (why "limited"), or the internet did not come back within NET_WAIT_MAX_SECONDS (why "net"), so it stops.
+    results: what it did before; at: the number of the tweet it stopped at (from 1)."""
 
     def __init__(self, results: list[dict], at: int, why: str = "open"):
-        super().__init__("تعذّر فتح التغريدات ثلاث مرات" if why == "open" else "X ما زال يرفض التفاعل")
+        super().__init__({"open": "تعذّر فتح التغريدات ثلاث مرات", "net": "انقطع الإنترنت مدة طويلة"}.get(why, "X ما زال يرفض التفاعل"))
         self.results = results
         self.at = at
         self.why = why
+
+
+# Presses that may have been lost with the connection: pressed with no answer from X seen, or the tweet's buttons not
+# reached. X_NO_ANSWER is always that; the others only while the internet is gone.
+NET_PRESSED_NOTES = (X_NO_ANSWER, UNCONFIRMED, X_UNDONE, "تعذر التنفيذ")
+NET_UNPRESSED_NOTES = ("تعذر العثور على المنشور", "تعذر تنفيذ الإجراء بعد فتح التغريدة")
+
+
+def redo_lost_presses(page, url: str, outcome: dict, outage: Outage) -> dict:
+    """A tweet's presses lost with the connection. If the internet is gone it is waited for; then the tweet is opened
+    again and only those buttons are pressed (NET_REDO_TIMES at most). A lost one that shows on by then was taken by
+    X at its first press (only X's answer was lost), so it is done. Returns the outcome with what changed."""
+    outcome = dict(outcome)
+    for _ in range(NET_REDO_TIMES):
+        lost = [key for key, note in outcome.items() if note == X_NO_ANSWER]
+        maybe = [key for key, note in outcome.items()
+                 if note in NET_PRESSED_NOTES + NET_UNPRESSED_NOTES and key not in lost]
+        down = net_down() if lost or maybe else False
+        if down:
+            lost += maybe
+        if not lost or outage.stopped() or (down and not outage.wait()):
+            break
+        trace_click(f"إعادة ما انقطع مع الاتصال على التغريدة: {', '.join(lost)}")
+        try:
+            opened, reason = open_task_tweet(page, url, None, 1.0, outage.should_stop)
+            if reason == "offline":
+                continue                    # (gone again: waited for at the next turn)
+            if not opened:
+                break
+            again = apply_actions_on_path(page, opened, lost)
+        except BrowserClosed:
+            raise
+        except Exception as exc:
+            if browser_closed_error(exc):
+                raise BrowserClosed() from exc
+            break
+        for key in lost:
+            note = again.get(key, outcome[key])
+            if note == "مفعّل مسبقًا — تم التجاوز" and outcome[key] in NET_PRESSED_NOTES:
+                note = "تم التنفيذ"         # (X took the first press: only its answer was lost)
+                service_used(key)
+                trace_click(f"{key}: كان قد نُفّذ قبل انقطاع الاتصال")
+            outcome[key] = note
+    return outcome
+
+
+def written_online(write, outage: Outage) -> str:
+    """A reply written (write()). If it could not be written because the internet was gone, it is written once more
+    after the internet comes back (nothing was sent: a reply is sent only once it is written)."""
+    try:
+        return write()
+    except RuntimeError:
+        if not net_down() or not outage.wait():
+            raise
+    trace_click("كتابة الرد بعد عودة الإنترنت")
+    return write()
+
+
+REPLY_SEEN_SECONDS = 8
+
+
+def publish_reply_online(page, text: str, path: str, outage: Outage) -> tuple[bool, str]:
+    """publish_reply, minding the internet. If it is gone before the reply was sent (the reply box, the typing, the
+    button), it is waited for, the tweet is opened again, and the reply is sent. If the reply was sent and X never
+    answered (REPLY_NO_ANSWER; or no answer and the reply not seen, REPLY_UNSEEN, with the internet gone now), the
+    internet is waited for if it is gone, and the tweet is opened again. A reply already there is done; else it is
+    sent once more. X turns away the same words twice from one account (REPLY_DUPLICATE), and then the first one was
+    posted."""
+    try:
+        posted, detail = publish_reply(page, text, path)
+    except BrowserClosed:
+        raise
+    except Exception as exc:
+        if browser_closed_error(exc) or not net_down() or not outage.wait() or not _reopen_for_reply(page, path, outage):
+            raise
+        trace_click("الرد بعد عودة الإنترنت: يُكتب ويُرسل من جديد")
+        return publish_reply(page, text, path)
+    if posted or detail not in (REPLY_UNSEEN, REPLY_NO_ANSWER):
+        return posted, detail
+    down = net_down()
+    if (detail == REPLY_UNSEEN and not down) or (down and not outage.wait()) or not _reopen_for_reply(page, path, outage):
+        return posted, detail
+    if _reply_seen(page, text):
+        trace_click("الرد ظاهر في التغريدة بعد عودة الإنترنت: نُشر")
+        return True, ""
+    trace_click("الرد لم يظهر بعد عودة الإنترنت: يُرسل مرة أخرى")
+    posted, detail = publish_reply(page, text, path)
+    if detail == REPLY_DUPLICATE:
+        return True, ""                     # (the same words were posted already: the first time)
+    return posted, detail
+
+
+def _reopen_for_reply(page, path: str, outage: Outage) -> bool:
+    try:
+        opened, _reason = open_task_tweet(page, "https://x.com" + path, None, 1.0, outage.should_stop)
+    except BrowserClosed:
+        raise
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise BrowserClosed() from exc
+        return False
+    return bool(opened)
+
+
+def _reply_seen(page, text: str) -> bool:
+    """Whether the opened tweet shows this reply (within REPLY_SEEN_SECONDS, while its replies load)."""
+    end = time.monotonic() + REPLY_SEEN_SECONDS
+    while True:
+        try:
+            if page.evaluate(REPLY_SHOWN_JS, text[:24]):
+                return True
+        except Exception as exc:
+            if browser_closed_error(exc):
+                raise BrowserClosed() from exc
+        if time.monotonic() >= end:
+            return False
+        page.wait_for_timeout(300)
 
 
 # X refusing every press on X_LIMIT_AFTER tweets in a row (a temporary restriction, or its error answer X_ERROR): the
@@ -12013,6 +12282,7 @@ def visit_and_apply(page, items: list[dict], task_actions: list[str], on_progres
     failures = FailedTweets()
     limited = LimitedTweets()
     refused = RefusedButtons()
+    outage = Outage(should_stop, on_progress, total)
     # Where each tweet's result starts in results: going back after a pause drops them from there on.
     starts: dict[int, int] = {}
     if on_progress:
@@ -12027,6 +12297,8 @@ def visit_and_apply(page, items: list[dict], task_actions: list[str], on_progres
         press = [action for action in actions if action not in off]
         if should_stop and should_stop():
             break
+        if outage.gone:
+            raise TweetsKeptFailing(results, index + 1, "net")
         starts[index] = len(results)
         result = {"url": item.get("url", ""), "text": item.get("text", ""), "actions": {}}
         if off and not press:
@@ -12061,6 +12333,12 @@ def visit_and_apply(page, items: list[dict], task_actions: list[str], on_progres
                     on_snapshot(list(results))
                 raise BrowserClosed() from exc
             raise
+        if reason == "offline":
+            # The internet is gone: wait for it here, then this same tweet again (not one that would not open).
+            if outage.wait():
+                failures.opened()
+            index -= 1
+            continue
         if opened or reason == "gone":
             failures.opened()
         else:
@@ -12126,6 +12404,7 @@ def visit_and_apply(page, items: list[dict], task_actions: list[str], on_progres
             if browser_closed_error(exc):
                 raise BrowserClosed() from exc
             pressed = {key: "تعذر تنفيذ الإجراء بعد فتح التغريدة" for key in press}
+        pressed = redo_lost_presses(page, str(item.get("url") or ""), pressed, outage)
         result["actions"] = {key: (BUTTON_OFF if key in off else pressed.get(key, "تعذر التنفيذ")) for key in actions}
         remember_done(account, status_id or tweet_status_id(opened), result["actions"])
         count_successes(result["actions"], account, result.get("url") or "")
@@ -12345,6 +12624,14 @@ def run_group_job(job_id: str, auth_token: str, pin: str, group_name: str, reque
                     + (" إن تعذّر مرة ثالثة تتوقف المهمة." if again else "")))
             else:
                 publish_job(job_id, phase="act", message="انتهى الانتظار. إعادة فتح المتصفح والمتابعة من التغريدتين…")
+        elif phase == "net":
+            # The internet is gone (or so weak nothing gets through): the task waits for it, opening and pressing
+            # nothing. done = seconds so far. (Its phase stays as it was: this can be before the actions too.)
+            publish_job(job_id, message=(
+                f"انقطع الإنترنت أو ضعف حتى لا يصل شيء: المهمة متوقفة حتى يعود، ولا يُفتح ولا يُضغط شيء "
+                f"(منذ {done // 60}:{done % 60:02d}). إن لم يعد خلال {NET_WAIT_MAX_SECONDS // 60} دقيقة تتوقف المهمة."))
+        elif phase == "net_back":
+            publish_job(job_id, message="عاد الإنترنت. المتابعة من حيث توقفت المهمة…")
         else:
             publish_job(job_id, phase=phase, message="فتح الدردشة والقروب…")
 
@@ -12353,6 +12640,22 @@ def run_group_job(job_id: str, auth_token: str, pin: str, group_name: str, reque
     def work(page):
         if fast:
             in_page_go_fast(page)
+
+        def sign_in_problem() -> str:
+            """"" when the session is signed in, else why not. With the internet gone, it is waited for first (as
+            during the actions), then the session is checked again."""
+            if ensure_logged_in(page):
+                return ""
+            if net_down():
+                said = wait_for_internet(lambda: job_cancelled(job_id), on_progress)
+                if said == "stopped":
+                    return "تم إيقاف التنفيذ."
+                if said == "gone":
+                    return f"لا يوجد اتصال بالإنترنت منذ {NET_WAIT_MAX_SECONDS // 60} دقيقة. شغّل المهمة بعد عودته."
+                if ensure_logged_in(page):
+                    return ""
+            return "فشل التحقق: الجلسة غير مسجّلة الدخول."
+
         try:
             # Pick up any change to the ignored-accounts list (the owner sets it in «توزيع البرنامج»,
             # which shares this folder; a user's copy keeps it current from its check-in).
@@ -12367,8 +12670,9 @@ def run_group_job(job_id: str, auth_token: str, pin: str, group_name: str, reque
                 # «روابط التغريدات»: the tweets were pasted on the page, so no chat, no group and no
                 # collecting: check the session, then straight to the actions.
                 publish_job(job_id, phase="prepare", message="التحقق من الجلسة…")
-                if not ensure_logged_in(page):
-                    publish_job(job_id, status="done", success=False, message="فشل التحقق: الجلسة غير مسجّلة الدخول.")
+                problem = sign_in_problem()
+                if problem:
+                    publish_job(job_id, status="done", success=False, message=problem)
                     return
                 accept_cookies(page)
                 handle = read_session_username(page)
@@ -12385,8 +12689,9 @@ def run_group_job(job_id: str, auth_token: str, pin: str, group_name: str, reque
                             message=f"بدأ تنفيذ الإجراءات على {len(items)} تغريدة من الروابط.")
             elif not items:
                 publish_job(job_id, phase="login", message="التحقق من الجلسة ثم فتح القروب مباشرة…")
-                if not ensure_logged_in(page):
-                    publish_job(job_id, status="done", success=False, message="فشل التحقق: الجلسة غير مسجّلة الدخول.")
+                problem = sign_in_problem()
+                if problem:
+                    publish_job(job_id, status="done", success=False, message=problem)
                     return
                 accept_cookies(page)
                 handle = read_session_username(page)
@@ -12394,8 +12699,8 @@ def run_group_job(job_id: str, auth_token: str, pin: str, group_name: str, reque
                     remember_session(auth_token, handle, pin)
                 publish_job(job_id, status="done", success=False, message="التجميع غير موجود في هذه النسخة.")
                 return
-            elif not ensure_logged_in(page):
-                publish_job(job_id, status="done", success=False, message="فشل التحقق: الجلسة غير مسجّلة الدخول.")
+            elif problem := sign_in_problem():
+                publish_job(job_id, status="done", success=False, message=problem)
                 return
             else:
                 publish_job(job_id, phase="act", requested=len(items), collected=len(items), done=len(prefix), message=f"استئناف التنفيذ من {len(prefix)} من {len(items)}.")
@@ -12414,7 +12719,7 @@ def run_group_job(job_id: str, auth_token: str, pin: str, group_name: str, reque
                     )
 
                 def on_act(done: int, requested: int, phase: str) -> None:
-                    if phase in ("pause", "pause_again", "limited", "limited_again"):
+                    if phase in ("pause", "pause_again", "limited", "limited_again", "net", "net_back"):
                         on_progress(done, requested, phase)
                     else:
                         on_progress(len(prefix) + done, len(items), "act")
@@ -12438,6 +12743,8 @@ def run_group_job(job_id: str, auth_token: str, pin: str, group_name: str, reque
                     message=(f"توقفت المهمة عند التغريدة {stopped_at} من {len(items)}: " + (
                         "X ما زال يرفض التفاعل لهذا الحساب بعد انتظار ثلاث دقائق ونصف ثم دقيقة. "
                         "أعد المحاولة لاحقًا من «إعادة المحاولة للفاشلة»." if stop_why == "limited" else
+                        f"انقطع الإنترنت أكثر من {NET_WAIT_MAX_SECONDS // 60} دقيقة. شغّلها من جديد بعد عودته "
+                        "(ما نُفّذ من قبل يُتخطّى)." if stop_why == "net" else
                         "تعذّر فتح تغريدتين متتاليتين ثلاث مرات (بعد انتظار ثلاث دقائق ونصف ثم دقيقة)، "
                         "والأرجح أن X يمنع هذا الحساب من فتح التغريدات الآن.")),
                 )

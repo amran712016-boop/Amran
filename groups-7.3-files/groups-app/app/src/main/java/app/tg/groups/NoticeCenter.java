@@ -21,7 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * التنبيهات داخل التطبيق: قائمة منبثقة تجمع ما يرسله صاحب البرنامج من لوحة التحكّم (تنبيه، تحديث، ردّ على
+ * التنبيهات داخل التطبيق: قائمة منبثقة تجمع ما يرسله المالك من لوحة التحكّم (تنبيه، تحديث، ردّ على
  * رسالة) عبر جسر {@code GroupsNative.notify}. وحدها تُعدّ في الجرس: حركات الصفحة (اختيار قروب…) لا تصل هنا. تظهر في كل تبويبات التطبيق — حتى على «المتصفح» — وتُحفظ لتُقرأ لاحقًا.
  * يحمل الجرس في الشريط العلوي عدّاد غير المقروء، وتفتح القائمة بالضغط عليه.
  */
@@ -205,7 +205,7 @@ public final class NoticeCenter {
         head.addView(close, page.gap(0));
         slide.addView(head);
 
-        TextView sub = page.text("ما يرسله صاحب البرنامج من لوحة التحكّم: التنبيهات والتحديثات والردود على رسائلك.", 13, MainActivity.MUTED, false);
+        TextView sub = page.text("التنبيهات والتحديثات والردود على رسائلك.", 13, MainActivity.MUTED, false);
         sub.setPadding(0, page.dp(4), 0, page.dp(12));
         slide.addView(sub);
 

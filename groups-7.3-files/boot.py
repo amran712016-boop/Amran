@@ -176,7 +176,7 @@ def _request_on(link: str, action: str, body: dict, seconds: float = 30, max_rea
     """Pinned POST to the control server at this link (the certificate is trusted by the fingerprint in the link)."""
     parsed = _control_parse(link)
     if not parsed:
-        raise RuntimeError("خادم التحكّم غير مضبوط في هذه النسخة. راجع صاحب البرنامج.")
+        raise RuntimeError("خادم التحكّم غير مضبوط في هذه النسخة.")
     host, port, secret, pin = parsed
     connection = _connect(host, port, pin)
     try:
@@ -368,7 +368,7 @@ def follow_move() -> bool:
     data = _control_state()
     data.update(link=link, moved_at=at, built=CONTROL_LINK)
     _write_json(CONTROL_STATE_PATH, data)
-    print("boot: انتقل إلى خادم التحكّم الجديد (أمر «ربط» موقَّع من صاحب البرنامج).", flush=True)
+    print("boot: انتقل إلى خادم التحكّم الجديد (بأمر «ربط» موقَّع).", flush=True)
     return True
 
 
@@ -519,7 +519,7 @@ font:inherit;font-size:12.5px;font-weight:600;box-shadow:none;cursor:pointer;tra
 <div class="body">
 <div class="pane" data-p="code"><label for="code">رمز الدخول</label><input id="code" class="cd" placeholder="XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" autofocus></div>
 <div class="pane" data-p="login" hidden><label for="lu">اسم المستخدم</label><input id="lu" class="t" dir="auto" autocomplete="username" autocapitalize="off" spellcheck="false"><label for="lp">كلمة السر</label><input id="lp" type="password" autocomplete="current-password"></div>
-<div class="pane" data-p="register" hidden><label for="ru">اسم المستخدم</label><input id="ru" class="t" dir="auto" maxlength="24" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="حروف وأرقام، بلا مسافات"><label for="rp">كلمة السر</label><input id="rp" type="password" maxlength="128" autocomplete="new-password" placeholder="6 أحرف على الأقل"><label for="rp2">تأكيد كلمة السر</label><input id="rp2" type="password" maxlength="128" autocomplete="new-password"><p class="hint">يُربط حسابك بهذا الجوال. التعليقات تُكتب برصيد مسبق يضيفه لك صاحب البرنامج.</p></div>
+<div class="pane" data-p="register" hidden><label for="ru">اسم المستخدم</label><input id="ru" class="t" dir="auto" maxlength="24" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="حروف وأرقام، بلا مسافات"><label for="rp">كلمة السر</label><input id="rp" type="password" maxlength="128" autocomplete="new-password" placeholder="6 أحرف على الأقل"><label for="rp2">تأكيد كلمة السر</label><input id="rp2" type="password" maxlength="128" autocomplete="new-password"><p class="hint">يُربط حسابك بهذا الجوال. التعليقات تُكتب برصيد مسبق تشحنه في حسابك.</p></div>
 <button id="btn" type="submit">دخول</button><div class="msg" id="msg" role="status"></div></div>
 <p class="foot">رمزك أو حسابك مربوط بهذا الجوال ويعمل عليه وحده.</p></form>
 <script>

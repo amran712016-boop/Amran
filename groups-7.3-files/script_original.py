@@ -1830,7 +1830,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
             {% else %}<span id="comments-by-grok" class="engine-note" data-text="التعليقات بواسطة {engine}، كما اخترت للمستخدمين في «توزيع البرنامج»." hidden>التعليقات بواسطة Grok، كما اخترت للمستخدمين في «توزيع البرنامج».</span>{% endif %}{% endif %}
           </div>
           <div id="gemini-fields" class="gemini-fields" hidden>
-            {% if not owner_copy %}<p class="gemini-owner">يضبط صاحب البرنامج مفتاح التعليقات ونموذجها.</p>{% endif %}
+            {% if not owner_copy %}<p class="gemini-owner">مفتاح التعليقات ونموذجها مضبوطان مسبقًا في هذه النسخة.</p>{% endif %}
             <div>
               <label class="field-label" for="gemini-key">مفتاح Gemini</label>
               <input id="gemini-key" type="password" maxlength="256" autocomplete="off" spellcheck="false" readonly
@@ -1937,7 +1937,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       <b id="help-title">المساعدة</b>
       <button id="help-close" class="usage-x" type="button" aria-label="إغلاق">×</button>
     </div>
-    <p id="help-note" class="usage-note">صف المشكلة التي تواجهك، وأرفق صورًا أو فيديو قصيرًا إن أمكن. تصل رسالتك إلى صاحب البرنامج، ويصلك ردّه في قائمة التنبيهات.</p>
+    <p id="help-note" class="usage-note">صف المشكلة التي تواجهك، وأرفق صورًا أو فيديو قصيرًا إن أمكن. يصلك الرد في قائمة التنبيهات.</p>
     <label id="help-label" class="help-label" for="help-text">وصف المشكلة</label>
     <textarea id="help-text" class="help-text" rows="5" maxlength="2000" placeholder="مثال: المهمة تتوقف عند التغريدة ١٣ وتظهر رسالة «تعذّر فتح التغريدة»."></textarea>
     <input id="help-files" type="file" accept="image/*,video/*" multiple hidden>
@@ -2021,7 +2021,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       </ol>
       <p id="topup-note" class="topup-note" hidden></p>
     </div>
-    <p id="topup-none" class="topup-none" hidden>لم يحدد صاحب البرنامج طريقة الدفع بعد.</p>
+    <p id="topup-none" class="topup-none" hidden>لم تُحدَّد طريقة الدفع بعد.</p>
     <label class="help-label" for="topup-amount">المبلغ الذي حوّلته ($)</label>
     <input id="topup-amount" type="text" inputmode="decimal" dir="ltr" maxlength="12" autocomplete="off" placeholder="10">
     <label class="help-label" for="topup-ref">رقم العملية (Order ID)</label>
@@ -2975,7 +2975,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     noticeTimer = setTimeout(() => { notice.hidden = true; notice.classList.remove("is-out"); }, 190);
   }
   notice.addEventListener("click", hideNotice);
-  // رسائل لوحة التحكّم (تنبيهات صاحب البرنامج وردوده) إلى قائمة التنبيهات داخل التطبيق (الجرس في الشريط العلوي).
+  // رسائل لوحة التحكّم (تنبيهات المالك وردوده) إلى قائمة التنبيهات داخل التطبيق (الجرس في الشريط العلوي).
   // تنبيهات الصفحة نفسها (اختيار قروب، نتيجة مهمة…) تبقى في الصفحة ولا تُعدّ في الجرس.
   function pushNative(message, kind) {
     try {
@@ -3117,7 +3117,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     markPrices(usageData.source === "control" ? prices : null, price);
     usageNote.textContent = prepaid
       ? "رصيدك " + money(usageData.balance) + ". " + priceText + " بلا رصيد لا تبدأ مهمة جديدة، والمهمة التي بدأت تكمل إلى آخرها ولو نفد الرصيد في نصها"
-        + (Number(usageData.balance || 0) < -0.004 ? " (ما زاد عليه يُخصم من الشحنة القادمة)" : "") + ". للشحن راسل صاحب البرنامج."
+        + (Number(usageData.balance || 0) < -0.004 ? " (ما زاد عليه يُخصم من الشحنة القادمة)" : "") + ". لشحن رصيدك اضغط «شحن رصيد»."
       : usageData.source === "control"
       ? [usageData.stale ? "آخر قراءة من لوحة التحكم (الخادم غير متاح الآن)." : "", freeText(free)].filter(Boolean).join(" ")
       : "محسوبة في هذه النسخة: " + money(price) + " لكل تعليق.";
@@ -3272,7 +3272,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       topupNote.textContent = pay.note || "";
       topupNote.hidden = !pay.note;
       topupStep3.textContent = pay.auto ? "اضغط «تحقق وشحن» فيُشحن رصيدك فور التأكد من وصول المبلغ."
-        : "اضغط «إرسال طلب الشحن»، فيتحقق صاحب البرنامج من وصول المبلغ ثم يشحن رصيدك.";
+        : "اضغط «إرسال طلب الشحن»، فيُشحن رصيدك بعد التأكد من وصول المبلغ.";
       topupSend.textContent = pay.auto ? "تحقق وشحن" : "إرسال طلب الشحن";
       topupSend.disabled = topupBusy || !pay.binance_id;
       topupBalance.textContent = usageData && usageData.pay === "prepaid" ? "رصيدك الآن " + money(usageData.balance) + "." : "";
@@ -3337,7 +3337,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
           if (!started.success || !started.id) { topupSay(started.message || "تعذّر الإرسال. أعد المحاولة.", "is-bad"); return; }
           const done = await topupWait(started.id);
           if (done.state !== "done") { topupSay(done.message || "تعذّر الإرسال. أعد المحاولة.", "is-bad"); return; }
-          topupSay("أُرسل طلبك. يتحقق صاحب البرنامج من التحويل ثم يُشحن رصيدك، ويصلك ردّه في التنبيهات.", "is-ok");
+          topupSay("أُرسل طلبك. يُشحن رصيدك بعد التأكد من التحويل، ويصلك الرد في التنبيهات.", "is-ok");
         } else {
           topupSay("تم شحن رصيدك بـ " + money(checked.credited) + ". رصيدك الآن " + money(checked.balance) + ".", "is-ok");
           await loadCommentsUsage(true);
@@ -3806,7 +3806,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
   loadAdminNotices();
   setInterval(loadAdminNotices, 45000);
 
-  // «مساعدة»: وصف المشكلة مع صور أو فيديو قصير، يُرسل إلى صاحب البرنامج (يصل إلى «الرسائل» في لوحة التحكّم).
+  // «مساعدة»: وصف المشكلة مع صور أو فيديو قصير، يصل إلى «الرسائل» في لوحة التحكّم.
   const helpBox = document.getElementById("help-box");
   if (helpBox) {
     const helpText = document.getElementById("help-text");
@@ -7045,9 +7045,9 @@ def grok_comment(api_key: str, model: str, image: bytes | None, tweet_text: str,
                     grok_reasoning_refused.add(model)    # and not sent it again
                     continue
                 if exc.code in (401, 403):
-                    raise RuntimeError("مفتاح Grok غير صالح أو بلا صلاحية. أخبر صاحب البرنامج.") from None
+                    raise RuntimeError("مفتاح Grok غير صالح أو بلا صلاحية. حاول لاحقًا.") from None
                 if re.search(r"credit|spending limit|billing", detail, re.I):
-                    raise RuntimeError("نفد رصيد Grok أو بلغ حد الإنفاق. أخبر صاحب البرنامج.") from None
+                    raise RuntimeError("نفد رصيد Grok أو بلغ حد الإنفاق. حاول لاحقًا.") from None
                 if exc.code in (429, 500, 502, 503, 504):
                     saw_busy = True
                     if try_index < len(busy_waits):
@@ -7208,9 +7208,9 @@ def claude_comment(api_key: str, model: str, image: bytes | None, tweet_text: st
                     claude_effort_refused.add(model)    # and not sent it again
                     continue
                 if exc.code in (401, 403):
-                    raise RuntimeError("مفتاح Claude غير صالح أو بلا صلاحية. أخبر صاحب البرنامج.") from None
+                    raise RuntimeError("مفتاح Claude غير صالح أو بلا صلاحية. حاول لاحقًا.") from None
                 if code == "enforced_spend_limit_reached" or re.search(r"usage limits|credit balance|billing", detail, re.I):
-                    raise RuntimeError("بلغ حساب Claude حد الصرف أو نفد رصيده. أخبر صاحب البرنامج.") from None
+                    raise RuntimeError("بلغ حساب Claude حد الصرف أو نفد رصيده. حاول لاحقًا.") from None
                 if exc.code in (429, 500, 502, 503, 504, 529):
                     saw_busy = True
                     if try_index < len(busy_waits):
@@ -13902,8 +13902,8 @@ def wait_for_owner_keys(seconds: float = 10.0, gemini_only: bool = False) -> boo
 def no_keys_message() -> str:
     """Why a user's copy has no key for its comments."""
     if not owner_sync_state.get("ok"):
-        return "تعذّر الاتصال بصاحب البرنامج لجلب مفتاح التعليقات. حاول بعد قليل."
-    return "لا يوجد مفتاح للتعليقات في هذه النسخة. اطلبه من صاحب البرنامج."
+        return "تعذّر الاتصال بالخادم لجلب مفتاح التعليقات. حاول بعد قليل."
+    return "لا يوجد مفتاح للتعليقات في هذه النسخة بعد. حاول لاحقًا."
 
 
 def owner_sync_loop() -> None:
@@ -15266,7 +15266,7 @@ def save_gemini_endpoint(access_path: str):
     if not csrf_ok(data):
         return jsonify(success=False, message="انتهت صلاحية الصفحة."), 400
     if not is_owner_copy():
-        return jsonify(success=False, message="يضبط مفتاح Gemini والنموذج صاحب البرنامج."), 403
+        return jsonify(success=False, message="مفتاح Gemini والنموذج مضبوطان مسبقًا في هذه النسخة."), 403
     api_key = str(data.get("gemini_api_key") or "").strip()
     model = normalize_gemini_model(str(data.get("gemini_model") or ""))
     if api_key and not valid_gemini_key(api_key):
@@ -16455,9 +16455,9 @@ def content_unavailable(access: str):
     problem = fix = ""
     if not is_owner_copy():
         if content_problem:
-            reason, problem, fix = "تعذّر تحميل صفحة إنشاء المحتوى في هذه النسخة:", content_problem, "أرسل هذه الرسالة لصاحب البرنامج."
+            reason, problem, fix = "تعذّر تحميل صفحة إنشاء المحتوى في هذه النسخة:", content_problem, "أرسل هذه الرسالة من «المساعدة»."
         else:
-            reason = "صفحة إنشاء المحتوى لم تصل إلى هذه النسخة بعد: تصل مع تحديث ينشره صاحب البرنامج."
+            reason = "صفحة إنشاء المحتوى لم تصل إلى هذه النسخة بعد: تصل مع تحديث قادم."
     elif not CONTENT_FILE.is_file():
         reason = "لا يوجد ملف content.py بجانب gg.py في هذا المجلد."
     elif content_problem:
@@ -16706,7 +16706,7 @@ def follow_control_move() -> str:
     _save_control_state(link=link, moved_at=at)
     with _unlock_lock:
         _unlock_cache.update(ok=False, at=0.0)        # (the next look asks the new server)
-    print("انتقل التطبيق إلى خادم التحكّم الجديد (أمر «ربط» موقَّع من صاحب البرنامج).", flush=True)
+    print("انتقل التطبيق إلى خادم التحكّم الجديد (بأمر «ربط» موقَّع).", flush=True)
     return link
 
 
@@ -16797,7 +16797,7 @@ def _control_request(action: str, body: dict | None = None, seconds: float = 30,
 def _control_request_once(action: str, body: dict | None, seconds: float, link: str, max_read: int = 1 << 20) -> dict:
     parsed = _control_parse(link or control_link())
     if not parsed:
-        raise RuntimeError("خادم التحكّم غير مضبوط في هذه النسخة. راجع صاحب البرنامج.")
+        raise RuntimeError("خادم التحكّم غير مضبوط في هذه النسخة.")
     host, port, secret, pin = parsed
     context = _ssl.SSLContext(_ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
@@ -17114,7 +17114,7 @@ def task_may_start(account: str, services: list) -> str:
             balance = round(_billing["balance"], 4)
         whole = abs(abs(balance) * 100 - round(abs(balance) * 100)) < 1e-6
         shown = ("\u2066−$" if balance < 0 else "\u2066$") + (f"{abs(balance):.2f}" if whole else f"{abs(balance):.4f}".rstrip("0")) + "\u2069"
-        return f"رصيدك {shown} لا يكفي لبدء مهمة جديدة. اطلب من صاحب البرنامج شحن رصيدك."
+        return f"رصيدك {shown} لا يكفي لبدء مهمة جديدة. قم بشحن رصيدك."
     billing_update(answer)
     pace_update(answer)
     forget_comments_usage()
@@ -17564,7 +17564,7 @@ def notices_endpoint(access_path: str):
     return jsonify(success=True, notices=control_notices())
 
 
-# «مساعدة»: رسالة من المستخدم إلى صاحب البرنامج (تصل إلى «الرسائل» في لوحة التحكّم) فيها وصف المشكلة وصور أو فيديو
+# «مساعدة»: رسالة من المستخدم إلى المالك (تصل إلى «الرسائل» في لوحة التحكّم) فيها وصف المشكلة وصور أو فيديو
 # قصير. الصفحة تسلّم الملفات هنا واحدًا واحدًا (support/upload)، ثم ترسل الرسالة (support/send) فتُرفع الملفات إلى
 # الخادم واحدًا واحدًا ثم الرسالة، في الخلفية، وتسأل الصفحة عن الحال (support/status).
 SUPPORT_OUTBOX = DATA_DIR / "support-outbox"
@@ -17622,9 +17622,9 @@ def _support_send(send_id: str, text: str, ids: list[str], kind: str = "help") -
         _support_set(state="sending", message="يرسل الرسالة…")
         _control_request("support", {"token": token, "text": text, "files": [f for f in sent if f], "meta": support_meta(),
                                      "kind": kind}, seconds=60)
-        _support_set(state="done", message=("وصل طلب الشحن إلى صاحب البرنامج. يصلك ردّه في قائمة التنبيهات." if kind == "topup"
-                                            else "وصلت رسالتك إلى صاحب البرنامج. يصلك ردّه في قائمة التنبيهات."))
-        print("أُرسلت رسالة «مساعدة» إلى صاحب البرنامج.", flush=True)
+        _support_set(state="done", message=("وصل طلب الشحن. يصلك الرد في قائمة التنبيهات." if kind == "topup"
+                                            else "وصلت رسالتك. يصلك الرد في قائمة التنبيهات."))
+        print("أُرسلت رسالة «مساعدة».", flush=True)
     except (RuntimeError, OSError) as exc:
         _support_set(state="failed", message="لم تُرسل الرسالة: " + (str(exc) or "خطأ غير متوقع."))
     finally:
@@ -18034,7 +18034,7 @@ font:inherit;font-size:12.5px;font-weight:600;box-shadow:none;cursor:pointer;tra
 <div class="body">
 <div class="pane" data-p="code"><label for="code">رمز الدخول</label><input id="code" class="cd" placeholder="XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" autofocus></div>
 <div class="pane" data-p="login" hidden><label for="lu">اسم المستخدم</label><input id="lu" class="t" dir="auto" autocomplete="username" autocapitalize="off" spellcheck="false"><label for="lp">كلمة السر</label><input id="lp" type="password" autocomplete="current-password"></div>
-<div class="pane" data-p="register" hidden><label for="ru">اسم المستخدم</label><input id="ru" class="t" dir="auto" maxlength="24" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="حروف وأرقام، بلا مسافات"><label for="rp">كلمة السر</label><input id="rp" type="password" maxlength="128" autocomplete="new-password" placeholder="6 أحرف على الأقل"><label for="rp2">تأكيد كلمة السر</label><input id="rp2" type="password" maxlength="128" autocomplete="new-password"><p class="hint">يُربط حسابك بهذا الجوال. التعليقات تُكتب برصيد مسبق يضيفه لك صاحب البرنامج.</p></div>
+<div class="pane" data-p="register" hidden><label for="ru">اسم المستخدم</label><input id="ru" class="t" dir="auto" maxlength="24" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="حروف وأرقام، بلا مسافات"><label for="rp">كلمة السر</label><input id="rp" type="password" maxlength="128" autocomplete="new-password" placeholder="6 أحرف على الأقل"><label for="rp2">تأكيد كلمة السر</label><input id="rp2" type="password" maxlength="128" autocomplete="new-password"><p class="hint">يُربط حسابك بهذا الجوال. التعليقات تُكتب برصيد مسبق تشحنه في حسابك.</p></div>
 <button id="btn" type="submit">دخول</button><div class="msg" id="msg" role="status"></div></div>
 <p class="foot">رمزك أو حسابك مربوط بهذا الجوال ويعمل عليه وحده.</p></form>
 <script>

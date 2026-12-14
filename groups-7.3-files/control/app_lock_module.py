@@ -64,7 +64,7 @@ def _control_request(action: str, body: dict | None = None, seconds: float = 30)
     """طلب واحد لخادم التحكّم، مع تثبيت شهادته ببصمة الرابط. يعيد ما يردّه، أو يرفع خطأ بعبارة للمستخدم."""
     parsed = _control_parse(control_link())
     if not parsed:
-        raise RuntimeError("خادم التحكّم غير مضبوط في هذه النسخة. راجع صاحب البرنامج.")
+        raise RuntimeError("خادم التحكّم غير مضبوط في هذه النسخة.")
     host, port, secret, pin = parsed
     context = _ssl.SSLContext(_ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
@@ -197,7 +197,7 @@ h1{font-size:19px;margin:0 0 4px}p{color:#94a3b8;font-size:14px;margin:0 0 18px}
 input{width:100%;box-sizing:border-box;padding:13px;border-radius:11px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;text-align:center;font-size:18px;letter-spacing:2px}
 button{width:100%;padding:13px;border:0;border-radius:11px;background:#2563eb;color:#fff;font-weight:700;font-size:16px;cursor:pointer;margin-top:12px}
 button:disabled{opacity:.6}.msg{min-height:20px;color:#f87171;font-size:14px;margin-top:12px}</style></head>
-<body><form class="box" onsubmit="go(event)"><h1>قروبات</h1><p>أدخل رمز الدخول الذي أعطاك إياه صاحب البرنامج.</p>
+<body><form class="box" onsubmit="go(event)"><h1>قروبات</h1><p>أدخل رمز الدخول الخاص بك.</p>
 <input id="code" placeholder="XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" autofocus>
 <button id="btn" type="submit">دخول</button><div class="msg" id="msg"></div></form>
 <script>

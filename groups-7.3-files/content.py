@@ -91,7 +91,7 @@ GENERATE_COUNTS = (3, 2, 1)
 USERS_MODEL = "gemini-nano-banana-2.1"
 # What that page says instead of the messages about the key (the owner's) or that offer another model
 # ("" leaves a note out), and the refusals it says without their details.
-UNAVAILABLE = "الإنشاء غير متاح الآن. أخبر صاحب البرنامج."
+UNAVAILABLE = "الإنشاء غير متاح الآن. حاول لاحقًا."
 USERS_WORDING = (
     ("هذا النموذج غير متاح للمفتاح المحفوظ في اللوحة. اختر نموذجًا آخر.", UNAVAILABLE),
     ("المفتاح المحفوظ في اللوحة غير صالح.", UNAVAILABLE),

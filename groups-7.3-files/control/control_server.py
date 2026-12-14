@@ -1143,7 +1143,7 @@ def take_comment_price(code_id: str, price: float = COST_PER_COMMENT, in_task: b
         if price <= 0:
             return ""
         if balance + 1e-9 < price and not in_task:
-            return f"رصيدك لا يكفي لكتابة التعليقات (الرصيد {money(balance)}). اطلب من صاحب البرنامج شحن رصيدك."
+            return f"رصيدك لا يكفي لكتابة التعليقات (الرصيد {money(balance)}). قم بشحن رصيدك."
         row["balance"] = round(balance - price, 4)
         save_codes(codes)
         if taken is not None:
@@ -2889,7 +2889,7 @@ def gemini_comment(api_key: str, model: str, image: bytes | None, tweet_text: st
                     thinking_rejected = True
                     break
                 if exc.code in (401, 403):
-                    raise RuntimeError("مفتاح Gemini غير صالح أو بلا صلاحية. راجع صاحب البرنامج.") from None
+                    raise RuntimeError("مفتاح Gemini غير صالح أو بلا صلاحية. حاول لاحقًا.") from None
                 if gemini_is_busy(getattr(exc, "code", 0) or 0, detail):
                     saw_busy = True
                     if try_index < len(busy_waits):
@@ -2973,9 +2973,9 @@ def claude_comment(api_key: str, model: str, image: bytes | None, tweet_text: st
                     claude_effort_refused.add(model)
                     continue
                 if exc.code in (401, 403):
-                    raise RuntimeError("مفتاح Claude غير صالح أو بلا صلاحية. راجع صاحب البرنامج.") from None
+                    raise RuntimeError("مفتاح Claude غير صالح أو بلا صلاحية. حاول لاحقًا.") from None
                 if code == "enforced_spend_limit_reached" or re.search(r"usage limits|credit balance|billing", detail, re.I):
-                    raise RuntimeError("بلغ حساب Claude حد الصرف أو نفد رصيده. راجع صاحب البرنامج.") from None
+                    raise RuntimeError("بلغ حساب Claude حد الصرف أو نفد رصيده. حاول لاحقًا.") from None
                 if exc.code in (429, 500, 502, 503, 504, 529):
                     saw_busy = True
                     if try_index < len(busy_waits):
@@ -3037,7 +3037,7 @@ def openrouter_comment(api_key: str, model: str, image: bytes | None, tweet_text
             if api_key and api_key in detail:
                 detail = ""
             if exc.code in (401, 403):
-                raise RuntimeError("مفتاح OpenRouter غير صالح أو بلا صلاحية. راجع صاحب البرنامج.") from None
+                raise RuntimeError("مفتاح OpenRouter غير صالح أو بلا صلاحية. حاول لاحقًا.") from None
             if gemini_is_busy(getattr(exc, "code", 0) or 0, detail):
                 saw_busy = True
                 if try_index < len(busy_waits):
@@ -3068,7 +3068,7 @@ def openrouter_comment(api_key: str, model: str, image: bytes | None, tweet_text
 def write_reply(tweet_text: str, image: bytes | None, voice: str, manner: int, before: list) -> str:
     engine, key, model, provider = active_engine()
     if not engine:
-        raise RuntimeError("لم يُفعّل أي مفتاح على الخادم بعد. أخبر صاحب البرنامج.")
+        raise RuntimeError("لم يُفعّل أي مفتاح على الخادم بعد. حاول لاحقًا.")
     if engine == "claude":
         writer = claude_comment
     elif provider == "openrouter":
@@ -6587,16 +6587,16 @@ def api_activate():
         return api_err("لم يصل معرّف الجهاز. حدّث التطبيق.")
     row = find_code(body.get("code"))
     if not row:
-        return api_err("الرمز غير معروف. تأكد منه أو اطلب رمزًا من صاحب البرنامج.")
+        return api_err("الرمز غير معروف. تأكد منه وأعد المحاولة.")
     if not row.get("active"):
-        return api_err("هذا الرمز موقوف. راجع صاحب البرنامج.")
+        return api_err("هذا الرمز موقوف.")
     with LOCK:
         codes = load_codes()
         target = next((item for item in codes if item.get("id") == row["id"]), None)
         if target is None:
             return api_err("الرمز غير معروف.")
         if one_device() and target.get("bound_device") and target["bound_device"] != device:
-            return api_err("هذا الرمز مُستخدم على جهاز آخر. اطلب من صاحب البرنامج تحريره أو رمزًا جديدًا.")
+            return api_err("هذا الرمز مُستخدم على جهاز آخر، ويعمل على جهاز واحد فقط.")
         add_device(target, device)
         target["last_seen"] = int(time.time())
         save_codes(codes)
@@ -6683,14 +6683,14 @@ def api_login():
         signin_failed(key)
         return api_err("اسم المستخدم أو كلمة السر غير صحيحة.")
     if not row.get("active"):
-        return api_err("هذا الحساب موقوف. راجع صاحب البرنامج.")
+        return api_err("هذا الحساب موقوف.")
     with LOCK:
         codes = load_codes()
         target = next((item for item in codes if item.get("id") == row["id"]), None)
         if target is None:
             return api_err("الحساب غير موجود.")
         if one_device() and target.get("bound_device") and target["bound_device"] != device:
-            return api_err("هذا الحساب مُستخدم على جهاز آخر. اطلب من صاحب البرنامج تحرير الجهاز.")
+            return api_err("هذا الحساب مُستخدم على جهاز آخر، ويعمل على جهاز واحد فقط.")
         add_device(target, device)
         target["last_seen"] = int(time.time())
         save_codes(codes)
@@ -6793,7 +6793,7 @@ def api_topup():
               f"{row.get('label') or row['id']}"
               + ("؛ الواردة بالمبلغ نفسه: " + "، ".join(" / ".join(ids) for ids in list(alike)[:5]) if alike else ""),
               flush=True)
-        return api_err("لم يُعثر على هذا التحويل في حساب صاحب البرنامج بعد. تأكد من رقم العملية، أو انتظر دقيقة ثم أعد المحاولة.")
+        return api_err("لم يُعثر على هذا التحويل بعد. تأكد من رقم العملية، أو انتظر دقيقة ثم أعد المحاولة.")
     if coin not in TOPUP_COINS:
         return api_err(f"التحويل بعملة {coin}، والمقبول: {'، '.join(TOPUP_COINS)}.")
     received = round(came, 2)
@@ -6847,7 +6847,7 @@ def api_task_start():
     paid = [prices[name] for name in services if prices[name] > 0]
     balance = balance_of(row)
     if pay_of(row) == PAY_PREPAID and paid and balance + 1e-9 < min(paid):
-        return api_err(f"رصيدك {money(balance)} لا يكفي لبدء مهمة جديدة. اطلب من صاحب البرنامج شحن رصيدك.")
+        return api_err(f"رصيدك {money(balance)} لا يكفي لبدء مهمة جديدة. قم بشحن رصيدك.")
     return api_ok(**{"pass": make_task_pass(row["id"]), "pay": pay_of(row), "balance": round(balance, 4), "prices": prices,
                      "free": free_for_app(row, base), "pace": load_pace()})
 

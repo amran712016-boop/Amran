@@ -275,8 +275,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       --ic-sparkle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M11 3.5 12.9 9 18.5 11l-5.6 2L11 18.5 9.1 13 3.5 11l5.6-2z'/%3E%3Cpath d='M18.5 15.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z'/%3E%3C/svg%3E");
       --ic-user: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 21a8 8 0 0 1 16 0'/%3E%3C/svg%3E");
       --ic-target: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Ccircle cx='12' cy='12' r='5'/%3E%3Ccircle cx='12' cy='12' r='1' fill='%23000'/%3E%3C/svg%3E");
-      --ic-lock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='11' width='14' height='10' rx='2'/%3E%3Cpath d='M8 11V7a4 4 0 0 1 8 0v4'/%3E%3C/svg%3E");
-      --ic-unlock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='11' width='14' height='10' rx='2'/%3E%3Cpath d='M8 11V7a4 4 0 0 1 7.6-1.7'/%3E%3C/svg%3E");
+      --ic-trash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6'/%3E%3C/svg%3E");
       --ic-chart: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3v18h18'/%3E%3Cpath d='m7 15 4-4 3 3 5-6'/%3E%3C/svg%3E");
       --ic-layers: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m12 2 10 5-10 5L2 7z'/%3E%3Cpath d='m2 17 10 5 10-5M2 12l10 5 10-5'/%3E%3C/svg%3E");
       --ic-key: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='7.5' cy='15.5' r='4.5'/%3E%3Cpath d='m10.7 12.3 9.8-9.8M17 6l3 3M14.5 8.5l2 2'/%3E%3C/svg%3E");
@@ -389,7 +388,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .i-chart { --m: var(--ic-chart); } .i-layers { --m: var(--ic-layers); } .i-key { --m: var(--ic-key); }
     .i-clip { --m: var(--ic-clip); } .i-send { --m: var(--ic-send); } .i-headset { --m: var(--ic-headset); }
     .i-terminal { --m: var(--ic-terminal); } .i-hash { --m: var(--ic-hash); }
-    .i-lock { --m: var(--ic-lock); } .i-unlock { --m: var(--ic-unlock); }
+    .i-trash { --m: var(--ic-trash); }
 
     /* ------------------------------------------------------------------ hero */
     .mast {
@@ -903,8 +902,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
       pointer-events: none;
     }
     .stop-field input { padding-right: 34px; padding-left: 42px; }
-    /* its lock: locked (as at first) the link stays; open, it is emptied once its task starts */
-    .stop-lock {
+    /* its «مسح» button: the only thing that empties the box (its link stays from task to task) */
+    .stop-clear {
       position: absolute;
       top: 50%;
       left: 6px;
@@ -917,13 +916,15 @@ EMBEDDED_PAGE = r'''<!doctype html>
       border: 0;
       border-radius: 9px;
       background: none;
-      color: var(--text-4);
+      color: var(--text-3);
       cursor: pointer;
-      transition: background 0.15s, color 0.15s;
+      transition: background 0.15s, color 0.15s, opacity 0.15s;
     }
-    .stop-lock .i { width: 15px; height: 15px; }
-    .stop-lock[aria-pressed="true"] { color: var(--brand); background: var(--brand-soft); }
-    .stop-lock:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+    .stop-clear .i { width: 15px; height: 15px; }
+    .stop-clear:active:not(:disabled) { color: var(--bad); background: var(--bad-soft); }
+    @media (hover: hover) { .stop-clear:hover:not(:disabled) { color: var(--bad); background: var(--bad-soft); } }
+    .stop-clear:disabled { opacity: 0.35; cursor: default; }
+    .stop-clear:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 
     /* ------------------------------------------------------------------ «الإجراءات»: four tiles */
     .choices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
@@ -1790,8 +1791,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
               <div class="stop-field">
                 <input id="stop-tweet" name="stop_tweet" type="text" maxlength="300" autocomplete="off" spellcheck="false"
                        placeholder="رابط التغريدة المحددة لهذا القروب" aria-label="رابط التغريدة المحددة لهذا القروب">
-                <button id="stop-lock" class="stop-lock" type="button" aria-pressed="true" aria-label="فتح القفل: يُمسح الرابط بعد التنفيذ"
-                        title="مقفل: يبقى الرابط بعد بدء المهمة"><i class="i i-lock" aria-hidden="true"></i></button>
+                <button id="stop-clear" class="stop-clear" type="button" aria-label="مسح رابط التغريدة المحددة" title="مسح الرابط"
+                        disabled><i class="i i-trash" aria-hidden="true"></i></button>
               </div>
             </div>
             <ul id="group-list" class="saved-list"></ul>
@@ -2055,28 +2056,11 @@ EMBEDDED_PAGE = r'''<!doctype html>
   const tokenField = document.getElementById("auth_token");
   function lockToken() {}
   const stopField = document.getElementById("stop-tweet");
-  // Its lock: locked at first (the link stays for the next task); opened, the link is emptied once its task
-  // starts. Kept on this phone, under a new name: a choice kept when it was open at first is not carried over,
-  // so every phone starts locked once.
-  const stopLock = document.getElementById("stop-lock");
-  let stopLocked = true;
-  try {
-    localStorage.removeItem("x_stop_lock");
-    stopLocked = localStorage.getItem("x_stop_open") !== "1";
-  } catch (_) {}
-  function paintStopLock() {
-    stopLock.setAttribute("aria-pressed", String(stopLocked));
-    stopLock.querySelector(".i").className = "i " + (stopLocked ? "i-lock" : "i-unlock");
-    stopLock.title = stopLocked ? "مقفل: يبقى الرابط بعد بدء المهمة" : "مفتوح: يُمسح الرابط بعد بدء المهمة";
-    stopLock.setAttribute("aria-label", stopLocked ? "فتح القفل: يُمسح الرابط بعد التنفيذ" : "قفل الرابط: يبقى بعد التنفيذ");
-  }
-  paintStopLock();
-  stopLock.addEventListener("click", () => {
-    stopLocked = !stopLocked;
-    try { if (stopLocked) localStorage.removeItem("x_stop_open"); else localStorage.setItem("x_stop_open", "1"); } catch (_) {}
-    paintStopLock();
-    showNotice(stopLocked ? "قُفل رابط التغريدة المحددة: يبقى بعد التنفيذ (في كل القروبات)." : "فُتح القفل: يُمسح رابط التغريدة المحددة لكل قروب بعد بدء مهمته.", true);
-  });
+  // Its «مسح» button (the bin) empties this group's box; nothing else does: the link stays from task to task.
+  // (The lock it replaced kept its choice on the phone: gone, so no phone empties the box on its own any more.)
+  const stopClear = document.getElementById("stop-clear");
+  try { localStorage.removeItem("x_stop_open"); localStorage.removeItem("x_stop_lock"); } catch (_) {}
+  function paintStopClear() { stopClear.disabled = !stopField.value; }
   const pinField = document.getElementById("chat-pin");
   const groupsButton = document.getElementById("groups-button");
   const waitGroups = document.getElementById("wait-groups");
@@ -2289,13 +2273,20 @@ EMBEDDED_PAGE = r'''<!doctype html>
     stopGroupName.textContent = selectedGroup;
     const link = (selectedGroup && groupStops[selectedGroup]) || "";
     if (stopField.value !== link) stopField.value = link;
+    paintStopClear();
   }
   stopField.addEventListener("input", () => {
+    paintStopClear();
     if (!selectedGroup) return;
     const link = stopField.value.trim().slice(0, 300);
     if (link) groupStops[selectedGroup] = link; else delete groupStops[selectedGroup];
     snapshotActive();
     pushScreen();
+  });
+  stopClear.addEventListener("click", () => {
+    stopField.value = "";
+    stopField.dispatchEvent(new Event("input"));     // (as if emptied by hand: this group's link goes, and is kept so)
+    stopField.focus();
   });
 
   function clientId() {
@@ -4143,7 +4134,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       const prices = Object.assign({comment: Number(usageData.price || 0.01)}, usageData.prices || {});
       const paid = actions.map((key) => Number(prices[key] || 0)).filter((value) => value > 0);
       if (paid.length && Number(usageData.balance || 0) < Math.min(...paid)) {
-        showNotice("رصيدك " + money(usageData.balance) + " لا يكفي للخدمات المختارة. اطلب شحن رصيدك، أو اختر خدمات مجانية.", false);
+        showNotice("رصيدك " + money(usageData.balance) + " لا يكفي للخدمات المختارة. قم بشحن رصيدك، أو اختر خدمات مجانية.", false);
         loadCommentsUsage(true);
         return;
       }
@@ -4171,18 +4162,12 @@ EMBEDDED_PAGE = r'''<!doctype html>
         reply_voice: selectedVoice()
       };
       if (byLinks) task.links = links;
-      else Object.assign(task, {group: taskGroup, stop_tweet: stopRaw, keep_stop: stopLocked});
+      else Object.assign(task, {group: taskGroup, stop_tweet: stopRaw});
       if (fast) task.fast = true;
       const started = await postJson("/group-run", task, 90000);
       if (!started.success || !started.job_id || !started.job_key) {
         showNotice(started.message || "تعذّر بدء التنفيذ.", false);
         return;
-      }
-      if (!byLinks && !stopLocked) {        // (the task has its tweet: its group's box is emptied for the next one, unless locked)
-        if ((groupStops[taskGroup] || "") === stopRaw) delete groupStops[taskGroup];
-        paintStopBox();
-        snapshotActive();
-        pushScreen();
       }
       const accountRow = sessionRows.find((item) => item.token === authToken);
       const account = accountRow && accountRow.username ? "@" + accountRow.username : "";
@@ -14813,10 +14798,7 @@ def group_run_endpoint(access_path: str):
     else:
         job_id, job_key = begin_job(owner, client_id, requested_count, "login", "فتح القروب…", "execute", group_name)
         stops = dict(account_screen(auth_token).get("stops") or {})
-        if data.get("keep_stop") is True:
-            stops[group_name] = stop_raw[:300]
-        else:
-            stops.pop(group_name, None)                 # (this group's emptied for the next one, unless locked)
+        stops[group_name] = stop_raw[:300]              # (it stays in its group's box: only the box's «مسح» empties it)
         save_screen(
             auth_token=auth_token,
             chat_pin=pin,

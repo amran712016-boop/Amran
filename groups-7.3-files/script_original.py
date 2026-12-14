@@ -285,6 +285,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       --ic-wifi-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2 2 20 20M8.5 16.4a5 5 0 0 1 7 0M2 8.8a15 15 0 0 1 4.2-2.7M10.7 5A15 15 0 0 1 22 8.8M5 12.9a10 10 0 0 1 5.2-2.7M16.9 11.6a10 10 0 0 1 2.1 1.3M12 20h.01'/%3E%3C/svg%3E");
       --ic-hash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 9h16M4 15h16M10 3 8 21M16 3l-2 18'/%3E%3C/svg%3E");
       --ic-terminal: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 17 6-6-6-6M12 19h8'/%3E%3C/svg%3E");
+      --ic-back: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14M13 6l6 6-6 6'/%3E%3C/svg%3E");
     }
 
     /* the page in an ordinary browser (the app itself is always light) */
@@ -388,7 +389,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .i-chart { --m: var(--ic-chart); } .i-layers { --m: var(--ic-layers); } .i-key { --m: var(--ic-key); }
     .i-clip { --m: var(--ic-clip); } .i-send { --m: var(--ic-send); } .i-headset { --m: var(--ic-headset); }
     .i-terminal { --m: var(--ic-terminal); } .i-hash { --m: var(--ic-hash); }
-    .i-trash { --m: var(--ic-trash); }
+    .i-trash { --m: var(--ic-trash); } .i-back { --m: var(--ic-back); }
 
     /* ------------------------------------------------------------------ hero */
     .mast {
@@ -435,16 +436,31 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .brand-balance { flex: none; height: 36px; padding-inline: 11px 7px; gap: 7px; font-size: 12px; font-weight: 600;
                      background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.22); }
     .brand-balance .usage-cost { height: 22px; padding: 0 8px; font-size: 11.5px; }
+    /* «إحصائياتي»: at the other end of the row, across from the balance */
+    .stats-open {
+      flex: none; display: grid; place-items: center;
+      width: 36px; height: 36px; margin-inline-start: auto; padding: 0;
+      border-radius: 50%; color: #fff;
+      background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.22);
+      transition: background 0.15s, transform 0.12s var(--ease);
+    }
+    .stats-open .i { width: 18px; height: 18px; }
+    .stats-open:active { transform: scale(0.95); background: rgba(255, 255, 255, 0.2); }
     .brand-text { min-width: 0; display: grid; gap: 1px; }
     .eyebrow {
       display: flex;
       align-items: center;
       gap: 8px;
+      min-width: 0;
+      overflow: hidden;
       font-size: 11px;
       line-height: 1.4;
       color: rgba(255, 255, 255, 0.66);
       white-space: nowrap;
     }
+    /* on a phone the name shares its line with the balance and «إحصائياتي»: «من قروب الدردشة» gives way, «متصل» stays */
+    .eb-text { min-width: 0; flex-shrink: 1000; overflow: hidden; text-overflow: ellipsis; }   /* (it narrows before «متصل» does) */
+    @media (max-width: 440px) { .eb-text { display: none; } }
     h1 {
       font-size: 15.5px;
       line-height: 1.35;
@@ -456,6 +472,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
     }
     .net {
       display: inline-flex;
+      flex: 0 1 auto;
+      min-width: 0;
       align-items: center;
       gap: 5px;
       height: 17px;
@@ -468,6 +486,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       border: 1px solid rgba(50, 213, 131, 0.28);
     }
     .net > i {
+      flex: none;
       width: 6px;
       height: 6px;
       border-radius: 50%;
@@ -475,6 +494,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       box-shadow: 0 0 0 0 rgba(50, 213, 131, 0.7);
       animation: live 2.4s var(--ease) infinite;
     }
+    #net-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .net[data-state="retry"] { color: #fedf89; background: rgba(247, 144, 9, 0.16); border-color: rgba(253, 176, 34, 0.3); }
     .net[data-state="retry"] > i { background: #fdb022; animation: blink 1s steps(2, start) infinite; }
     .net[data-state="off"] { color: #fecdca; background: rgba(240, 68, 56, 0.18); border-color: rgba(249, 112, 102, 0.32); }
@@ -1657,6 +1677,160 @@ EMBEDDED_PAGE = r'''<!doctype html>
     @keyframes live { 0% { box-shadow: 0 0 0 0 rgba(50, 213, 131, 0.55); } 70% { box-shadow: 0 0 0 6px rgba(50, 213, 131, 0); } 100% { box-shadow: 0 0 0 0 rgba(50, 213, 131, 0); } }
     @keyframes slide { from { transform: translateX(170%); } to { transform: translateX(-270%); } }
 
+    /* ------------------------------------------------------------------ «إحصائياتي» (the chart button at the top)
+       The charts' service colors: the page's own four hues, at steps checked to stay apart as stacked columns
+       (also for color-blind eyes), each mode on its own surface; money in teal, the hours in the page's blue. */
+    :root {
+      --st-repost: #47cd89; --st-like: #e31b54; --st-bookmark: #f79009; --st-comment: #7a5af8;
+      --st-money: #0e9384; --st-up: #067647; --st-down: #b42318;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --st-repost: #12b76a; --st-like: #c01048; --st-bookmark: #dc6803; --st-comment: #9b8afb;
+        --st-money: #2ed3b7; --st-up: #47cd89; --st-down: #f97066;
+      }
+    }
+    body.st-open { overflow: hidden; }
+    .st-page {
+      position: fixed; inset: 0; z-index: 65;
+      overflow-y: auto; overscroll-behavior: contain;
+      background: var(--bg); color: var(--text);
+      animation: st-in 0.24s var(--ease) both;
+    }
+    @keyframes st-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+    .st-bar {
+      position: sticky; top: 0; z-index: 2;
+      display: flex; align-items: center; gap: 10px;
+      padding: calc(9px + env(safe-area-inset-top)) 12px 9px;
+      background: var(--surface); border-bottom: 1px solid var(--line);
+    }
+    body[data-app="1"] .st-bar { padding-inline-end: 54px; }    /* the app's «الدعم» button sits in that corner */
+    .st-back {
+      flex: none; display: inline-flex; align-items: center; gap: 5px;
+      height: 38px; padding: 0 10px 0 13px; border: 1px solid var(--line); border-radius: 11px;
+      background: var(--surface); color: var(--text); font-size: 13.5px; font-weight: 600;
+    }
+    .st-back .i { width: 17px; height: 17px; }
+    .st-head { flex: 1; min-width: 0; }
+    .st-head h2 { font-size: 16.5px; font-weight: 600; line-height: 1.3; }
+    .st-upd { min-height: 17px; font-size: 11.5px; color: var(--text-3); }
+    .st-icon {
+      flex: none; display: grid; place-items: center; width: 38px; height: 38px; padding: 0;
+      border: 1px solid var(--line); border-radius: 11px; background: var(--surface); color: var(--text-2);
+    }
+    .st-icon .i { width: 17px; height: 17px; }
+    .st-page.busy .st-icon .i { animation: spin 0.9s linear infinite; }
+    .st-body {
+      width: min(560px, 100%); margin: 0 auto;
+      padding: 12px 12px calc(28px + env(safe-area-inset-bottom));
+      display: grid; gap: 10px; transition: opacity 0.2s;
+    }
+    .st-page.busy .st-body { opacity: 0.55; }
+    .st-seg {
+      display: flex; gap: 2px; padding: 4px; border-radius: 13px;
+      background: var(--surface); border: 1px solid var(--line);
+      overflow-x: auto; scrollbar-width: none;
+    }
+    .st-seg::-webkit-scrollbar { display: none; }
+    .st-seg button {
+      flex: 1 0 auto; height: 34px; padding: 0 9px; border: 0; border-radius: 9px;
+      background: none; color: var(--text-3); font-size: 13px; font-weight: 600; white-space: nowrap;
+    }
+    .st-seg button[aria-checked="true"] { background: var(--brand-soft); color: var(--brand); }
+    .st-scope { margin-top: -3px; font-size: 12px; color: var(--text-3); }
+    .st-note {
+      display: flex; align-items: center; gap: 9px; padding: 10px 12px; border-radius: 12px;
+      background: var(--warn-soft); border: 1px solid var(--warn-line); font-size: 12.5px;
+    }
+    .st-note > .i { color: var(--warn); }
+    .st-note span { flex: 1; min-width: 0; }
+    .st-note button {
+      flex: none; height: 32px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 9px;
+      background: var(--surface); font-size: 12.5px; font-weight: 600;
+    }
+    .st-kpis { display: grid; gap: 8px; }
+    .st-hero, .st-tile, .st-card { background: var(--surface); border: 1px solid var(--line); min-width: 0; }
+    .st-hero { padding: 14px 16px 13px; border-radius: 16px; box-shadow: var(--sh-1); }
+    .st-hero-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .st-lbl { font-size: 12.5px; color: var(--text-3); }
+    .st-big { display: block; margin-top: 2px; font-size: 48px; font-weight: 600; line-height: 1.12; letter-spacing: -0.5px; overflow-wrap: anywhere; }
+    .st-facts { display: flex; flex-wrap: wrap; gap: 3px 14px; margin-top: 8px; font-size: 12px; color: var(--text-3); }
+    .st-facts b { color: var(--text); font-weight: 600; }
+    .st-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .st-tiles.st-money { grid-template-columns: repeat(auto-fit, minmax(98px, 1fr)); }
+    .st-tile { padding: 10px 12px; border-radius: 14px; }
+    .st-tile .st-lbl { display: flex; align-items: center; gap: 6px; }
+    .st-sw { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--c); }
+    .st-tile b { display: block; margin-top: 1px; font-size: 21px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+    .st-money .st-tile b { font-size: 18px; }
+    .st-tile b.neg { color: var(--bad); }
+    .st-delta { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .st-delta.up { color: var(--st-up); }
+    .st-delta.down { color: var(--st-down); }
+    .st-delta.flat { color: var(--text-3); font-weight: 500; }
+    .st-card { padding: 14px; border-radius: 16px; box-shadow: var(--sh-1); }
+    .st-card h3 { font-size: 15px; font-weight: 600; }
+    .st-sub { margin-top: 2px; font-size: 12px; color: var(--text-3); }
+    .st-plot { position: relative; margin-top: 10px; min-height: 90px; direction: ltr; }
+    .st-plot svg { display: block; width: 100%; overflow: visible; touch-action: pan-y; }
+    .st-plot svg:focus-visible { outline: 2px solid var(--brand); outline-offset: 4px; border-radius: 6px; }
+    .st-empty { padding: 30px 8px; text-align: center; color: var(--text-3); font-size: 12.5px; direction: rtl; }
+    .st-lg { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 10px; font-size: 12px; color: var(--text-2); }
+    .st-lg span { display: inline-flex; align-items: center; gap: 6px; }
+    .st-lg b { color: var(--text); font-weight: 600; }
+    .st-tv { margin-top: 8px; }
+    .st-tv summary { display: flex; align-items: center; min-height: 32px; font-size: 12.5px; color: var(--text-3); cursor: pointer; }
+    .st-tw { max-height: 300px; margin-top: 6px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+    .st-tw table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .st-tw th, .st-tw td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: start; white-space: nowrap; }
+    .st-tw tr:last-child td { border-bottom: 0; }
+    .st-tw th { position: sticky; top: 0; background: var(--surface-2); color: var(--text-3); font-weight: 600; }
+    .st-tw .n { text-align: end; font-variant-numeric: tabular-nums; }
+    .st-split { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 12px; }
+    .st-split li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; }
+    .st-split .nm { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; }
+    .st-split .v { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .st-split .v span { color: var(--text-3); font-weight: 400; }
+    .st-split .b { grid-column: 1 / -1; height: 8px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+    .st-split .b i { display: block; height: 100%; width: var(--w); min-width: 2px; border-radius: 999px; background: var(--c); }
+    .st-split .cost { grid-column: 1 / -1; font-size: 11.5px; color: var(--text-3); }
+    .st-accts { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+    .st-acct {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; align-items: center;
+      padding: 10px 12px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line);
+    }
+    .st-acct .an { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13.5px; font-weight: 600; }
+    .st-acct .an bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .st-here {
+      flex: none; display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px;
+      background: var(--brand-soft); color: var(--brand); font-size: 10.5px; font-weight: 500;
+    }
+    .st-acct .at { font-size: 14px; font-weight: 600; white-space: nowrap; }
+    .st-acct .at small { font-size: 11.5px; font-weight: 400; color: var(--text-3); }
+    .st-acct .ab { grid-column: 1 / -1; height: 8px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+    .st-acct .abf { display: flex; gap: 2px; height: 100%; min-width: 4px; }
+    .st-acct .abf i { flex: 1 1 0; min-width: 2px; background: var(--c); }
+    .st-acct .abf i:first-child { border-start-start-radius: 999px; border-end-start-radius: 999px; }
+    .st-acct .abf i:last-child { border-start-end-radius: 999px; border-end-end-radius: 999px; }
+    .st-acct .ac { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11.5px; color: var(--text-3); }
+    .st-acct .ac span { display: inline-flex; align-items: center; gap: 5px; }
+    .st-acct .ac .st-sw { width: 8px; height: 8px; border-radius: 2px; }
+    .st-acct .td { grid-column: 1 / -1; font-size: 11.5px; color: var(--text-2); }
+    .st-acct .td b { font-weight: 600; }
+    .st-foot { padding: 0 4px; font-size: 11.5px; line-height: 1.75; color: var(--text-3); }
+    .st-tip {
+      position: fixed; z-index: 66; pointer-events: none; min-width: 140px; max-width: 260px;
+      padding: 8px 11px; border: 1px solid var(--line); border-radius: 12px;
+      background: var(--surface); color: var(--text); box-shadow: var(--sh-3); font-size: 12px;
+    }
+    .st-tip .t { margin-bottom: 3px; color: var(--text-3); }
+    .st-tip .r { display: flex; align-items: center; gap: 8px; margin-top: 3px; }
+    .st-tip .r i { flex: none; width: 14px; height: 3px; border-radius: 2px; background: var(--c); }
+    .st-tip .r b { font-weight: 600; font-variant-numeric: tabular-nums; }
+    .st-tip .r span { color: var(--text-3); }
+    .st-tip .r.sum { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+    @media (min-width: 560px) { .st-tiles:not(.st-money) { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
     /* ------------------------------------------------------------------ wider screens (the owner's browser) */
     @media (min-width: 760px) {
       body { font-size: 14.5px; }
@@ -1696,9 +1870,10 @@ EMBEDDED_PAGE = r'''<!doctype html>
           <bdi id="usage-cost" class="usage-cost" dir="ltr">$0.00</bdi>
         </button>
         <div class="brand-text">
-          <p class="eyebrow">من قروب الدردشة <span id="net-state" class="net" data-state="ok" role="status" aria-live="polite"><i aria-hidden="true"></i><span id="net-text">متصل</span></span></p>
+          <p class="eyebrow"><span class="eb-text">من قروب الدردشة</span><span id="net-state" class="net" data-state="ok" role="status" aria-live="polite"><i aria-hidden="true"></i><span id="net-text">متصل</span></span></p>
           <h1>{% if app_user %}<bdi>{{ app_user }}</bdi>{% else %}تنفيذ على تغريدات القروب{% endif %}</h1>
         </div>
+        <button id="stats-open" class="stats-open" type="button" aria-haspopup="dialog" aria-label="إحصائياتي" title="إحصائياتي"><i class="i i-chart" aria-hidden="true"></i></button>
       </div>
       <ol class="counts" aria-label="الإجراءات الناجحة اليوم">
         <li class="kpi k-repost"><i class="i i-repeat" aria-hidden="true"></i><b id="count-repost">0</b><span class="kpi-label">الرتويت</span></li>
@@ -2048,6 +2223,53 @@ EMBEDDED_PAGE = r'''<!doctype html>
     </div>
   </div>
 </div>
+
+<section id="stats-page" class="st-page" role="dialog" aria-modal="true" aria-labelledby="st-title" hidden>
+  <header class="st-bar">
+    <button id="st-back" class="st-back" type="button"><i class="i i-back" aria-hidden="true"></i>رجوع</button>
+    <div class="st-head"><h2 id="st-title">إحصائياتي</h2><p id="st-upd" class="st-upd" aria-live="polite"></p></div>
+    <button id="st-refresh" class="st-icon" type="button" aria-label="تحديث الأرقام" title="تحديث"><i class="i i-rotate" aria-hidden="true"></i></button>
+  </header>
+  <div class="st-body">
+    <div id="st-seg" class="st-seg" role="radiogroup" aria-label="المدة">
+      <button type="button" role="radio" data-r="today" aria-checked="false">اليوم</button>
+      <button type="button" role="radio" data-r="7d" aria-checked="false">7 أيام</button>
+      <button type="button" role="radio" data-r="30d" aria-checked="true">30 يومًا</button>
+      <button type="button" role="radio" data-r="90d" aria-checked="false">3 أشهر</button>
+      <button type="button" role="radio" data-r="365d" aria-checked="false">سنة</button>
+      <button type="button" role="radio" data-r="all" aria-checked="false">الكل</button>
+    </div>
+    <p id="st-scope" class="st-scope"></p>
+    <div id="st-note" class="st-note" role="alert" hidden><i class="i i-alert" aria-hidden="true"></i><span id="st-note-text"></span><button id="st-retry" type="button">أعد المحاولة</button></div>
+    <section id="st-kpis" class="st-kpis" aria-label="الأرقام الرئيسية"><div class="st-hero"><span class="st-lbl">إجمالي التنفيذ</span><b class="st-big">…</b></div></section>
+    <section id="st-c-act" class="st-card" aria-labelledby="st-h-act" hidden>
+      <h3 id="st-h-act">نشاطك</h3><p id="st-s-act" class="st-sub"></p>
+      <div id="st-lg-act" class="st-lg"></div>
+      <div id="st-p-act" class="st-plot"></div>
+      <details class="st-tv"><summary>عرض كجدول</summary><div class="st-tw"><table id="st-t-act"></table></div></details>
+    </section>
+    <section id="st-c-money" class="st-card" aria-labelledby="st-h-money" hidden>
+      <h3 id="st-h-money">المصروف</h3><p id="st-s-money" class="st-sub"></p>
+      <div id="st-p-money" class="st-plot"></div>
+      <details class="st-tv"><summary>عرض كجدول</summary><div class="st-tw"><table id="st-t-money"></table></div></details>
+    </section>
+    <section id="st-c-split" class="st-card" aria-labelledby="st-h-split" hidden>
+      <h3 id="st-h-split">حسب الخدمة</h3><p class="st-sub">نصيب كل خدمة من نشاطك في هذه المدة، وتكلفتها.</p>
+      <ul id="st-split" class="st-split"></ul>
+    </section>
+    <section id="st-c-hours" class="st-card" aria-labelledby="st-h-hours" hidden>
+      <h3 id="st-h-hours">أوقات نشاطك</h3><p id="st-s-hours" class="st-sub"></p>
+      <div id="st-p-hours" class="st-plot"></div>
+      <details class="st-tv"><summary>عرض كجدول</summary><div class="st-tw"><table id="st-t-hours"></table></div></details>
+    </section>
+    <section id="st-c-accts" class="st-card" aria-labelledby="st-h-accts" hidden>
+      <h3 id="st-h-accts">حساباتك</h3><p id="st-s-accts" class="st-sub"></p>
+      <ol id="st-accts" class="st-accts"></ol>
+    </section>
+    <p id="st-foot" class="st-foot"></p>
+  </div>
+</section>
+<div id="st-tip" class="st-tip" hidden></div>
 
 <script>
 (() => {
@@ -4549,6 +4771,554 @@ EMBEDDED_PAGE = r'''<!doctype html>
   checkAppUpdate();
   setInterval(() => { if (!document.hidden) checkAppUpdate(); }, 30 * 60 * 1000);
 
+  // ---------------------------------------------------------------- «إحصائياتي»
+  // The chart button at the top opens the user's own numbers over the page: a period (on this phone's clock), what
+  // was done and spent in it against the period before, by service, by hour of the day, and each X account. It is
+  // a step in the page's history, so the phone's «رجوع» closes it. Without the control server's numbers (an older
+  // server, or none reached), this phone's own numbers show, with why.
+  const statsResume = (() => {
+    const page = document.getElementById("stats-page");
+    const openButton = document.getElementById("stats-open");
+    if (!page || !openButton) return () => {};
+    const $ = (id) => document.getElementById(id);
+    const NS = "http://www.w3.org/2000/svg";
+    const SV = [
+      {k: "repost", n: "الرتويت", one: "رتويت", c: "var(--st-repost)"},
+      {k: "like", n: "الإعجاب", one: "إعجاب", c: "var(--st-like)"},
+      {k: "bookmark", n: "المرجعية", one: "مرجعية", c: "var(--st-bookmark)"},
+      {k: "comment", n: "التعليقات", one: "تعليق", c: "var(--st-comment)"},
+    ];
+    const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+    const WD = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+    const RANGE = {today: "اليوم", "7d": "آخر 7 أيام", "30d": "آخر 30 يومًا", "90d": "آخر 3 أشهر", "365d": "آخر 12 شهرًا", all: "منذ البداية"};
+    const PREV = {today: "بأمس حتى الساعة نفسها", "7d": "بالأيام السبعة قبلها", "30d": "بالثلاثين يومًا قبلها",
+                  "90d": "بالأسابيع الثلاثة عشر قبلها", "365d": "بالاثني عشر شهرًا قبلها"};
+    const UNIT = {hour: "لكل ساعة", day: "لكل يوم", week: "لكل أسبوع", month: "لكل شهر"};
+    const PER = {hour: "في الساعة", day: "في اليوم", week: "في الأسبوع", month: "في الشهر"};
+    const BEST = {hour: "أنشط ساعة", day: "أنشط يوم", week: "أنشط أسبوع", month: "أنشط شهر"};
+    const mainPage = document.querySelector("main.page");
+    const tip = $("st-tip");
+    const st = {range: "30d", data: null, accounts: [], message: "", seq: 0, open: false, at: 0, started: 0};
+    try { if (RANGE[localStorage.getItem("x_stats_range")]) st.range = localStorage.getItem("x_stats_range"); } catch (_) {}
+
+    const el = (tag, cls, text) => {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text != null) node.textContent = text;
+      return node;
+    };
+    const svg = (tag, attrs) => {
+      const node = document.createElementNS(NS, tag);
+      Object.keys(attrs).forEach((key) => node.setAttribute(key, attrs[key]));
+      return node;
+    };
+    const swatch = (color) => { const node = el("i", "st-sw"); node.style.setProperty("--c", color); return node; };
+    const num = (value) => Math.round(Number(value) || 0).toLocaleString("en-US");
+    const tenth = (value) => (Math.round(value * 10) / 10).toString();
+    const compact = (value) => {
+      const a = Math.abs(value);
+      return a >= 1e6 ? tenth(value / 1e6) + "M" : a >= 1e4 ? tenth(value / 1e3) + "K" : num(value);
+    };
+    const pad = (n) => (n < 10 ? "0" : "") + n;
+    function usd(value) {
+      value = Number(value) || 0;
+      const a = Math.abs(value), sign = value < 0 ? "−" : "";
+      if (a === 0) return "$0";
+      if (a < 0.01) return sign + "$" + a.toFixed(4).replace(/0+$/, "");
+      return sign + "$" + a.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    }
+    const money = (value) => "⁦" + usd(value) + "⁩";      // (kept whole inside Arabic text)
+    const share = (part, whole) => { const p = whole > 0 ? part / whole * 100 : 0; return p > 0 && p < 0.5 ? "<1%" : Math.round(p) + "%"; };
+    const many = (n, one, two, few, lots) => (n === 1 ? one : n === 2 ? two : n <= 10 ? n + " " + few : n + " " + lots);
+    const day = (t) => new Date(t * 1000 + 43200000);      // (the middle of a day's bucket: its date, whatever the clock change)
+    function shortLabel(kind, t) {
+      if (kind === "hour") return pad(new Date(t * 1000).getHours()) + ":00";
+      const d = day(t);
+      return kind === "month" ? MONTHS[d.getMonth()] : d.getDate() + "/" + (d.getMonth() + 1);
+    }
+    function longLabel(kind, i, edges) {
+      if (kind === "hour") {
+        const h = new Date(edges[i] * 1000).getHours();
+        return "الساعة " + pad(h) + ":00 – " + pad((h + 1) % 24) + ":00";
+      }
+      const a = day(edges[i]);
+      if (kind === "day") return WD[a.getDay()] + " " + a.getDate() + "/" + (a.getMonth() + 1);
+      if (kind === "week") {
+        const b = new Date(edges[i + 1] * 1000 - 43200000);
+        return a.getDate() + "/" + (a.getMonth() + 1) + " – " + b.getDate() + "/" + (b.getMonth() + 1);
+      }
+      return MONTHS[a.getMonth()] + " " + a.getFullYear();
+    }
+    const dateText = (t) => { const d = new Date(t * 1000); return d.getDate() + "/" + (d.getMonth() + 1) + "/" + d.getFullYear(); };
+    const clock = (ms) => { const d = new Date(ms); return pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+    function ago(t) {
+      const s = Date.now() / 1000 - t;
+      if (s < 90) return "الآن";
+      if (s < 3600) return "قبل " + many(Math.round(s / 60), "دقيقة", "دقيقتين", "دقائق", "دقيقة");
+      if (s < 86400) return "قبل " + many(Math.round(s / 3600), "ساعة", "ساعتين", "ساعات", "ساعة");
+      const d = Math.round(s / 86400);
+      return d === 1 ? "أمس" : "قبل " + many(d, "يوم", "يومين", "أيام", "يومًا");
+    }
+    function nice(max) {                                   // (a step that reaches the top in five at most)
+      const p = Math.pow(10, Math.floor(Math.log10(max / 5)));
+      for (const c of [1, 2, 2.5, 5, 10]) if (max / (c * p) <= 5) return c * p;
+      return 10 * p;
+    }
+    function tick(value, step, isMoney) {
+      if (!isMoney) return compact(value);
+      if (Math.abs(value) >= 1e4) return "$" + tenth(value / 1e3) + "K";
+      let d = 0;                                           // (the step's own decimals: 0.25 → $0.25, 2.5 → $2.50)
+      while (d < 6 && Math.abs(Math.round(step * 10 ** d) - step * 10 ** d) > 1e-9 * 10 ** d) d++;
+      return "$" + value.toFixed(d ? Math.max(2, d) : 0);
+    }
+
+    // The readout: the values first, then what they are, keyed by a short line of the series' color.
+    function showTip(x, y, title, rows, sum) {
+      tip.replaceChildren(el("div", "t", title));
+      rows.forEach((row) => {
+        const line = el("div", "r"), key = el("i");
+        key.style.setProperty("--c", row.c);
+        line.append(key, el("b", null, row.v), el("span", null, row.n));
+        tip.append(line);
+      });
+      if (sum) {
+        const line = el("div", "r sum");
+        line.append(el("b", null, sum.v), el("span", null, sum.n));
+        tip.append(line);
+      }
+      tip.hidden = false;
+      const w = tip.offsetWidth, h = tip.offsetHeight;
+      let top = y - h - 14;
+      if (top < 70) top = y + 18;
+      tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, x - w / 2)) + "px";
+      tip.style.top = top + "px";
+    }
+    const hideTip = () => { tip.hidden = true; };
+
+    // Columns: thin (24px at most), the data end rounded and square at the baseline, a 2px gap between stacked
+    // parts; one hit area per column (its whole height), the arrows on a keyboard. The highest is labeled.
+    function bar(x, y, w, yb, r) {
+      r = Math.max(0, Math.min(r, w / 2, yb - y));
+      return "M" + x + " " + yb + "V" + (y + r) + "a" + r + " " + r + " 0 0 1 " + r + " " + (-r) + "H" + (x + w - r) +
+             "a" + r + " " + r + " 0 0 1 " + r + " " + r + "V" + yb + "Z";
+    }
+    function columns(box, o) {
+      box.replaceChildren();
+      const n = o.labels.length, series = o.series, totals = [];
+      let max = 0;
+      for (let i = 0; i < n; i++) {
+        let t = 0;
+        series.forEach((s) => { t += s.v[i] || 0; });
+        totals.push(t);
+        if (t > max) max = t;
+      }
+      if (!(max > 0)) { box.append(el("p", "st-empty", o.empty)); return; }
+      const step = o.money ? nice(max) : Math.max(1, Math.ceil(nice(max)));
+      const top = Math.ceil(max / step - 1e-9) * step;
+      let widest = 0;
+      for (let g = 0; g <= top + step / 1e6; g += step) widest = Math.max(widest, tick(g, step, o.money).length);
+      const W = Math.max(260, box.clientWidth), H = o.h || 210, L = widest * 7 + 10, R = 4, T = 20, BM = 24;
+      const ph = H - T - BM, pw = W - L - R, slot = pw / n, bw = Math.max(2, Math.min(24, slot * 0.62));
+      const X = (k) => L + slot * (k + 0.5), Y = (v) => T + ph * (1 - v / top);
+      const chart = svg("svg", {viewBox: "0 0 " + W + " " + H, height: H, role: "img", tabindex: "0",
+                                "aria-label": o.title + ". الأسهم تعرض قيمة كل عمود."});
+      for (let g = 0; g <= top + step / 1e6; g += step) {
+        chart.append(svg("line", {x1: L, x2: W - R, y1: Y(g), y2: Y(g), stroke: g ? "var(--surface-3)" : "var(--line-2)",
+                                  "stroke-width": 1, "shape-rendering": "crispEdges"}));
+        const label = svg("text", {x: L - 7, y: Y(g) + 4, "text-anchor": "end", "font-size": 11, fill: "var(--text-3)",
+                                   style: "font-variant-numeric: tabular-nums"});
+        label.textContent = tick(g, step, o.money);
+        chart.append(label);
+      }
+      const band = svg("rect", {x: 0, y: T - 6, width: slot, height: ph + 6, rx: 6, fill: "var(--surface-2)", visibility: "hidden"});
+      chart.append(band);
+      for (let i = 0; i < n; i++) {
+        const base = T + ph, parts = series.filter((s) => (s.v[i] || 0) > 0);
+        let cum = 0;
+        parts.forEach((s, j) => {
+          const h = s.v[i] / top * ph, yb = base - cum - (j ? 2 : 0), yt = base - cum - h;
+          cum += h;
+          if (yb - yt < 0.6) return;
+          chart.append(svg("path", {d: bar(X(i) - bw / 2, yt, bw, yb, j === parts.length - 1 ? 4 : 0), fill: s.c}));
+        });
+      }
+      const lw = o.kind === "month" ? 46 : o.kind === "hour" ? 34 : 30, every = Math.max(1, Math.ceil((lw + 8) / slot));
+      for (let i = 0; i < n; i++) {
+        if ((o.anchor === "start" ? i : n - 1 - i) % every) continue;
+        const label = svg("text", {x: X(i), y: H - 6, "text-anchor": "middle", "font-size": 11, fill: "var(--text-3)"});
+        label.textContent = o.labels[i];
+        chart.append(label);
+      }
+      if (o.mark != null && totals[o.mark] > 0) {
+        const text = o.markText || "", tw = text.length * 6.8;
+        let ax = X(o.mark), anchor = "middle";
+        if (ax + tw / 2 > W - 2) { ax = W - 2; anchor = "end"; } else if (ax - tw / 2 < L) { ax = L; anchor = "start"; }
+        const label = svg("text", {x: ax, y: Y(totals[o.mark]) - 7, "text-anchor": anchor, "font-size": 11.5, "font-weight": 600, fill: "var(--text)"});
+        label.textContent = text;
+        chart.append(label);
+      }
+      const hit = svg("rect", {x: L, y: 0, width: pw, height: H, fill: "transparent"});
+      chart.append(hit);
+      box.append(chart);
+      let cur = -1;
+      const show = (k, cx, cy) => {
+        cur = k;
+        band.setAttribute("x", L + slot * k);
+        band.setAttribute("visibility", "visible");
+        const r = chart.getBoundingClientRect(), sx = r.width / W;
+        const rows = series.slice().reverse().map((s) => ({c: s.c, v: o.money ? usd(s.v[k] || 0) : num(s.v[k] || 0), n: s.n}));
+        showTip(cx != null ? cx : r.left + X(k) * sx, cy != null ? cy : r.top + Y(totals[k]) * sx, o.tipTitle(k), rows,
+                series.length > 1 ? {v: num(totals[k]), n: "المجموع"} : null);
+      };
+      const at = (event) => {
+        const r = chart.getBoundingClientRect(), x = (event.clientX - r.left) * W / r.width;
+        return Math.max(0, Math.min(n - 1, Math.floor((x - L) / slot)));
+      };
+      const off = () => { band.setAttribute("visibility", "hidden"); hideTip(); };
+      hit.addEventListener("pointermove", (event) => show(at(event), event.clientX, event.clientY));
+      hit.addEventListener("pointerdown", (event) => show(at(event), event.clientX, event.clientY));
+      hit.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse") off(); });
+      chart.addEventListener("focus", () => show(cur < 0 ? n - 1 : cur));
+      chart.addEventListener("blur", off);
+      chart.addEventListener("keydown", (event) => {
+        const move = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+        if (event.key === "Home") show(0);
+        else if (event.key === "End") show(n - 1);
+        else if (move) show(Math.max(0, Math.min(n - 1, (cur < 0 ? n - 1 : cur) + move)));
+        else if (event.key === "Escape") off();
+        else return;
+        event.preventDefault();
+        event.stopPropagation();
+      });
+    }
+
+    // The same numbers as a table (for every chart).
+    function table(node, head, rows) {
+      node.replaceChildren();
+      const line = el("tr");
+      head.forEach((text, i) => line.append(el("th", i ? "n" : null, text)));
+      const thead = el("thead"), tbody = el("tbody");
+      thead.append(line);
+      rows.forEach((row) => {
+        const tr = el("tr");
+        row.forEach((text, i) => tr.append(el("td", i ? "n" : null, text)));
+        tbody.append(tr);
+      });
+      node.append(thead, tbody);
+    }
+
+    // ▲▼ against the period before (none for «الكل»); money only says how it moved (neither good nor bad).
+    function delta(cur, prev, neutral) {
+      const node = el("span", "st-delta flat");
+      if (prev == null || (!prev && !(cur > 0))) { node.hidden = true; return node; }
+      if (!prev) { node.textContent = "جديد في هذه المدة"; return node; }
+      const p = (cur - prev) / prev * 100, r = Math.round(Math.abs(p));
+      if (!r) { node.textContent = "كما قبلها"; return node; }
+      node.className = "st-delta " + (neutral ? "flat" : p > 0 ? "up" : "down");
+      node.textContent = (p > 0 ? "▲ " : "▼ ") + r + "%";
+      node.title = (p > 0 ? "زيادة " : "نقص ") + r + "% عن المدة السابقة";
+      return node;
+    }
+    function tile(label, value, extra, color, valueClass) {
+      const node = el("div", "st-tile"), name = el("span", "st-lbl");
+      if (color) name.append(swatch(color));
+      name.append(document.createTextNode(label));
+      node.append(name, el("b", valueClass || null, value));
+      if (extra) node.append(extra);
+      return node;
+    }
+    const sumOf = (row) => SV.reduce((total, s) => total + (Number(row && row[s.k]) || 0), 0);
+    const perBucket = (d) => d.series.repost.map((_, i) => SV.reduce((total, s) => total + (d.series[s.k][i] || 0), 0));
+    const peakOf = (values) => values.reduce((best, v, i) => (v > 0 && (best < 0 || v > values[best]) ? i : best), -1);
+    const spentWord = (d) => (d.pay === "prepaid" ? "المصروف" : "التكلفة");
+
+    function kpis() {
+      const d = st.data, t = d.totals, b = d.before, box = $("st-kpis");
+      box.replaceChildren();
+      const total = sumOf(t), per = perBucket(d), best = peakOf(per);
+      const hero = el("div", "st-hero"), head = el("div", "st-hero-top"), facts = el("p", "st-facts");
+      head.append(el("span", "st-lbl", "إجمالي التنفيذ"), delta(total, b ? sumOf(b) : null));
+      hero.append(head, el("b", "st-big", num(total)));
+      const fact = (name, value) => {
+        const node = el("span");
+        node.append(document.createTextNode(name + ": "), el("b", null, value));
+        facts.append(node);
+      };
+      if (best >= 0 && per.length > 1) fact(BEST[d.kind], longLabel(d.kind, best, d.edges) + " (" + num(per[best]) + ")");
+      if (total > 0 && per.length > 1) { const avg = total / per.length; fact("المعدل", (avg >= 10 ? num(avg) : tenth(avg)) + " " + PER[d.kind]); }
+      if (d.last) fact("آخر نشاط", ago(d.last));
+      if (facts.childElementCount) hero.append(facts);
+      const tiles = el("div", "st-tiles");
+      SV.forEach((s) => tiles.append(tile(s.n, num(t[s.k]), delta(t[s.k], b && b[s.k]), s.c)));
+      box.append(hero, tiles);
+      const cash = el("div", "st-tiles st-money");
+      if (d.pay === "prepaid" || t.spent > 0 || (b && b.spent > 0)) cash.append(tile(spentWord(d), money(t.spent), delta(t.spent, b && b.spent, true)));
+      if (d.pay === "prepaid" || t.topup > 0) cash.append(tile("الشحن", money(t.topup)));
+      if (d.pay === "prepaid") cash.append(tile("رصيدك الآن", money(d.balance), null, null, d.balance < 0 ? "neg" : ""));
+      if (cash.childElementCount) box.append(cash);
+    }
+
+    const labels = () => st.data.edges.slice(0, -1).map((t) => shortLabel(st.data.kind, t));
+    function activity() {
+      const d = st.data, legend = $("st-lg-act"), per = perBucket(d), peak = peakOf(per);
+      $("st-c-act").hidden = false;
+      $("st-s-act").textContent = "الإجراءات الناجحة " + UNIT[d.kind] + ". اضغط على عمود لترى أرقامه.";
+      legend.replaceChildren();
+      SV.forEach((s) => {
+        const item = el("span");
+        item.append(swatch(s.c), document.createTextNode(s.n + " "), el("b", null, num(d.totals[s.k])));
+        legend.append(item);
+      });
+      columns($("st-p-act"), {kind: d.kind, labels: labels(), series: SV.map((s) => ({k: s.k, n: s.n, c: s.c, v: d.series[s.k]})),
+        mark: peak < 0 ? null : peak, markText: peak < 0 ? "" : num(per[peak]), title: "نشاطك " + UNIT[d.kind],
+        empty: "لا نشاط في هذه المدة.", tipTitle: (i) => longLabel(d.kind, i, d.edges)});
+      table($("st-t-act"), ["المدة"].concat(SV.map((s) => s.n), ["المجموع"]),
+        per.map((total, i) => [longLabel(d.kind, i, d.edges)].concat(SV.map((s) => num(d.series[s.k][i])), [num(total)])).reverse());
+    }
+    function spending() {
+      const d = st.data, v = d.series.spent, card = $("st-c-money"), peak = peakOf(v);
+      card.hidden = peak < 0;
+      if (peak < 0) return;
+      $("st-h-money").textContent = spentWord(d);
+      $("st-s-money").textContent = (d.pay === "prepaid" ? "ما صُرف من رصيدك على الخدمات " : "ما كلّفته الخدمات المدفوعة ") + UNIT[d.kind] + ". الأعلى مكتوب فوق عموده.";
+      columns($("st-p-money"), {kind: d.kind, labels: labels(), money: true, series: [{k: "spent", n: spentWord(d), c: "var(--st-money)", v}],
+        mark: peak, markText: usd(v[peak]), title: spentWord(d) + " " + UNIT[d.kind], empty: "", tipTitle: (i) => longLabel(d.kind, i, d.edges)});
+      table($("st-t-money"), ["المدة", spentWord(d), "الشحن"], v.map((x, i) => [longLabel(d.kind, i, d.edges), usd(x), usd(d.series.topup[i])]).reverse());
+    }
+    function split() {
+      const d = st.data, box = $("st-split"), t = d.totals, total = sumOf(t);
+      $("st-c-split").hidden = false;
+      box.replaceChildren();
+      if (!(total > 0)) { box.append(el("li", "st-empty", "لا نشاط في هذه المدة.")); return; }
+      const rows = SV.map((s) => ({s, v: t[s.k], cost: d.spent_by[s.k] || 0})).sort((a, b) => b.v - a.v);
+      rows.forEach((row) => {
+        const li = el("li"), name = el("span", "nm"), value = el("span", "v"), track = el("span", "b"), fill = el("i");
+        name.append(swatch(row.s.c), document.createTextNode(row.s.n));
+        value.append(document.createTextNode(num(row.v) + " "), el("span", null, "· " + share(row.v, total)));
+        fill.style.setProperty("--c", row.s.c);
+        fill.style.setProperty("--w", (row.v / total * 100) + "%");     // (as long as its share: 59% fills 59%)
+        if (!(row.v > 0)) fill.hidden = true;
+        track.append(fill);
+        const free = (d.free || []).includes(row.s.k) || (d.prices || {})[row.s.k] === 0;
+        li.append(name, value, track, el("span", "cost", row.cost > 0 ? "التكلفة: " + money(row.cost) : free ? "مجانية لك" : "التكلفة: $0"));
+        box.append(li);
+      });
+    }
+    function hours() {
+      const d = st.data, v = d.hours, peak = peakOf(v);
+      $("st-c-hours").hidden = false;
+      $("st-s-hours").textContent = "ما نفّذته في كل ساعة من اليوم خلال هذه المدة، بتوقيت جهازك." + (peak < 0 ? "" : " أكثر ساعة: " + pad(peak) + ":00.");
+      columns($("st-p-hours"), {kind: "hour", h: 180, anchor: "start", labels: v.map((_, i) => pad(i) + ":00"),
+        series: [{k: "act", n: "إجراء", c: "var(--brand)", v}], mark: peak < 0 ? null : peak, markText: peak < 0 ? "" : num(v[peak]),
+        title: "أوقات نشاطك", empty: "لا نشاط في هذه المدة.", tipTitle: (i) => "الساعة " + pad(i) + ":00 – " + pad((i + 1) % 24) + ":00"});
+      table($("st-t-hours"), ["الساعة", "الإجراءات"], v.map((x, i) => [pad(i) + ":00", num(x)]));
+    }
+    // Each X account: what it did in all (its bar: its share against the busiest one, split by service) and,
+    // on this phone, today.
+    function accounts() {
+      const list = $("st-accts"), rows = st.accounts || [];
+      const most = rows.reduce((top, row) => Math.max(top, sumOf(row)), 0);
+      $("st-c-accts").hidden = false;
+      list.replaceChildren();
+      $("st-s-accts").textContent = rows.length
+        ? many(rows.length, "حساب واحد", "حسابان", "حسابات", "حسابًا") + "، وما نفّذه كل حساب منذ البداية." + (rows.some((row) => row.today) ? " «اليوم» على هذا الجهاز." : "")
+        : "";
+      if (!rows.length) { list.append(el("li", "st-empty", "لم تنفّذ بأي حساب بعد.")); return; }
+      rows.forEach((row) => {
+        const li = el("li", "st-acct"), name = el("span", "an"), total = sumOf(row);
+        const handle = el("bdi", null, row.name ? "@" + row.name : "حساب بلا اسم");
+        if (row.name) handle.dir = "ltr";
+        name.append(handle);
+        if (row.here) name.append(el("span", "st-here", "على هذا الجهاز"));
+        const amount = el("span", "at", num(total) + " ");
+        amount.append(el("small", null, "إجراء"));
+        const track = el("span", "ab"), fill = el("span", "abf"), counts = el("span", "ac");
+        fill.style.width = (most > 0 ? total / most * 100 : 0) + "%";
+        SV.forEach((s) => {
+          if (!(row[s.k] > 0)) return;
+          const part = el("i");
+          part.style.setProperty("--c", s.c);
+          part.style.flexGrow = String(row[s.k]);
+          fill.append(part);
+          const item = el("span");
+          item.append(swatch(s.c), document.createTextNode(num(row[s.k]) + " " + s.one));
+          counts.append(item);
+        });
+        fill.hidden = !fill.childElementCount;
+        track.append(fill);
+        li.append(name, amount, track);
+        if (counts.childElementCount) li.append(counts);
+        if (row.today) {
+          const today = el("span", "td");
+          today.append(document.createTextNode("اليوم: "), el("b", null, num(sumOf(row.today))));
+          li.append(today);
+        }
+        list.append(li);
+      });
+    }
+    // Without the control server's numbers: this phone's, today and in all, and each account.
+    function renderLocal() {
+      ["st-c-act", "st-c-money", "st-c-split", "st-c-hours"].forEach((id) => { $(id).hidden = true; });
+      $("st-seg").hidden = true;
+      $("st-scope").textContent = "أرقام هذا الجهاز فقط.";
+      const today = {}, all = {}, box = $("st-kpis");
+      SV.forEach((s) => {
+        today[s.k] = st.accounts.reduce((total, row) => total + (Number((row.today || {})[s.k]) || 0), 0);
+        all[s.k] = st.accounts.reduce((total, row) => total + (Number(row[s.k]) || 0), 0);
+      });
+      box.replaceChildren();
+      const hero = el("div", "st-hero"), facts = el("p", "st-facts"), since = el("span"), tiles = el("div", "st-tiles");
+      since.append(document.createTextNode("منذ البداية: "), el("b", null, num(sumOf(all))));
+      facts.append(since);
+      hero.append(el("span", "st-lbl", "اليوم على هذا الجهاز"), el("b", "st-big", num(sumOf(today))), facts);
+      SV.forEach((s) => tiles.append(tile(s.n, num(today[s.k]), null, s.c)));
+      box.append(hero, tiles);
+      accounts();
+      $("st-foot").textContent = "";
+    }
+    function note(text) {
+      $("st-note").hidden = !text;
+      $("st-note-text").textContent = text || "";
+    }
+    function render() {
+      hideTip();
+      note(st.message);
+      $("st-upd").textContent = st.at ? "حُدِّث " + clock(st.at) : "";
+      if (!st.data) { renderLocal(); return; }
+      const d = st.data;
+      $("st-seg").hidden = false;
+      $("st-scope").textContent = RANGE[d.range] + (d.before ? "، والأسهم ▲▼ مقارنةً " + PREV[d.range] : "") + ".";
+      kpis();
+      activity();
+      spending();
+      split();
+      hours();
+      accounts();
+      const foot = ["الأرقام بتوقيت جهازك. يُحتسب الإجراء عند نجاحه، و«" + spentWord(d) + "» بسعر وقته."];
+      if (d.range === "all" && d.since) foot.push("إحصائياتك محفوظة منذ " + dateText(d.since) + ".");
+      $("st-foot").textContent = foot.join(" ");
+    }
+    function charts() {
+      if (!st.open || !st.data) return;
+      hideTip();
+      activity();
+      spending();
+      hours();
+    }
+    // «الكل»: from the first month with something in it.
+    function prepare(d) {
+      if (d.range !== "all") return d;
+      const n = d.edges.length - 1;
+      const busy = (i) => SV.some((s) => d.series[s.k][i] > 0) || d.series.spent[i] > 0 || d.series.topup[i] > 0;
+      let first = 0;
+      while (first < n - 1 && !busy(first)) first += 1;
+      if (first) {
+        d.edges = d.edges.slice(first);
+        Object.keys(d.series).forEach((key) => { d.series[key] = d.series[key].slice(first); });
+      }
+      return d;
+    }
+    function sync() {
+      Array.from($("st-seg").children).forEach((button) => button.setAttribute("aria-checked", String(button.dataset.r === st.range)));
+    }
+    async function load() {
+      const seq = ++st.seq;
+      st.started = Date.now();
+      page.classList.add("busy");
+      const midnight = new Date();
+      midnight.setHours(0, 0, 0, 0);
+      const query = "?range=" + encodeURIComponent(st.range) + "&tz=" + (-new Date().getTimezoneOffset()) +
+                    "&since=" + Math.floor(midnight.getTime() / 1000);
+      try {
+        const response = await fetchWithTimeout(apiRoot + "/my-stats" + query, {headers: {"X-CSRF-Token": csrf}, cache: "no-store"}, 45000);
+        let data = null;
+        try { data = await response.json(); } catch (_) {}
+        if (seq !== st.seq) return;
+        if (!data || !response.ok || !data.success) {
+          note((data && data.message) || "تعذّر جلب الإحصائيات. أعد المحاولة.");
+          return;
+        }
+        st.data = data.remote ? prepare(data.remote) : null;
+        st.accounts = Array.isArray(data.accounts) ? data.accounts : [];
+        st.message = data.message || "";
+        st.at = Date.now();
+        if (st.open) render();
+      } catch (error) {
+        if (seq !== st.seq) return;
+        // (dropped when the phone came back to the app: asked again at once, see statsResume)
+        if (error && error.name === "AbortError" && Date.now() - st.started < 44000) return;
+        note("تعذّر جلب الإحصائيات. تأكد من الاتصال ثم أعد المحاولة.");
+      } finally {
+        if (seq === st.seq) page.classList.remove("busy");
+      }
+    }
+    function show(push) {
+      if (st.open) return;
+      st.open = true;
+      page.hidden = false;
+      document.body.classList.add("st-open");
+      if (mainPage) mainPage.inert = true;
+      if (push) { try { history.pushState({ggStats: 1}, ""); } catch (_) {} }
+      sync();
+      page.scrollTop = 0;
+      setTimeout(() => { try { $("st-back").focus({preventScroll: true}); } catch (_) {} }, 40);
+      if (st.at) render();
+      if (!st.at || Date.now() - st.at > 30000) load();
+    }
+    function hide() {
+      if (!st.open) return;
+      st.open = false;
+      hideTip();
+      page.hidden = true;
+      document.body.classList.remove("st-open");
+      if (mainPage) mainPage.inert = false;
+      try { openButton.focus({preventScroll: true}); } catch (_) {}
+    }
+    function close() {
+      if (history.state && history.state.ggStats) history.back();      // (its step in the history goes: popstate hides it)
+      else hide();
+    }
+    openButton.addEventListener("click", () => show(true));
+    $("st-back").addEventListener("click", close);
+    $("st-refresh").addEventListener("click", load);
+    $("st-retry").addEventListener("click", load);
+    window.addEventListener("popstate", () => { if (history.state && history.state.ggStats) show(false); else hide(); });
+    window.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !st.open) return;
+      if (document.querySelector(".pc-backdrop:not([hidden])")) return;    // (a window over it closes first)
+      if (!tip.hidden) { hideTip(); return; }
+      close();
+    }, true);
+    $("st-seg").addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-r]");
+      if (!button || button.dataset.r === st.range) return;
+      st.range = button.dataset.r;
+      try { localStorage.setItem("x_stats_range", st.range); } catch (_) {}
+      sync();
+      load();
+    });
+    $("st-seg").addEventListener("keydown", (event) => {
+      const move = event.key === "ArrowLeft" ? 1 : event.key === "ArrowRight" ? -1 : 0;
+      if (!move) return;
+      event.preventDefault();
+      const buttons = Array.from($("st-seg").children), at = buttons.findIndex((button) => button.dataset.r === st.range);
+      const next = buttons[Math.max(0, Math.min(buttons.length - 1, at + move))];
+      next.focus();
+      next.click();
+    });
+    page.addEventListener("scroll", hideTip, {passive: true});
+    page.addEventListener("pointerdown", (event) => { if (!event.target.closest(".st-plot")) hideTip(); });
+    let lastWidth = innerWidth, resizeTimer = 0;
+    window.addEventListener("resize", () => {           // (a phone's bar showing or hiding changes only the height)
+      if (innerWidth === lastWidth) return;
+      lastWidth = innerWidth;
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(charts, 150);
+    });
+    if (history.state && history.state.ggStats) show(false);         // (the page was loaded again while it was open)
+    return () => { if (st.open) setTimeout(load, 60); };
+  })();
+
   // ---------------------------------------------------------------- back from the background
   // When the phone comes back to the app, the page does not wait for its next round: it asks the program at once
   // for the counters, the account's tasks (one that started or ended meanwhile shows) and the notices, and wakes
@@ -4586,6 +5356,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     setTimeout(loadAdminNotices, 40);   // (after its dropped read has let go)
     resyncAccount();
     loadCommentsUsage(true);              // (back in the app: the balance as it is now)
+    statsResume();                        // («إحصائياتي» open: its numbers again)
     if (force || away > 60000) { checkUpdate(); checkAppUpdate(false); }
   }
   document.addEventListener("visibilitychange", () => {
@@ -15200,6 +15971,133 @@ def ledger_endpoint(access_path: str):
     items = [clean_ledger_row(row) for row in (answer.get("items") or [])[:200] if isinstance(row, dict)]
     return jsonify(success=True, items=[row for row in items if row], more=bool(answer.get("more")),
                    next=str(answer.get("next") or "")[:40])
+
+
+# «إحصائياتي» (the chart button at the top of the page): the user's own numbers for a period, from the control
+# server (all their phones and X accounts, hour by hour), with each X account's numbers on this phone (today, from the
+# page's own midnight, and in all). Without the control server, or with one older than this, this phone's own numbers.
+MY_STATS_RANGES = ("today", "7d", "30d", "90d", "365d", "all")
+
+
+def _stat_number(value, money: bool = False):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0
+    if not math.isfinite(number):
+        return 0
+    return round(number, 4) if money else int(round(number))
+
+
+def clean_my_stats(answer: dict) -> dict | None:
+    """«إحصائياتي» as the control server sent it, kept to what the page shows (numbers and the accounts' @names)."""
+    try:
+        edges = [int(value) for value in (answer.get("edges") or [])][:400]
+    except (TypeError, ValueError):
+        return None
+    count = len(edges) - 1
+    if count < 1:
+        return None
+    raw = answer.get("series") if isinstance(answer.get("series"), dict) else {}
+    series = {}
+    for name in ACTION_NAMES + ("spent", "topup"):
+        values = (list(raw.get(name)) if isinstance(raw.get(name), list) else [])[:count]
+        series[name] = [_stat_number(value, name in ("spent", "topup")) for value in values + [0] * (count - len(values))]
+
+    def sums(part) -> dict | None:
+        if not isinstance(part, dict):
+            return None
+        return dict({name: _stat_number(part.get(name)) for name in ACTION_NAMES},
+                    spent=_stat_number(part.get("spent"), True), topup=_stat_number(part.get("topup"), True))
+
+    hours = [_stat_number(value) for value in (answer.get("hours") if isinstance(answer.get("hours"), list) else [])[:24]]
+    spent_by = answer.get("spent_by") if isinstance(answer.get("spent_by"), dict) else {}
+    prices = answer.get("prices") if isinstance(answer.get("prices"), dict) else {}
+    free = answer.get("free") if isinstance(answer.get("free"), list) else []
+    accounts = []
+    for row in (answer.get("accounts") if isinstance(answer.get("accounts"), list) else [])[:60]:
+        if isinstance(row, dict):
+            accounts.append(dict({name: _stat_number(row.get(name)) for name in ACTION_NAMES},
+                                 name=str(row.get("name") or "").strip().lstrip("@")[:40]))
+    kind = str(answer.get("kind") or "")
+    return {"range": answer["range"] if answer.get("range") in MY_STATS_RANGES else "30d",
+            "kind": kind if kind in ("hour", "day", "week", "month") else "day",
+            "tz": _stat_number(answer.get("tz")), "now": _stat_number(answer.get("now")), "edges": edges,
+            "series": series, "totals": sums(answer.get("totals")) or sums({}), "before": sums(answer.get("before")),
+            "spent_by": {name: _stat_number(spent_by.get(name), True) for name in ACTION_NAMES},
+            "hours": hours + [0] * (24 - len(hours)), "since": _stat_number(answer.get("since")) or None,
+            "pay": "prepaid" if answer.get("pay") == "prepaid" else "later",
+            "balance": _stat_number(answer.get("balance"), True), "created": _stat_number(answer.get("created")),
+            "last": _stat_number(answer.get("last")), "free": [name for name in ACTION_NAMES if name in free],
+            "prices": {name: _stat_number(prices[name], True) for name in ACTION_NAMES if prices.get(name) is not None},
+            "accounts": accounts, "accounts_n": _stat_number(answer.get("accounts_n"))}
+
+
+def my_stats_accounts(remote: dict | None, since: float) -> list[dict]:
+    """Each X account with its numbers in all (the control server's, from all the user's phones, or this phone's when
+    they are more: not sent yet) and today on this phone; here: it is signed in on this phone now."""
+    with sessions_lock:
+        here = {profile_key(row["token"]) for row in saved_sessions}
+    with action_counts_lock:
+        keys = list(dict.fromkeys(list(action_counts) + list(here)))
+    merged: dict[str, dict] = {}
+    for row in (remote or {}).get("accounts") or []:
+        slot = dict({name: row[name] for name in ACTION_NAMES}, name=row["name"], today=None, here=False)
+        merged[row["name"].lower() or f"server:{len(merged)}"] = slot
+    for key in keys:
+        name = str(account_names.get(key) or "")
+        mine, today = account_counts(key), account_counts_since(key, since)
+        if key not in here and not any(mine.values()):
+            continue
+        slot = merged.get(name.lower()) if name else None
+        if slot is None:
+            slot = merged[name.lower() if name else "key:" + key] = dict(zero_counts(), name=name, today=None, here=False)
+        for action in ACTION_NAMES:
+            slot[action] = max(slot[action], mine[action])
+        slot["today"] = {action: (slot["today"] or {}).get(action, 0) + today[action] for action in ACTION_NAMES}
+        slot["here"] = slot["here"] or key in here
+    return sorted(merged.values(), key=lambda row: (-sum(row[action] for action in ACTION_NAMES), not row["here"]))
+
+
+@app.get("/<access_path>/my-stats")
+def my_stats_endpoint(access_path: str):
+    if not hmac.compare_digest(access_path, ACCESS_PATH):
+        abort(404)
+    if not csrf_matches(request.headers.get("X-CSRF-Token", "")):
+        return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
+    range_key = request.args.get("range") or "30d"
+    range_key = range_key if range_key in MY_STATS_RANGES else "30d"
+    try:
+        tz = max(-840, min(840, int(request.args.get("tz") or 0)))
+    except ValueError:
+        tz = 0
+    try:
+        since = float(request.args.get("since") or "nan")
+    except ValueError:
+        since = math.nan
+    now = time.time()
+    if not now - 27 * 3600 <= since <= now + 300:        # (not a midnight of the last day: this phone's own)
+        since = local_midnight(now)
+    remote, message = None, ""
+    token = _current_token() if control_configured() else ""
+    if token:
+        try:
+            report_stats()                        # (this phone's newest numbers first: then the server's are whole)
+        except Exception:
+            pass
+        try:
+            remote = clean_my_stats(_control_request("my-stats", {"token": token, "range": range_key, "tz": tz}, seconds=20))
+            if remote is None:
+                message = "تعذّر قراءة الإحصائيات. أعد المحاولة."
+        except _ControlNoRoute:
+            message = "الإحصائيات الكاملة غير متاحة الآن. حاول لاحقًا."
+        except _ControlRefused as exc:
+            message = str(exc) or "تعذّر جلب الإحصائيات. أعد المحاولة."
+        except RuntimeError:
+            message = "تعذّر جلب الإحصائيات الآن. تأكد من الإنترنت ثم أعد المحاولة."
+    else:
+        message = "الإحصائيات الكاملة غير متاحة في هذه النسخة."
+    return jsonify(success=True, remote=remote, message=message, accounts=my_stats_accounts(remote, since))
 
 
 @app.get("/<access_path>/stats")

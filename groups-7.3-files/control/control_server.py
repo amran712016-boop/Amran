@@ -2083,9 +2083,8 @@ def analytics_query(range_key: str, tz_minutes: int, user: str = "") -> dict:
                 if not current and not (prev_start is not None and prev_start <= at < prev_end):
                     continue
                 bucket = bisect.bisect_right(edges, at) - 1 if current else 0
-                for code_id, values in users.items():
-                    if user and code_id != user:
-                        continue
+                # (one user: only their own numbers of each hour, not a walk through everyone's)
+                for code_id, values in (users.items() if not user else ((user, users[user]),) if user in users else ()):
                     did = any(values[:2 * width])
                     if current:
                         row = counts[bucket]
@@ -5209,7 +5208,8 @@ function usd(v){v=Number(v)||0;var a=Math.abs(v),s=v<0?'−':'';if(a===0)return 
 if(a<0.01)return s+'$'+a.toFixed(4).replace(/0+$/,'');
 return s+'$'+a.toLocaleString('en-US',{minimumFractionDigits:a>=1e5?0:2,maximumFractionDigits:a>=1e5?0:2})}
 function tick(v,step,money){if(!money)return compact(v);var a=Math.abs(v);if(a>=1e4)return '$'+one(v/1e3)+'K';
-var d=step>=1?0:Math.min(4,Math.ceil(-Math.log10(step)-1e-9));return '$'+v.toFixed(d)}
+var d=0,f;while(d<6&&Math.abs(Math.round(f=step*Math.pow(10,d))-f)>1e-9*Math.pow(10,d))d++;   /* (the step's own decimals: 0.25 → $0.25) */
+return '$'+v.toFixed(d?Math.max(2,d):0)}
 function pad(n){return (n<10?'0':'')+n}
 function share(part,whole){var p=whole>0?part/whole*100:0;return p>0&&p<0.5?'<1%':Math.round(p)+'%'}
 function day(t){return new Date(t*1000+43200000)}   /* (midday of a day bucket: its date, whatever the clock change) */
@@ -6893,6 +6893,33 @@ def api_ledger():
     if not row:
         return api_err("انتهت صلاحية الدخول أو أوقِف الرمز أو نُقل لجهاز آخر. أعد إدخال الرمز.", 200)
     return api_ok(pay=pay_of(row), balance=round(balance_of(row), 4), **ledger_page(row["id"], str(body.get("before") or "")))
+
+
+MY_STATS_KEEP = ("range", "kind", "tz", "now", "edges", "series", "spent_by", "hours")
+
+
+@app.post(f"/{API}/my-stats")
+def api_my_stats():
+    """«إحصائياتي» in the app: this user's own numbers for a period (and the one before it to compare with), from the
+    analytics store, with their X accounts, prices and balance. Nothing of any other user, nor the owner's own notes
+    on this one (its label)."""
+    body = request.get_json(silent=True) or {}
+    row = code_from_token(body.get("token"))
+    if not row:
+        return api_err("انتهت صلاحية الدخول أو أوقِف الرمز أو نُقل لجهاز آخر. أعد إدخال الرمز.", 200)
+    try:
+        tz = int(body.get("tz") or 0)
+    except (TypeError, ValueError):
+        tz = 0
+    data = analytics_query(str(body.get("range") or "30d"), tz, user=row["id"])
+    info = data.get("user") or {}
+    if info.get("id") != row["id"]:                  # (never everyone's numbers in place of the user's)
+        return api_err("الإحصائيات غير متاحة الآن. حاول بعد قليل.")
+    mine = lambda part: {key: value for key, value in part.items() if key not in ("active", "new")} if part else None
+    return api_ok(**{key: data[key] for key in MY_STATS_KEEP}, totals=mine(data["totals"]), before=mine(data["before"]),
+                  since=data.get("first"), pay=info["pay"], balance=info["balance"], created=info["created"],
+                  last=info["last"], free=info["free"], prices=prices_for(row), accounts=info["accounts"],
+                  accounts_n=info["accounts_n"])
 
 
 @app.post(f"/{API}/stats")

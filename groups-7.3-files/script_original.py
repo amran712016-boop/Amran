@@ -12800,10 +12800,10 @@ def run_group_job(job_id: str, auth_token: str, pin: str, group_name: str, reque
             # The internet is gone (or so weak nothing gets through): the task waits for it, opening and pressing
             # nothing. done = seconds so far. (Its phase stays as it was: this can be before the actions too.)
             publish_job(job_id, message=(
-                f"انقطع الإنترنت أو ضعف حتى لا يصل شيء: المهمة متوقفة حتى يعود، ولا يُفتح ولا يُضغط شيء "
-                f"(منذ {done // 60}:{done % 60:02d}). إن لم يعد خلال {NET_WAIT_MAX_SECONDS // 60} دقيقة تتوقف المهمة."))
+                f"الشبكة ضاعت أو يمكن ضعفت، لا يضر الحساب. وقفت لوما ترجع (منذ {done // 60}:{done % 60:02d})، "
+                "وأول ما ترجع أواصل طوالي."))
         elif phase == "net_back":
-            publish_job(job_id, message="عاد الإنترنت. المتابعة من حيث توقفت المهمة…")
+            publish_job(job_id, message="رجعت الشبكة، أواصل من حيث وقفت…")
         else:
             publish_job(job_id, phase=phase, message="فتح الدردشة والقروب…")
 

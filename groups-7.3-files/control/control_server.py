@@ -2532,6 +2532,8 @@ def notice_rows(codes: list) -> list:
 # ويكتب فيها باسم «الإدارة». تبقى في الذاكرة وتُحفظ في chat.json مع كل تغيير.
 # الرد على رسالة يحفظ معه اسم صاحبها وبداية نصها. ولكل مستخدم أثر قراءة (إلى أي رسالة وصل ومتى)، يُعرف منه من
 # شاهد كل رسالة ومتى: يراه كاتب الرسالة وحده في «معلومات الرسالة»، والمالك في اللوحة.
+# «حذف لدي»: تختفي الرسالة عند هذا المستخدم وحده (تُحفظ أرقام ما أخفاه). «حذف لدى الجميع»: يحذف الكاتب رسالته
+# عند الجميع وفي اللوحة، كما لو حذفها المالك.
 CHAT_KEEP = 24 * 3600              # each message lives this long
 CHAT_MAX = 2000                    # at most this many in those 24 hours (the oldest go first)
 CHAT_TEXT_MAX = 500
@@ -2567,7 +2569,7 @@ def _chat() -> dict:
         data = read_private_json(CHAT_PATH) or {}
         items = [item for item in (data.get("items") or []) if isinstance(item, dict) and isinstance(item.get("id"), int)]
         gone = [item for item in (data.get("gone") or []) if isinstance(item, list) and len(item) == 2]
-        muted, names, reads = data.get("muted"), data.get("names"), data.get("reads")
+        muted, names, reads, hid = data.get("muted"), data.get("names"), data.get("reads"), data.get("hidden")
         trails = {}
         for uid, trail in (reads.items() if isinstance(reads, dict) else ()):
             steps = []
@@ -2577,9 +2579,14 @@ def _chat() -> dict:
                     steps.append(step)
             if steps:
                 trails[str(uid)] = steps[-CHAT_TRAIL:]
+        hidden = {}
+        for uid, ids in (hid.items() if isinstance(hid, dict) else ()):
+            kept = sorted({value for value in (ids if isinstance(ids, list) else []) if type(value) is int and value > 0})
+            if kept:
+                hidden[str(uid)] = kept[-CHAT_MAX:]
         _chat_state = {"on": data.get("on") is not False, "seq": int(data.get("seq") or 0), "items": items, "gone": gone,
                        "muted": dict(muted) if isinstance(muted, dict) else {},
-                       "names": dict(names) if isinstance(names, dict) else {}, "reads": trails}
+                       "names": dict(names) if isinstance(names, dict) else {}, "reads": trails, "hidden": hidden}
     return _chat_state
 
 
@@ -2617,6 +2624,12 @@ def _chat_prune(data: dict, now: int) -> bool:
                 data["reads"][uid] = trail
             else:
                 del data["reads"][uid]
+        for uid in list(data["hidden"]):
+            ids = [item_id for item_id in data["hidden"][uid] if item_id >= oldest]
+            if ids:
+                data["hidden"][uid] = ids
+            else:
+                del data["hidden"][uid]
     return changed
 
 
@@ -6197,6 +6210,12 @@ def _chat_drop(data: dict, pick) -> None:
         if isinstance(quote, dict) and quote.get("id") in dropped:
             item["re"] = {"id": quote["id"], "gone": True}
     data["items"] = kept
+    for uid in list(data["hidden"]):                 # (gone for everyone: no longer hidden for one)
+        ids = [item_id for item_id in data["hidden"][uid] if item_id not in dropped]
+        if ids:
+            data["hidden"][uid] = ids
+        else:
+            del data["hidden"][uid]
 
 
 @app.post(f"/{ADMIN}/chat/delete")
@@ -7553,14 +7572,16 @@ def api_chat():
         if _chat_read(data, who["id"], body.get("seen"), now):
             _chat_flush["dirty"] = True
         _chat_lazy()
-        new = [item for item in data["items"] if item["id"] > after]
+        hidden = set(data["hidden"].get(who["id"]) or ())          # («حذف لدي»)
+        new = [item for item in data["items"] if item["id"] > after and item["id"] not in hidden]
         fresh = after == 0 or len(new) > CHAT_FIRST
         items = [chat_public(item, who["id"]) for item in new[-CHAT_FIRST:]]
         gone = [item[0] for item in data["gone"] if item[0] <= after] if not fresh else []
+        hid = sorted(item_id for item_id in hidden if item_id <= after) if not fresh else []
         me = {"name": chat_name(who, data), "muted": who["id"] in data["muted"], "account": bool(who["user"])}
         last = data["seq"]
         seen = chat_seen_counts(data, who["id"], people)
-    return api_ok(on=True, now=now, last=last, items=items, gone=gone, fresh=fresh, me=me, keep=CHAT_KEEP, seen=seen)
+    return api_ok(on=True, now=now, last=last, items=items, gone=gone, hid=hid, fresh=fresh, me=me, keep=CHAT_KEEP, seen=seen)
 
 
 @app.post(f"/{API}/chat-send")
@@ -7601,6 +7622,45 @@ def api_chat_send():
         item = _chat_add(data, entry)
         last = data["seq"]
     return api_ok(item=chat_public(item, who["id"]), last=last, now=int(now))
+
+
+@app.post(f"/{API}/chat-delete")
+def api_chat_delete():
+    """«حذف لدي» (all=false): this user sees a message no more. «حذف لدى الجميع» (all=true): one of this user's own
+    messages goes for everyone, as when the owner deletes it (the apps are told; a reply to it keeps only that it
+    answered a message that is gone). A message that is gone already: done, as asked."""
+    body = request.get_json(silent=True) or {}
+    who = chat_who(body.get("token"))
+    if not who:
+        return api_err("انتهت صلاحية الدخول أو أوقِف الرمز أو نُقل لجهاز آخر. أعد إدخال الرمز.", 200)
+    try:
+        item_id = 0 if isinstance(body.get("id"), bool) else int(body.get("id") or 0)
+    except (TypeError, ValueError):
+        item_id = 0
+    everyone = body.get("all") is True
+    now = int(time.time())
+    with CHAT_LOCK:
+        data = _chat()
+        if _chat_prune(data, now):
+            _chat_save()
+        if not data["on"]:
+            return api_err("الدردشة متوقفة الآن.")
+        if item_id <= 0 or item_id > data["seq"]:
+            return api_err("لم تعد هذه الرسالة موجودة.")
+        item = next((row for row in data["items"] if row["id"] == item_id), None)
+        if item and everyone:
+            if item.get("uid") != who["id"]:
+                return api_err("يمكنك حذف رسائلك أنت فقط لدى الجميع.")
+            _chat_drop(data, lambda row: row["id"] == item_id)
+            _chat_save()
+        elif item:
+            hidden = data["hidden"].setdefault(who["id"], [])
+            if item_id not in hidden:
+                hidden.append(item_id)
+                hidden.sort()
+                del hidden[:-CHAT_MAX]
+                _chat_save()
+    return api_ok(id=item_id, all=everyone)
 
 
 @app.post(f"/{API}/chat-info")

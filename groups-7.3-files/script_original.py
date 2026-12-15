@@ -1851,6 +1851,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
     }
     .chat-menu button:hover, .chat-menu button:focus-visible { background: var(--surface-3); outline: none; }
     .chat-menu .i { width: 17px; height: 17px; color: var(--text-2); }
+    .chat-menu-sep { height: 1px; margin: 4px 8px; background: var(--line); }
+    .chat-menu button.bad, .chat-menu button.bad .i { color: var(--bad); }
     @keyframes chat-pop { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
     .chat-toast {
       position: absolute; top: 10px; left: 50%; z-index: 2; max-width: 86%;
@@ -1918,6 +1920,33 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .ci-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 500; }
     .ci-t { flex: none; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
     .chat-info-state { flex: none; margin: 0; padding: 16px 14px 24px; text-align: center; font-size: 12.5px; line-height: 1.7; color: var(--text-3); }
+
+    /* «حذف لدي» / «حذف لدى الجميع»: asked first, in the middle of the chat */
+    .chat-ask {
+      position: absolute; inset: 0; z-index: 6;
+      display: grid; place-items: center; padding: 20px;
+      background: rgba(16, 24, 40, 0.42); animation: fade 0.18s ease-out both;
+    }
+    .chat-ask-card {
+      width: min(330px, 100%); padding: 22px 18px 16px; border: 1px solid var(--line); border-radius: 20px;
+      background: var(--surface); color: var(--text); text-align: center;
+      box-shadow: 0 24px 48px -16px rgba(16, 24, 40, 0.45); animation: pop 0.2s var(--ease) both;
+    }
+    .chat-ask-card:focus { outline: none; }
+    .chat-ask-card .danger-icon { width: 48px; height: 48px; margin-bottom: 10px; }
+    .chat-ask-card .danger-icon.ic::before { width: 22px; height: 22px; }
+    .chat-ask-title { display: block; font-size: 16px; font-weight: 700; line-height: 1.5; }
+    .chat-ask-msg {
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+      margin: 10px 0 0; padding: 6px 10px; border-inline-start: 3px solid #2f5bea; border-radius: 9px;
+      background: var(--surface-2); color: var(--text-2); font-size: 12.5px; line-height: 1.6; text-align: start; overflow-wrap: anywhere;
+    }
+    .chat-ask-text { margin: 10px 0 0; font-size: 13px; line-height: 1.7; color: var(--text-2); }
+    .chat-ask-error { margin: 10px 0 0; padding: 7px 10px; border: 1px solid var(--bad-line); border-radius: 10px; background: var(--bad-soft); color: var(--bad); font-size: 12.5px; line-height: 1.6; }
+    .chat-ask-card .usage-foot { margin-top: 16px; }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) .chat-ask { background: rgba(2, 6, 16, 0.62); }
+    }
     .cm.h0 { --av: #175cd3; --nc: #175cd3; } .cm.h1 { --av: #3538cd; --nc: #3538cd; }
     .cm.h2 { --av: #6927da; --nc: #6927da; } .cm.h3 { --av: #c11574; --nc: #c11574; }
     .cm.h4 { --av: #c01048; --nc: #c01048; } .cm.h5 { --av: #c4320a; --nc: #c4320a; }
@@ -2492,6 +2521,9 @@ EMBEDDED_PAGE = r'''<!doctype html>
         <button type="button" role="menuitem" data-do="info"><i class="i i-info" aria-hidden="true"></i>معلومات الرسالة</button>
         <button type="button" role="menuitem" data-do="reply"><i class="i i-reply" aria-hidden="true"></i>رد</button>
         <button type="button" role="menuitem" data-do="copy"><i class="i i-copy" aria-hidden="true"></i>نسخ النص</button>
+        <div class="chat-menu-sep" role="separator"></div>
+        <button type="button" role="menuitem" data-do="del-me" class="bad"><i class="i i-trash" aria-hidden="true"></i>حذف لدي</button>
+        <button type="button" role="menuitem" data-do="del-all" class="bad"><i class="i i-trash" aria-hidden="true"></i>حذف لدى الجميع</button>
       </div>
     </div>
     <p id="chat-state" class="chat-state" role="status" hidden></p>
@@ -2527,6 +2559,19 @@ EMBEDDED_PAGE = r'''<!doctype html>
         <p class="chat-info-sec"><i class="i i-eye" aria-hidden="true"></i><b>شاهدها</b><span id="chat-info-count"></span></p>
         <ul id="chat-info-list" class="chat-info-list" aria-labelledby="chat-info-title"></ul>
         <p id="chat-info-state" class="chat-info-state" role="status" hidden></p>
+      </div>
+    </div>
+    <div id="chat-ask" class="chat-ask" hidden>
+      <div class="chat-ask-card" role="alertdialog" aria-modal="true" aria-labelledby="chat-ask-title" aria-describedby="chat-ask-text" tabindex="-1">
+        <span class="danger-icon ic i-trash" aria-hidden="true"></span>
+        <b id="chat-ask-title" class="chat-ask-title">حذف الرسالة؟</b>
+        <p id="chat-ask-msg" class="chat-ask-msg"></p>
+        <p id="chat-ask-text" class="chat-ask-text"></p>
+        <p id="chat-ask-error" class="chat-ask-error" role="alert" hidden></p>
+        <div class="usage-foot">
+          <button id="chat-ask-no" class="btn btn-ghost" type="button">إلغاء</button>
+          <button id="chat-ask-yes" class="btn btn-danger" type="button">حذف</button>
+        </div>
       </div>
     </div>
   </div>
@@ -5730,8 +5775,9 @@ EMBEDDED_PAGE = r'''<!doctype html>
   // is in view). A message shows at once, and as sent once the server has it; one that did not go stays, with
   // «إعادة الإرسال». A message is answered by swiping it to the left (or «رد» in its menu): the reply shows the start
   // of the one it answers, and a tap on that goes to it. One's own messages have three dots beside them, for
-  // «معلومات الرسالة» (who has seen it, and when), «رد» and «نسخ النص»; a second tick shows once somebody has seen
-  // one. How far this user has read (the newest message on screen) goes to the server with the next ask.
+  // «معلومات الرسالة» (who has seen it, and when), «رد», «نسخ النص», «حذف لدي» and «حذف لدى الجميع» (each delete
+  // asked first); a second tick shows once somebody has seen one. How far this user has read (the newest message
+  // on screen) goes to the server with the next ask.
   const chatResume = (() => {
     const fab = document.getElementById("chat-open");
     const box = document.getElementById("chat-box");
@@ -5747,6 +5793,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
     const replyText = byId("chat-reply-text"), info = byId("chat-info"), infoCard = info.querySelector(".chat-info-card");
     const infoMsg = byId("chat-info-msg"), infoSent = byId("chat-info-sent"), infoCount = byId("chat-info-count");
     const infoList = byId("chat-info-list"), infoState = byId("chat-info-state");
+    const ask = byId("chat-ask"), askTitle = byId("chat-ask-title"), askMsg = byId("chat-ask-msg"), askText = byId("chat-ask-text");
+    const askError = byId("chat-ask-error"), askNo = byId("chat-ask-no"), askYes = byId("chat-ask-yes");
     const fine = !!(window.matchMedia && window.matchMedia("(pointer: fine)").matches);
     const remember = (key, value) => { try { localStorage.setItem(key, value); } catch (_) {} };
     const recall = (key) => { try { return localStorage.getItem(key); } catch (_) { return null; } };
@@ -5765,6 +5813,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       reply: null,                            // (the message being answered: {id, name, text, mine, admin})
       read: 0, told: 0, opening: false,       // (the newest message on screen while open, and what the server has of it)
       counts: new Map(),                      // (one's own messages: how many others have seen each)
+      hidden: new Set(),                      // (deleted here this time: never shown again, whatever an answer says)
     };
     const nodes = new Map();                  // what the list shows, by key: {node, sig}
     const norm = (text) => String(text || "").replace(/\s+/g, " ").trim();
@@ -5873,7 +5922,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
         c.reply = null;
         c.counts = new Map();
         closeMenu(false);
-        hideInfo();
+        closeInfo();
+        closeAsk();
         remember("x_chat_on", "0");
         paintOn();
         return;
@@ -5884,7 +5934,10 @@ EMBEDDED_PAGE = r'''<!doctype html>
       if (Number(data.now) > 0) c.skew = Number(data.now) * 1000 - Date.now();
       c.keep = Number(data.keep) > 0 ? Number(data.keep) : 86400;
       if (data.me) c.me = {name: String(data.me.name || ""), muted: !!data.me.muted, account: !!data.me.account};
-      const incoming = Array.isArray(data.items) ? data.items : [];
+      if ((Number(data.last) || 0) < c.last) c.hidden.clear();            // (the chat was started again: new numbers)
+      const hid = new Set(c.hidden);                                         // («حذف لدي»: here, or on another phone)
+      if (Array.isArray(data.hid)) for (const id of data.hid) hid.add(Number(id));
+      const incoming = (Array.isArray(data.items) ? data.items : []).filter((item) => !hid.has(item.id));
       if (data.fresh) c.items = incoming.slice();
       else {
         if (Array.isArray(data.gone) && data.gone.length) {          // (deleted from the control panel)
@@ -5893,6 +5946,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
           for (const row of c.items.concat(c.pending)) if (row.re && gone.has(row.re.id)) row.re = {id: row.re.id, gone: true};
           if (c.reply && gone.has(c.reply.id)) c.reply = null;
         }
+        if (hid.size) c.items = c.items.filter((item) => !hid.has(item.id));
         const have = new Set(c.items.map((item) => item.id));
         for (const item of incoming) if (!have.has(item.id)) { c.items.push(item); have.add(item.id); }
         c.items.sort((a, b) => a.id - b.id);
@@ -5904,6 +5958,9 @@ EMBEDDED_PAGE = r'''<!doctype html>
         .map((pair) => [Number(pair[0]), Number(pair[1]) || 0]));
       if (c.seen === null || c.seen > c.last) { c.seen = c.last; remember("x_chat_seen", String(c.last)); }   // (first time: none counted)
       prune();
+      if (c.reply && !c.items.some((item) => item.id === c.reply.id)) c.reply = null;
+      if (infoFor && !c.items.some((item) => item.id === infoFor)) closeInfo();      // (its message went meanwhile)
+      if (askFor && !askBusy && !c.items.some((item) => item.id === askFor.id)) closeAsk();
       paintOn();
     }
     function settle(item) {                              // one of mine that arrived: its copy waiting here goes
@@ -6399,11 +6456,14 @@ EMBEDDED_PAGE = r'''<!doctype html>
       const id = Number(button.dataset.more);
       if (menuFor === id) { closeMenu(true); return; }
       closeMenu(false);
-      if (!c.items.some((row) => row.id === id)) return;
+      const item = c.items.find((row) => row.id === id);
+      if (!item) return;
       menuFor = id;
       menuButton = button;
       button.setAttribute("aria-expanded", "true");
       menu.querySelector('[data-do="reply"]').hidden = form.hidden;
+      menu.querySelector('[data-do="info"]').hidden = !item.mine;
+      menu.querySelector('[data-do="del-all"]').hidden = !item.mine;
       menu.hidden = false;
       const area = menu.parentElement.getBoundingClientRect(), spot = button.getBoundingClientRect();
       const width = menu.offsetWidth, height = menu.offsetHeight;
@@ -6425,6 +6485,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       if (!item) return;
       if (act === "info") openInfo(id, true);
       else if (act === "reply") startReply(id);
+      else if (act === "del-me" || act === "del-all") openAsk(id, act === "del-all", true);
       else say(await copyText(item.text) ? "نُسخ النص." : "تعذّر النسخ. اضغط على النص مطولًا لتحديده.");
     });
     menu.addEventListener("keydown", (event) => {
@@ -6525,6 +6586,88 @@ EMBEDDED_PAGE = r'''<!doctype html>
     byId("chat-info-x").addEventListener("click", closeInfo);
     info.addEventListener("click", (event) => { if (event.target === info) closeInfo(); });
 
+    // ---- «حذف لدي» / «حذف لدى الجميع»: asked first (a step in the history: the phone's back closes it). The message
+    // goes from here once the server has done it; for everyone, the others' apps are told with their next ask.
+    let askFor = null, askBusy = false;
+    const askWord = (all) => all ? "حذف لدى الجميع" : "حذف لدي";
+    function openAsk(id, all, push) {
+      const item = c.items.find((row) => row.id === id);
+      if (!item || (all && !item.mine)) return false;
+      closeMenu(false);
+      askFor = {id, all};
+      askBusy = false;
+      askTitle.textContent = all ? "حذف الرسالة لدى الجميع؟" : "حذف الرسالة لديك؟";
+      askMsg.dir = direction(item.text);
+      askMsg.textContent = item.text;
+      askText.textContent = all ? "تختفي من الدردشة عند جميع المستخدمين، ولا يمكن التراجع عن ذلك."
+                                : "تختفي من الدردشة عندك فقط، ويبقى الآخرون يرونها.";
+      askYes.textContent = askWord(all);
+      askYes.disabled = askNo.disabled = false;
+      askError.hidden = true;
+      ask.hidden = false;
+      for (const part of sheet.children) if (part !== ask) part.inert = true;
+      if (push) { try { history.pushState({ggChat: 1, ggChatAsk: id, ggChatAll: all ? 1 : 0}, ""); } catch (_) {} }
+      setTimeout(() => { try { askNo.focus({preventScroll: true}); } catch (_) {} }, 30);
+      return true;
+    }
+    function hideAsk() {
+      if (!askFor) return;
+      const id = askFor.id;
+      askFor = null;
+      askBusy = false;
+      ask.hidden = true;
+      for (const part of sheet.children) part.inert = false;
+      const back = list.querySelector('.cm-more[data-more="' + id + '"]');
+      if (c.open) { try { (back || sheet).focus({preventScroll: true}); } catch (_) {} }
+    }
+    function closeAsk() {
+      if (!askFor) return;
+      if (history.state && history.state.ggChatAsk) history.back();      // (its step in the history goes: popstate hides it)
+      else hideAsk();
+    }
+    async function confirmAsk() {
+      if (!askFor || askBusy) return;
+      const {id, all} = askFor;
+      askBusy = true;
+      askYes.disabled = askNo.disabled = true;
+      askYes.textContent = "جارٍ الحذف…";
+      askError.hidden = true;
+      let data = null;
+      try {
+        const response = await fetchWithTimeout(apiRoot + "/chat-delete", {
+          method: "POST",
+          headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf},
+          body: JSON.stringify({csrf_token: csrf, id, all}),
+        }, 20000);
+        data = await response.json().catch(() => null);
+      } catch (_) {}
+      const still = !!askFor && askFor.id === id;       // (not closed meanwhile, by the phone's back)
+      if (still) {
+        askBusy = false;
+        askYes.disabled = askNo.disabled = false;
+        askYes.textContent = askWord(all);
+      }
+      if (data && data.success) {
+        forget(id, all);
+        if (still) closeAsk();
+        say(all ? "حُذفت الرسالة لدى الجميع." : "حُذفت الرسالة لديك.");
+      } else if (still) {
+        askError.textContent = (data && data.message) || "تعذّر الحذف. تأكد من الاتصال ثم أعد المحاولة.";
+        askError.hidden = false;
+      }
+    }
+    function forget(id, all) {                           // (gone from here at once; for everyone, the replies to it say so)
+      c.hidden.add(id);
+      c.items = c.items.filter((item) => item.id !== id);
+      if (all) for (const row of c.items.concat(c.pending)) if (row.re && row.re.id === id) row.re = {id, gone: true};
+      if (c.reply && c.reply.id === id) c.reply = null;
+      c.counts.delete(id);
+      paint(false);
+    }
+    askNo.addEventListener("click", () => { if (!askBusy) closeAsk(); });
+    askYes.addEventListener("click", confirmAsk);
+    ask.addEventListener("click", (event) => { if (event.target === ask && !askBusy) closeAsk(); });
+
     // ---- writing
     function paintComposer() {
       const length = input.value.length;
@@ -6615,6 +6758,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       if (!c.open) return;
       closeMenu(false);
       hideInfo();
+      hideAsk();
       c.open = false;
       markSeen();
       c.divider = null;
@@ -6630,7 +6774,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     }
     function close() {
       const state = history.state || {};
-      if (state.ggChat) history.go(state.ggChatInfo ? -2 : -1);       // (its steps in the history go: popstate hides it)
+      if (state.ggChat) history.go(state.ggChatInfo || state.ggChatAsk ? -2 : -1);       // (its steps in the history go: popstate hides it)
       else hide();
     }
     fab.addEventListener("click", () => show(true));
@@ -6642,11 +6786,14 @@ EMBEDDED_PAGE = r'''<!doctype html>
       show(false);
       if (!state.ggChatInfo) hideInfo();
       else if (infoFor !== state.ggChatInfo) openInfo(Number(state.ggChatInfo), false);
+      if (!state.ggChatAsk) hideAsk();
+      else if (!askFor || askFor.id !== state.ggChatAsk) openAsk(Number(state.ggChatAsk), !!state.ggChatAll, false);
     });
     window.addEventListener("keydown", (event) => {
       if (event.key !== "Escape" || !c.open) return;
       event.preventDefault();
       if (menuFor) closeMenu(true);
+      else if (askFor) { if (!askBusy) closeAsk(); }
       else if (infoFor) closeInfo();
       else if (c.reply && document.activeElement === input) { c.reply = null; paintReply(); }
       else close();
@@ -6656,7 +6803,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     paintComposer();
     setTimeout(poll, 1200);
     if (history.state && history.state.ggChat) {        // (the page was loaded again while it was open)
-      if (history.state.ggChatInfo) { try { history.replaceState({ggChat: 1}, ""); } catch (_) {} }
+      if (history.state.ggChatInfo || history.state.ggChatAsk) { try { history.replaceState({ggChat: 1}, ""); } catch (_) {} }
       show(false);
     }
     return () => { poll(); };
@@ -17497,6 +17644,7 @@ def clean_chat(answer: dict) -> dict:
     me = answer.get("me") if isinstance(answer.get("me"), dict) else {}
     rows = answer.get("items") if isinstance(answer.get("items"), list) else []
     gone = answer.get("gone") if isinstance(answer.get("gone"), list) else []
+    hid = answer.get("hid") if isinstance(answer.get("hid"), list) else []
     counts = answer.get("seen") if isinstance(answer.get("seen"), list) else []
     seen = []                                       # (how many others have seen each of this user's messages)
     for pair in counts[:400]:
@@ -17510,6 +17658,7 @@ def clean_chat(answer: dict) -> dict:
         "last": max(0, _chat_int(answer.get("last"))),
         "items": [item for item in map(clean_chat_item, rows[-400:]) if item],
         "gone": [number for number in (_chat_int(value) for value in gone[:5000]) if number > 0],
+        "hid": [number for number in (_chat_int(value) for value in hid[:2000]) if number > 0],      # («حذف لدي»)
         "fresh": answer.get("fresh") is True,
         "keep": min(7 * 86400, max(3600, _chat_int(answer.get("keep"), 86400))),
         "me": {"name": _chat_name(me.get("name")), "muted": me.get("muted") is True, "account": me.get("account") is True},
@@ -17607,6 +17756,30 @@ def chat_name_endpoint(access_path: str):
     except RuntimeError:
         return jsonify(success=False, message="تعذّر حفظ الاسم. تأكد من الإنترنت ثم أعد المحاولة.")
     return jsonify(success=True, name=_chat_name(answer.get("name")) or name)
+
+
+@app.post("/<access_path>/chat-delete")
+def chat_delete_endpoint(access_path: str):
+    """«حذف لدي» (all false) or «حذف لدى الجميع» (all true, one's own message only)."""
+    if not hmac.compare_digest(access_path, ACCESS_PATH):
+        abort(404)
+    data = _chat_body()
+    if data is None:
+        return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
+    item_id = _chat_int(data.get("id"))
+    everyone = data.get("all") is True
+    token = _chat_token()
+    if not token or item_id <= 0:
+        return jsonify(success=False, message="الحذف غير متاح الآن.")
+    try:
+        _control_request("chat-delete", {"token": token, "id": item_id, "all": everyone}, seconds=15)
+    except _ControlNoRoute:                         # (a control server from before «حذف»)
+        return jsonify(success=False, message="الحذف غير متاح الآن.")
+    except _ControlRefused as exc:
+        return jsonify(success=False, message=str(exc) or "تعذّر الحذف. أعد المحاولة.")
+    except RuntimeError:
+        return jsonify(success=False, message="تعذّر الحذف. تأكد من الإنترنت ثم أعد المحاولة.")
+    return jsonify(success=True, id=item_id, all=everyone)
 
 
 @app.get("/<access_path>/chat-info")

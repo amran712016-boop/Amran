@@ -2530,6 +2530,8 @@ def notice_rows(codes: list) -> list:
 # «الدردشة»: رسائل بين مستخدمي التطبيق كلهم، كل رسالة باسم كاتبها (اسم حسابه، أو اسم يختاره مرة واحدة من دخل
 # برمز)، وتُحذف بعد ٢٤ ساعة. المالك من اللوحة يوقفها ويشغّلها، ويحذف رسالة أو كل الرسائل، ويمنع مستخدمًا من الكتابة،
 # ويكتب فيها باسم «الإدارة». تبقى في الذاكرة وتُحفظ في chat.json مع كل تغيير.
+# الرد على رسالة يحفظ معه اسم صاحبها وبداية نصها. ولكل مستخدم أثر قراءة (إلى أي رسالة وصل ومتى)، يُعرف منه من
+# شاهد كل رسالة ومتى: يراه كاتب الرسالة وحده في «معلومات الرسالة»، والمالك في اللوحة.
 CHAT_KEEP = 24 * 3600              # each message lives this long
 CHAT_MAX = 2000                    # at most this many in those 24 hours (the oldest go first)
 CHAT_TEXT_MAX = 500
@@ -2538,11 +2540,15 @@ CHAT_FIRST = 150                   # an app with nothing yet gets the newest thi
 CHAT_GAP = 2                       # seconds between two messages of one user
 CHAT_BURST = (20, 300)             # and at most 20 in 5 minutes
 CHAT_REPEAT = 120                  # the same text again within this many seconds is refused
+CHAT_QUOTE = 160                   # what a reply keeps of the message it answers (characters)
+CHAT_TRAIL = 400                   # each reader's steps through the messages, at most (the oldest go first)
+CHAT_LAZY = 20                     # read marks are written with the next save, or at most this many seconds later
 CHAT_ADMIN = "الإدارة"
 CHAT_RESERVED = {"الإدارة", "الادارة", "إدارة", "ادارة", "الإداره", "الاداره", "المشرف", "مشرف", "الدعم", "النظام",
                  "admin", "administrator", "moderator", "mod", "support", "system", "owner"}
 CHAT_LOCK = threading.Lock()       # (never held together with LOCK: each is let go before the other is taken)
 _chat_state: dict | None = None
+_chat_flush = {"dirty": False, "at": 0.0}     # (read marks not yet in chat.json; when it was last written)
 _chat_times: dict[str, list] = {}
 _chat_people: tuple = (None, {})   # (codes.json's stamp, who may write by user id): not read again for each request
 _CHAT_BIDI = re.compile("[‪-‮⁦-⁩]")      # (direction overrides: text that reads other than it is)
@@ -2561,16 +2567,39 @@ def _chat() -> dict:
         data = read_private_json(CHAT_PATH) or {}
         items = [item for item in (data.get("items") or []) if isinstance(item, dict) and isinstance(item.get("id"), int)]
         gone = [item for item in (data.get("gone") or []) if isinstance(item, list) and len(item) == 2]
-        muted, names = data.get("muted"), data.get("names")
+        muted, names, reads = data.get("muted"), data.get("names"), data.get("reads")
+        trails = {}
+        for uid, trail in (reads.items() if isinstance(reads, dict) else ()):
+            steps = []
+            for step in sorted([step[0], step[1]] for step in (trail if isinstance(trail, list) else [])
+                               if isinstance(step, list) and len(step) == 2 and all(type(value) is int for value in step)):
+                if not steps or step[0] > steps[-1][0]:          # (each further than the one before: bisect needs it)
+                    steps.append(step)
+            if steps:
+                trails[str(uid)] = steps[-CHAT_TRAIL:]
         _chat_state = {"on": data.get("on") is not False, "seq": int(data.get("seq") or 0), "items": items, "gone": gone,
                        "muted": dict(muted) if isinstance(muted, dict) else {},
-                       "names": dict(names) if isinstance(names, dict) else {}}
+                       "names": dict(names) if isinstance(names, dict) else {}, "reads": trails}
     return _chat_state
 
 
 def _chat_save() -> None:
     """(Under CHAT_LOCK.)"""
     write_private_json(CHAT_PATH, {"version": 1, **_chat()})
+    _chat_flush.update(dirty=False, at=time.monotonic())
+
+
+def _chat_lazy() -> None:
+    """(Under CHAT_LOCK.) Read marks go to the file with the next save, or once CHAT_LAZY seconds have passed."""
+    if _chat_flush["dirty"] and time.monotonic() - _chat_flush["at"] >= CHAT_LAZY:
+        _chat_save()
+
+
+def chat_flush() -> None:
+    """The read marks not written yet (before a restart)."""
+    with CHAT_LOCK:
+        if _chat_state is not None and _chat_flush["dirty"]:
+            _chat_save()
 
 
 def _chat_prune(data: dict, now: int) -> bool:
@@ -2580,7 +2609,83 @@ def _chat_prune(data: dict, now: int) -> bool:
     gone = [item for item in data["gone"] if int(item[1] or 0) > edge]
     changed = len(items) != len(data["items"]) or len(gone) != len(data["gone"])
     data["items"], data["gone"] = items, gone
+    if changed:                                    # (the readers' steps through messages that are no more)
+        oldest = items[0]["id"] if items else data["seq"] + 1
+        for uid in list(data["reads"]):
+            trail = [step for step in data["reads"][uid] if step[0] >= oldest]
+            if trail:
+                data["reads"][uid] = trail
+            else:
+                del data["reads"][uid]
     return changed
+
+
+def _chat_read(data: dict, uid: str, seen, now: int) -> bool:
+    """(Under CHAT_LOCK.) This user has seen the chat up to message `seen`, now. Each user keeps a trail of such
+    steps, [id, when], one for each time it read further: a message was seen at the first step at or past it.
+    True when the trail grew."""
+    if isinstance(seen, bool):
+        return False
+    try:
+        seen = min(int(seen or 0), data["seq"])
+    except (TypeError, ValueError):
+        return False
+    trail = data["reads"].get(uid) or []
+    if seen <= 0 or (trail and seen <= trail[-1][0]):
+        return False
+    data["reads"][uid] = (trail + [[seen, now]])[-CHAT_TRAIL:]
+    return True
+
+
+def chat_trails(data: dict, people: dict) -> list:
+    """(Under CHAT_LOCK.) Each reader still there, with its trail apart: [(user id, [ids], [whens])]."""
+    return [(uid, [step[0] for step in trail], [step[1] for step in trail])
+            for uid, trail in data["reads"].items() if uid in people and trail]
+
+
+def chat_readers(item: dict, trails: list) -> list:
+    """Who has seen a message (not its writer) and when, the latest first: [(user id, when)]."""
+    out = []
+    for uid, ids, whens in trails:
+        if uid != item.get("uid") and ids[-1] >= item["id"]:
+            out.append((uid, max(whens[bisect.bisect_left(ids, item["id"])], int(item.get("at") or 0))))
+    out.sort(key=lambda pair: -pair[1])
+    return out
+
+
+def chat_seen_counts(data: dict, me: str, people: dict) -> list:
+    """(Under CHAT_LOCK.) For this user's own messages (the newest 200): how many others have seen each,
+    [[id, count]] for those seen at all."""
+    mine = [item["id"] for item in data["items"] if item.get("uid") == me][-200:]
+    if not mine:
+        return []
+    marks = sorted(trail[-1][0] for uid, trail in data["reads"].items() if uid != me and uid in people)
+    out = []
+    for item_id in mine:
+        count = len(marks) - bisect.bisect_left(marks, item_id)
+        if count:
+            out.append([item_id, count])
+    return out
+
+
+def chat_quote(data: dict, quoted) -> dict | None:
+    """(Under CHAT_LOCK.) What a reply keeps of the message it answers: whose it is, its name and the start of its
+    text. It stays when that message is gone after 24 hours; when the owner deletes that message, only that it is
+    gone stays (and when the reply was written after it went)."""
+    if isinstance(quoted, bool):
+        return None
+    try:
+        quoted = int(quoted or 0)
+    except (TypeError, ValueError):
+        return None
+    if quoted <= 0 or quoted > data["seq"]:
+        return None
+    item = next((row for row in data["items"] if row["id"] == quoted), None)
+    if not item:
+        return {"id": quoted, "gone": True}
+    text = " ".join(str(item.get("text") or "").split())
+    return {"id": quoted, "uid": str(item.get("uid") or ""), "name": str(item.get("name") or ""),
+            "text": text[:CHAT_QUOTE] + ("…" if len(text) > CHAT_QUOTE else ""), "admin": bool(item.get("admin"))}
 
 
 def _chat_add(data: dict, item: dict) -> dict:
@@ -2662,9 +2767,16 @@ def chat_name_taken(name: str, but: str = "") -> bool:
 
 
 def chat_public(item: dict, me: str) -> dict:
-    """A message as an app gets it: no user id, only whether it is this app's own."""
-    return {"id": item["id"], "at": int(item.get("at") or 0), "name": str(item.get("name") or ""),
-            "text": str(item.get("text") or ""), "mine": bool(me) and item.get("uid") == me, "admin": bool(item.get("admin"))}
+    """A message as an app gets it: no user id, only whether it is this app's own (and, for a reply, the message it
+    answers: whether that one is this app's own, or that it is gone)."""
+    out = {"id": item["id"], "at": int(item.get("at") or 0), "name": str(item.get("name") or ""),
+           "text": str(item.get("text") or ""), "mine": bool(me) and item.get("uid") == me, "admin": bool(item.get("admin"))}
+    quote = item.get("re")
+    if isinstance(quote, dict) and type(quote.get("id")) is int:
+        out["re"] = ({"id": quote["id"], "gone": True} if quote.get("gone") else
+                     {"id": quote["id"], "name": str(quote.get("name") or ""), "text": str(quote.get("text") or ""),
+                      "mine": bool(me) and quote.get("uid") == me, "admin": bool(quote.get("admin"))})
+    return out
 
 
 def chat_ago(seconds: int) -> str:
@@ -2675,18 +2787,24 @@ def chat_panel(codes: list) -> dict:
     """The owner's «الدردشة» tab: the messages, newest first, each with whom the owner knows it as; and the muted."""
     labels = {row.get("id"): (row.get("label") or row.get("code") or "") for row in codes}
     users = {row.get("id"): str((row.get("account") or {}).get("user") or "") for row in codes}
+    people = {row.get("id"): True for row in codes if row.get("id")}
     now = int(time.time())
     with CHAT_LOCK:
         data = _chat()
         if _chat_prune(data, now):
             _chat_save()
         items, muted, names, on = list(data["items"]), dict(data["muted"]), dict(data["names"]), data["on"]
+        trails = chat_trails(data, people)
     rows = []
     for item in reversed(items):
         uid = str(item.get("uid") or "")
+        seen = [users.get(reader) or names.get(reader) or labels.get(reader) or "بدون اسم" for reader, _ in chat_readers(item, trails)]
+        quote = item.get("re") if isinstance(item.get("re"), dict) else None
         rows.append({"id": item["id"], "name": item.get("name") or "", "text": item.get("text") or "",
                      "admin": bool(item.get("admin")), "uid": uid, "muted": uid in muted, "chosen": uid in names,
-                     "who": (labels.get(uid) or "مستخدم محذوف") if uid else "", "ago": chat_ago(now - int(item.get("at") or 0))})
+                     "who": (labels.get(uid) or "مستخدم محذوف") if uid else "", "ago": chat_ago(now - int(item.get("at") or 0)),
+                     "seen": seen, "re": ({"gone": True} if quote.get("gone") else
+                                          {"name": str(quote.get("name") or ""), "text": str(quote.get("text") or "")}) if quote else None})
     quiet = [{"uid": uid, "name": users.get(uid) or names.get(uid) or "", "who": labels.get(uid) or "مستخدم محذوف"}
              for uid in muted]
     return {"on": on, "msgs": rows, "muted": quiet, "count": len(items),       # ("msgs": a dict's "items" is its method in the page)
@@ -3741,6 +3859,10 @@ input[type=file].fs{height:auto;padding:10px 12px;width:100%;margin-bottom:4px}
 .cl li.ad{background:var(--prisoft);border-color:transparent}.cl .nh{flex-wrap:wrap}.cl .nh b{font-size:14px}
 .cs{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:13px;color:var(--mut)}.cs b{color:var(--ink);font-size:15px}
 .nx{margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere}.nr{font-size:12.5px;margin-top:4px}
+.cq{margin-top:6px;padding:4px 10px;border-inline-start:3px solid var(--pri);border-radius:6px;background:var(--card);font-size:12.5px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cq b{color:var(--ink);font-weight:600}
+.cv{margin-top:6px;font-size:12.5px;color:var(--mut)}.cv summary{display:inline-flex;align-items:center;gap:5px;min-height:28px;cursor:pointer;list-style:none}
+.cv summary::-webkit-details-marker{display:none}.cv summary .i{width:15px;height:15px}.cv p{margin-top:2px;line-height:1.8;color:var(--ink)}
 .g2{display:grid;gap:12px;margin-top:12px}.g2 .card{margin:0}
 .ph{display:flex;gap:12px;align-items:center}
 .b{display:inline-flex;gap:6px;align-items:center;font-size:12.5px;font-weight:600}
@@ -4090,7 +4212,9 @@ if(j.ok){show(j.comment,false,'\u2066'+j.chars+' / '+j.limit+'\u2069 حرف',j.t
 {% if chat.msgs %}<ul class="nl cl">{% for m in chat.msgs %}<li{{ ' class=ad' if m.admin else '' }}>
 <div class="nh"><b><bdi>{{m.name}}</bdi></b>{% if m.admin %}<span class="nb">رسالتك</span>{% elif m.who and m.who|lower != m.name|lower %}<span class="mut"><bdi>{{m.who}}</bdi></span>{% endif %}{% if m.muted %}<span class="nb k-urgent">ممنوع</span>{% endif %}<span class="mut">{{m.ago}}</span>
 <form method="post" action="/{{admin}}/chat/delete" data-title="حذف الرسالة؟" data-confirm="تُحذف من الدردشة عند الجميع." data-yes="حذف" data-kind="danger" data-toast="تم حذف الرسالة"><input type="hidden" name="id" value="{{m.id}}"><button class="ib" aria-label="حذف الرسالة">{{ic('trash')}}</button></form></div>
+{% if m.re %}<p class="cq">{% if m.re.gone %}ردًّا على رسالة محذوفة{% else %}ردًّا على <b><bdi>{{m.re.name}}</bdi></b>: <bdi>{{m.re.text}}</bdi>{% endif %}</p>{% endif %}
 <p class="nx" dir="auto">{{m.text}}</p>
+{% if m.seen %}<details class="cv"><summary>{{ic('eye')}}شاهدها {{m.seen|length}}</summary><p>{% for n in m.seen[:60] %}<bdi>{{n}}</bdi>{% if not loop.last %}، {% endif %}{% endfor %}{% if m.seen|length > 60 %} و{{m.seen|length - 60}} غيرهم{% endif %}</p></details>{% endif %}
 {% if m.uid %}<div class="ma" style="margin-top:8px">{% if m.muted %}<form method="post" action="/{{admin}}/chat/mute" data-toast="أُلغي المنع"><input type="hidden" name="uid" value="{{m.uid}}"><input type="hidden" name="on" value="0"><button class="btn ghost sm">إلغاء المنع</button></form>
 {% else %}<form method="post" action="/{{admin}}/chat/mute" data-title="منع «{{m.name}}» من الكتابة؟" data-confirm="لن يستطيع الكتابة في الدردشة حتى تلغي المنع، وتُحذف رسائله منها الآن." data-yes="منع" data-kind="danger" data-toast="تم المنع"><input type="hidden" name="uid" value="{{m.uid}}"><input type="hidden" name="on" value="1"><input type="hidden" name="wipe" value="1"><button class="btn ghost sm">منع من الكتابة</button></form>{% endif %}
 {% if m.chosen %}<form method="post" action="/{{admin}}/chat/rename" data-title="تغيير اسم «{{m.name}}»؟" data-confirm="يُطلب منه اختيار اسم جديد قبل أن يكتب مرة أخرى. رسائله السابقة تبقى باسمها القديم." data-yes="تغيير" data-toast="سيختار اسمًا جديدًا"><input type="hidden" name="uid" value="{{m.uid}}"><button class="btn ghost sm">تغيير اسمه</button></form>{% endif %}</div>{% endif %}
@@ -4889,6 +5013,10 @@ def restart_server_soon(why: str) -> None:
         time.sleep(1.5)
         try:
             analytics_flush()                        # («التحليلات»: what is counted, written before the restart)
+        except Exception:
+            pass
+        try:
+            chat_flush()                             # («الدردشة»: who has read how far)
         except Exception:
             pass
         print(why, flush=True)
@@ -6054,14 +6182,20 @@ def chat_owner_send():
 
 
 def _chat_drop(data: dict, pick) -> None:
-    """(Under CHAT_LOCK.) The messages picked go, and the apps are told so on their next request."""
+    """(Under CHAT_LOCK.) The messages picked go, and the apps are told so on their next request. A reply to one
+    of them keeps only that it answered a message that is gone (not its words)."""
     now = int(time.time())
-    kept = []
+    kept, dropped = [], set()
     for item in data["items"]:
         if pick(item):
             data["gone"].append([item["id"], now])
+            dropped.add(item["id"])
         else:
             kept.append(item)
+    for item in kept:
+        quote = item.get("re")
+        if isinstance(quote, dict) and quote.get("id") in dropped:
+            item["re"] = {"id": quote["id"], "gone": True}
     data["items"] = kept
 
 
@@ -7396,7 +7530,8 @@ def api_notices():
 def api_chat():
     """«الدردشة» for an app: the messages after the last one it has (the newest CHAT_FIRST the first time, or when it
     is far behind: then "fresh", and it starts again from these), the ones the owner deleted, and this user's place
-    (its name, whether it may write). When the owner stopped the chat: on=false only."""
+    (its name, whether it may write), and how many others have seen each of its own messages. The app says how far
+    it has read («seen»). When the owner stopped the chat: on=false only."""
     body = request.get_json(silent=True) or {}
     who = chat_who(body.get("token"))
     if not who:
@@ -7405,6 +7540,7 @@ def api_chat():
         after = max(0, int(body.get("after") or 0))
     except (TypeError, ValueError):
         after = 0
+    people = chat_people()
     now = int(time.time())
     with CHAT_LOCK:
         data = _chat()
@@ -7414,13 +7550,17 @@ def api_chat():
             return api_ok(on=False, now=now)
         if after > data["seq"]:                 # (the chat was started again: what the app holds is not ours)
             after = 0
+        if _chat_read(data, who["id"], body.get("seen"), now):
+            _chat_flush["dirty"] = True
+        _chat_lazy()
         new = [item for item in data["items"] if item["id"] > after]
         fresh = after == 0 or len(new) > CHAT_FIRST
         items = [chat_public(item, who["id"]) for item in new[-CHAT_FIRST:]]
         gone = [item[0] for item in data["gone"] if item[0] <= after] if not fresh else []
         me = {"name": chat_name(who, data), "muted": who["id"] in data["muted"], "account": bool(who["user"])}
         last = data["seq"]
-    return api_ok(on=True, now=now, last=last, items=items, gone=gone, fresh=fresh, me=me, keep=CHAT_KEEP)
+        seen = chat_seen_counts(data, who["id"], people)
+    return api_ok(on=True, now=now, last=last, items=items, gone=gone, fresh=fresh, me=me, keep=CHAT_KEEP, seen=seen)
 
 
 @app.post(f"/{API}/chat-send")
@@ -7449,13 +7589,55 @@ def api_chat_send():
             return api_err("أرسلت رسالة للتو. انتظر لحظة ثم أرسل.")
         if len(times) >= CHAT_BURST[0]:
             return api_err("رسائل كثيرة في وقت قصير. انتظر قليلًا ثم أكمل.")
+        quote = chat_quote(data, body.get("re"))          # (a reply: the message it answers)
         mine = next((item for item in reversed(data["items"]) if item.get("uid") == who["id"]), None)
-        if mine and mine.get("text") == text and now - int(mine.get("at") or 0) < CHAT_REPEAT:
+        if (mine and mine.get("text") == text and now - int(mine.get("at") or 0) < CHAT_REPEAT
+                and (mine.get("re") or {}).get("id") == (quote or {}).get("id")):
             return api_err("أرسلت هذه الرسالة نفسها للتو.")
         _chat_times[who["id"]] = times + [now]
-        item = _chat_add(data, {"at": int(now), "uid": who["id"], "name": name, "text": text})
+        entry = {"at": int(now), "uid": who["id"], "name": name, "text": text}
+        if quote:
+            entry["re"] = quote
+        item = _chat_add(data, entry)
         last = data["seq"]
     return api_ok(item=chat_public(item, who["id"]), last=last, now=int(now))
+
+
+@app.post(f"/{API}/chat-info")
+def api_chat_info():
+    """«معلومات الرسالة»: who has seen one of this user's own messages, and when, by the names everyone sees in the
+    chat (those who have none yet are only counted)."""
+    body = request.get_json(silent=True) or {}
+    who = chat_who(body.get("token"))
+    if not who:
+        return api_err("انتهت صلاحية الدخول أو أوقِف الرمز أو نُقل لجهاز آخر. أعد إدخال الرمز.", 200)
+    try:
+        item_id = 0 if isinstance(body.get("id"), bool) else int(body.get("id") or 0)
+    except (TypeError, ValueError):
+        item_id = 0
+    people = chat_people()
+    now = int(time.time())
+    with CHAT_LOCK:
+        data = _chat()
+        if _chat_prune(data, now):
+            _chat_save()
+        if not data["on"]:
+            return api_err("الدردشة متوقفة الآن.")
+        item = next((row for row in data["items"] if row["id"] == item_id), None)
+        if not item:
+            return api_err("لم تعد هذه الرسالة موجودة.")
+        if item.get("uid") != who["id"]:
+            return api_err("تظهر معلومات رسائلك أنت فقط.")
+        readers = chat_readers(item, chat_trails(data, people))
+        names = dict(data["names"])
+    seen, nameless = [], 0
+    for uid, at in readers:
+        name = people[uid]["user"] or str(names.get(uid) or "")
+        if name:
+            seen.append({"name": name, "at": at})
+        else:
+            nameless += 1
+    return api_ok(id=item_id, at=int(item.get("at") or 0), now=now, seen=seen[:300], more=max(0, len(seen) - 300), nameless=nameless)
 
 
 @app.post(f"/{API}/chat-name")

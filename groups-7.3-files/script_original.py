@@ -288,6 +288,11 @@ EMBEDDED_PAGE = r'''<!doctype html>
       --ic-back: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14M13 6l6 6-6 6'/%3E%3C/svg%3E");
       --ic-chats: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z'/%3E%3Cpath d='M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1'/%3E%3C/svg%3E");
       --ic-clock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E");
+      --ic-reply: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 17 4 12l5-5'/%3E%3Cpath d='M20 18v-2a4 4 0 0 0-4-4H4'/%3E%3C/svg%3E");
+      --ic-dots: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='5' r='2' fill='%23000'/%3E%3Ccircle cx='12' cy='12' r='2' fill='%23000'/%3E%3Ccircle cx='12' cy='19' r='2' fill='%23000'/%3E%3C/svg%3E");
+      --ic-eye: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E");
+      --ic-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9.5'/%3E%3Cpath d='M12 16.5V11.5M12 7.8h.01'/%3E%3C/svg%3E");
+      --ic-checks: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M17 6.5 6.8 16.7 2 12'/%3E%3Cpath d='m22 9.5-7.2 7.2-1.6-1.6'/%3E%3C/svg%3E");
     }
 
     /* the page in an ordinary browser (the app itself is always light) */
@@ -393,6 +398,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .i-terminal { --m: var(--ic-terminal); } .i-hash { --m: var(--ic-hash); }
     .i-trash { --m: var(--ic-trash); } .i-back { --m: var(--ic-back); }
     .i-chats { --m: var(--ic-chats); } .i-clock { --m: var(--ic-clock); } .i-wifi-off { --m: var(--ic-wifi-off); }
+    .i-reply { --m: var(--ic-reply); transform: scaleX(-1); } .i-dots { --m: var(--ic-dots); } .i-eye { --m: var(--ic-eye); }
+    .i-info { --m: var(--ic-info); } .i-checks { --m: var(--ic-checks); }
 
     /* ------------------------------------------------------------------ hero */
     .mast {
@@ -1738,11 +1745,11 @@ EMBEDDED_PAGE = r'''<!doctype html>
       position: relative; flex: 1; min-width: 0;
       display: flex; flex-direction: column;
       padding: 10px 10px 12px;
-      overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none;
+      overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none;
     }
     .chat-list:focus-visible { outline-offset: -2px; }
     .chat-list > :first-child { margin-top: auto; }          /* (a few messages sit at the bottom, by the box) */
-    .cm { display: flex; align-items: flex-start; gap: 6px; margin-top: 2px; }
+    .cm { position: relative; display: flex; align-items: flex-start; gap: 6px; margin-top: 2px; touch-action: pan-y; }   /* (across: the page's swipe) */
     .cm.first { margin-top: 9px; }
     .cm.mine { justify-content: flex-end; }
     .cm-av {
@@ -1787,6 +1794,130 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .cm-fail { display: grid; justify-items: end; margin-top: 3px; font-size: 11.5px; line-height: 1.6; text-align: end; color: var(--bad); }
     .cm-acts { display: flex; gap: 16px; }
     .cm-fail button { padding: 3px 0; border: 0; background: none; font-size: 12px; font-weight: 600; color: var(--brand); }
+
+    /* a reply: the message it answers, at the top of the bubble (a tap goes to it) */
+    .cm-q {
+      display: block; width: 100%; margin: 2px 0 5px; padding: 4px 10px 5px;
+      border: 0; border-inline-start: 3px solid var(--qc, #2f5bea); border-radius: 9px;
+      background: var(--surface-3); color: var(--text-2);
+      font: inherit; text-align: start; cursor: pointer;
+    }
+    .cm-q b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 600; line-height: 1.5; color: var(--qc, #2f5bea); }
+    .cm-q span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 12px; line-height: 1.55; }
+    .cm-q.gone { display: flex; align-items: center; gap: 6px; cursor: default; color: var(--text-3); }
+    .cm-q.gone .i { flex: none; width: 13px; height: 13px; }
+    .cm.mine .cm-q { border-inline-start-color: rgba(255, 255, 255, 0.85); background: rgba(255, 255, 255, 0.16); color: rgba(255, 255, 255, 0.88); }
+    .cm.mine .cm-q b { color: #fff; }
+    .cm.admin .cm-q { background: rgba(181, 71, 8, 0.08); }
+    .qh0 { --qc: #175cd3; } .qh1 { --qc: #3538cd; } .qh2 { --qc: #6927da; } .qh3 { --qc: #c11574; }
+    .qh4 { --qc: #c01048; } .qh5 { --qc: #c4320a; } .qh6 { --qc: #067647; } .qh7 { --qc: #107569; }
+    .qha { --qc: #b54708; } .qhm { --qc: #2f5bea; }
+    .cm.flash .cm-b { animation: cm-flash 1.6s ease-out; }
+    @keyframes cm-flash { 0%, 35% { box-shadow: 0 0 0 3px rgba(47, 91, 234, 0.45); } 100% { box-shadow: var(--sh-1); } }
+
+    /* the swipe to the left that starts a reply: the row follows the finger, and the arrow shows at its side */
+    .chat-list.swiping { -webkit-user-select: none; user-select: none; }
+    .cm.is-back { transition: transform 0.2s var(--ease); }
+    .cm-ri {
+      position: absolute; top: 50%; right: -38px;
+      display: grid; place-items: center; width: 28px; height: 28px; margin-top: -14px;
+      border-radius: 50%; background: var(--surface-3); color: var(--text-2);
+      opacity: var(--pull, 0); transform: scale(calc(0.55 + 0.45 * var(--pull, 0)));
+      transition: background-color 0.15s, color 0.15s; pointer-events: none;
+    }
+    .cm-ri .i { width: 15px; height: 15px; }
+    .cm.is-armed .cm-ri { background: #2f5bea; color: #fff; }
+
+    /* the three dots by one's own message: «معلومات الرسالة», «رد», «نسخ النص» */
+    .cm-more {
+      flex: none; align-self: center; display: grid; place-items: center;
+      width: 28px; height: 32px; padding: 0; border: 0; border-radius: 9px;
+      background: none; color: var(--text-3); -webkit-tap-highlight-color: transparent;
+    }
+    .cm-more .i { width: 17px; height: 17px; }
+    .cm-more:active, .cm-more[aria-expanded="true"] { background: var(--surface-3); color: var(--text-2); }
+    .cm.mine .cm-m .i.seen { color: #a5f0ff; }               /* (seen by somebody) */
+
+    .chat-menu {
+      position: absolute; z-index: 3; min-width: 184px; padding: 5px;
+      border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
+      box-shadow: var(--sh-3); transform-origin: top center;
+      animation: chat-pop 0.14s var(--ease) both;
+    }
+    .chat-menu button {
+      display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 0 12px;
+      border: 0; border-radius: 10px; background: none; color: var(--text);
+      font-size: 13.5px; text-align: start;
+    }
+    .chat-menu button:hover, .chat-menu button:focus-visible { background: var(--surface-3); outline: none; }
+    .chat-menu .i { width: 17px; height: 17px; color: var(--text-2); }
+    @keyframes chat-pop { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
+    .chat-toast {
+      position: absolute; top: 10px; left: 50%; z-index: 2; max-width: 86%;
+      padding: 6px 14px; border-radius: 999px; background: rgba(16, 24, 40, 0.88); color: #fff;
+      font-size: 12px; line-height: 1.6; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      box-shadow: var(--sh-2); transform: translateX(-50%); pointer-events: none;
+      animation: fade 0.18s ease-out both;
+    }
+
+    /* the reply being written: above the box, with its ✕ */
+    .chat-reply {
+      flex: none; display: flex; align-items: center; gap: 8px;
+      padding: 8px 12px 0; border-top: 1px solid var(--line); background: var(--surface);
+      animation: fade 0.15s ease-out both;
+    }
+    .chat-reply:not([hidden]) + .chat-form { border-top: 0; padding-top: 8px; }
+    .chat-reply-q {
+      flex: 1; min-width: 0; display: grid; gap: 1px;
+      padding: 5px 10px 6px; border-inline-start: 3px solid var(--qc, #2f5bea); border-radius: 9px;
+      background: var(--surface-2);
+    }
+    .chat-reply-q b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 1.5; color: var(--qc, #2f5bea); }
+    .chat-reply-q span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 1.55; color: var(--text-2); }
+    .chat-reply-x {
+      flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+      border: 0; border-radius: 50%; background: var(--surface-3); color: var(--text-2);
+    }
+    .chat-reply-x .i { width: 15px; height: 15px; }
+
+    /* «معلومات الرسالة»: who has seen it, and when (over the chat, from its foot) */
+    .chat-info {
+      position: absolute; inset: 0; z-index: 5;
+      display: flex; flex-direction: column; justify-content: flex-end;
+      background: rgba(16, 24, 40, 0.42); animation: fade 0.18s ease-out both;
+    }
+    .chat-info-card {
+      display: flex; flex-direction: column; max-height: 82%;
+      padding-bottom: env(safe-area-inset-bottom);
+      border-radius: 20px 20px 0 0; background: var(--surface);
+      box-shadow: 0 -10px 30px -10px rgba(16, 24, 40, 0.35);
+      animation: chat-rise 0.22s var(--ease) both;
+    }
+    .chat-info-card:focus { outline: none; }
+    @keyframes chat-rise { from { transform: translateY(28px); opacity: 0.5; } to { transform: none; opacity: 1; } }
+    .chat-info-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 14px 14px 10px; }
+    .chat-info-head b { flex: 1; font-size: 15px; font-weight: 600; }
+    .chat-info-msg {
+      flex: none; align-self: flex-end; max-width: 86%; max-height: 132px; overflow-y: auto;
+      margin: 0 14px; padding: 7px 12px; border-radius: 16px; border-start-end-radius: 5px;
+      background: #2f5bea; color: #fff; font-size: 13.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
+    }
+    .chat-info-sent { flex: none; margin: 6px 16px 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3); text-align: end; }
+    .chat-info-sec {
+      flex: none; display: flex; align-items: center; gap: 7px;
+      margin: 12px 14px 2px; padding-top: 12px; border-top: 1px solid var(--line);
+      font-size: 13px; font-weight: 600;
+    }
+    .chat-info-sec .i { width: 17px; height: 17px; color: #2f5bea; }
+    .chat-info-sec span { padding: 0 8px; border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-size: 11.5px; line-height: 1.7; font-variant-numeric: tabular-nums; }
+    .chat-info-sec span:empty { display: none; }
+    .chat-info-list { flex: 1; min-height: 0; margin: 0; padding: 2px 8px 12px; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
+    .chat-info-list li { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 6px; border-radius: 12px; }
+    .chat-info-list li.ci-more { justify-content: center; min-height: 36px; font-size: 12px; color: var(--text-3); }
+    .ci-av { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; color: #fff; font-size: 13px; font-weight: 600; line-height: 1; }
+    .ci-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 500; }
+    .ci-t { flex: none; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+    .chat-info-state { flex: none; margin: 0; padding: 16px 14px 24px; text-align: center; font-size: 12.5px; line-height: 1.7; color: var(--text-3); }
     .cm.h0 { --av: #175cd3; --nc: #175cd3; } .cm.h1 { --av: #3538cd; --nc: #3538cd; }
     .cm.h2 { --av: #6927da; --nc: #6927da; } .cm.h3 { --av: #c11574; --nc: #c11574; }
     .cm.h4 { --av: #c01048; --nc: #c01048; } .cm.h5 { --av: #c4320a; --nc: #c4320a; }
@@ -1800,6 +1931,12 @@ EMBEDDED_PAGE = r'''<!doctype html>
       :root:not([data-theme="light"]) .cm.h6 { --nc: #75e0a7; } :root:not([data-theme="light"]) .cm.h7 { --nc: #5fe9d0; }
       :root:not([data-theme="light"]) .cm.admin { --nc: #fdb022; }
       :root:not([data-theme="light"]) .cm.admin .cm-b { background: #2a1f0e; border-color: #4e3a12; }
+      :root:not([data-theme="light"]) .qh0 { --qc: #84caff; } :root:not([data-theme="light"]) .qh1 { --qc: #a4bcfd; }
+      :root:not([data-theme="light"]) .qh2 { --qc: #bdb4fe; } :root:not([data-theme="light"]) .qh3 { --qc: #faa7e0; }
+      :root:not([data-theme="light"]) .qh4 { --qc: #fea3b4; } :root:not([data-theme="light"]) .qh5 { --qc: #f7b27a; }
+      :root:not([data-theme="light"]) .qh6 { --qc: #75e0a7; } :root:not([data-theme="light"]) .qh7 { --qc: #5fe9d0; }
+      :root:not([data-theme="light"]) .qha { --qc: #fdb022; } :root:not([data-theme="light"]) .qhm { --qc: #84adff; }
+      :root:not([data-theme="light"]) .cm.admin .cm-q { background: rgba(253, 176, 34, 0.1); }
     }
     .cm-day {
       align-self: center; margin: 12px 0 3px; padding: 2px 10px;
@@ -2350,8 +2487,18 @@ EMBEDDED_PAGE = r'''<!doctype html>
     <div class="chat-body">
       <div id="chat-list" class="chat-list" role="log" aria-label="الرسائل" tabindex="0"></div>
       <button id="chat-down" class="chat-down" type="button" hidden><i class="i i-back" aria-hidden="true"></i><span id="chat-down-text">رسائل جديدة</span></button>
+      <p id="chat-toast" class="chat-toast" role="status" hidden></p>
+      <div id="chat-menu" class="chat-menu" role="menu" aria-label="خيارات الرسالة" hidden>
+        <button type="button" role="menuitem" data-do="info"><i class="i i-info" aria-hidden="true"></i>معلومات الرسالة</button>
+        <button type="button" role="menuitem" data-do="reply"><i class="i i-reply" aria-hidden="true"></i>رد</button>
+        <button type="button" role="menuitem" data-do="copy"><i class="i i-copy" aria-hidden="true"></i>نسخ النص</button>
+      </div>
     </div>
     <p id="chat-state" class="chat-state" role="status" hidden></p>
+    <div id="chat-reply" class="chat-reply" hidden>
+      <div class="chat-reply-q"><b id="chat-reply-name"></b><span id="chat-reply-text" dir="auto"></span></div>
+      <button id="chat-reply-x" class="chat-reply-x" type="button" aria-label="إلغاء الرد"><i class="i i-x" aria-hidden="true"></i></button>
+    </div>
     <form id="chat-form" class="chat-form" autocomplete="off" novalidate hidden>
       <div class="chat-field">
         <textarea id="chat-input" rows="1" maxlength="500" dir="auto" placeholder="اكتب رسالة…" aria-label="رسالتك"></textarea>
@@ -2369,6 +2516,19 @@ EMBEDDED_PAGE = r'''<!doctype html>
       <p id="chat-name-error" class="chat-name-err" role="alert" hidden></p>
     </form>
     <p id="chat-muted" class="chat-muted" hidden><i class="i i-alert" aria-hidden="true"></i><span>لا يمكنك الكتابة في الدردشة الآن.</span></p>
+    <div id="chat-info" class="chat-info" hidden>
+      <div class="chat-info-card" role="dialog" aria-modal="true" aria-labelledby="chat-info-title" tabindex="-1">
+        <div class="chat-info-head">
+          <b id="chat-info-title">معلومات الرسالة</b>
+          <button id="chat-info-x" class="usage-x" type="button" aria-label="إغلاق">×</button>
+        </div>
+        <div id="chat-info-msg" class="chat-info-msg"></div>
+        <p id="chat-info-sent" class="chat-info-sent"></p>
+        <p class="chat-info-sec"><i class="i i-eye" aria-hidden="true"></i><b>شاهدها</b><span id="chat-info-count"></span></p>
+        <ul id="chat-info-list" class="chat-info-list" aria-labelledby="chat-info-title"></ul>
+        <p id="chat-info-state" class="chat-info-state" role="status" hidden></p>
+      </div>
+    </div>
   </div>
 </div>{% endif %}
 <div id="fast-box" class="pc-backdrop pc-center" hidden>
@@ -5568,7 +5728,10 @@ EMBEDDED_PAGE = r'''<!doctype html>
   // app's «الدعم» and carries a red count of the messages others wrote since the chat was last open; the chat opens
   // as a sheet over the page. It is asked every 3 seconds while open and every 30 while closed (only while the app
   // is in view). A message shows at once, and as sent once the server has it; one that did not go stays, with
-  // «إعادة الإرسال».
+  // «إعادة الإرسال». A message is answered by swiping it to the left (or «رد» in its menu): the reply shows the start
+  // of the one it answers, and a tap on that goes to it. One's own messages have three dots beside them, for
+  // «معلومات الرسالة» (who has seen it, and when), «رد» and «نسخ النص»; a second tick shows once somebody has seen
+  // one. How far this user has read (the newest message on screen) goes to the server with the next ask.
   const chatResume = (() => {
     const fab = document.getElementById("chat-open");
     const box = document.getElementById("chat-box");
@@ -5580,6 +5743,10 @@ EMBEDDED_PAGE = r'''<!doctype html>
     const sendButton = byId("chat-send"), nameForm = byId("chat-name-form"), nameInput = byId("chat-name-input");
     const nameError = byId("chat-name-error"), nameSave = byId("chat-name-save"), mutedLine = byId("chat-muted");
     const mainPage = document.querySelector("main.page");
+    const toast = byId("chat-toast"), menu = byId("chat-menu"), replyBar = byId("chat-reply"), replyName = byId("chat-reply-name");
+    const replyText = byId("chat-reply-text"), info = byId("chat-info"), infoCard = info.querySelector(".chat-info-card");
+    const infoMsg = byId("chat-info-msg"), infoSent = byId("chat-info-sent"), infoCount = byId("chat-info-count");
+    const infoList = byId("chat-info-list"), infoState = byId("chat-info-state");
     const fine = !!(window.matchMedia && window.matchMedia("(pointer: fine)").matches);
     const remember = (key, value) => { try { localStorage.setItem(key, value); } catch (_) {} };
     const recall = (key) => { try { return localStorage.getItem(key); } catch (_) { return null; } };
@@ -5595,6 +5762,9 @@ EMBEDDED_PAGE = r'''<!doctype html>
       pending: [], keys: 0, seen: storedSeen(), divider: null, below: 0, stuck: true,
       busy: false, again: false, timer: 0, started: 0,
       sending: false, sentAt: 0, sendTimer: 0,
+      reply: null,                            // (the message being answered: {id, name, text, mine, admin})
+      read: 0, told: 0, opening: false,       // (the newest message on screen while open, and what the server has of it)
+      counts: new Map(),                      // (one's own messages: how many others have seen each)
     };
     const nodes = new Map();                  // what the list shows, by key: {node, sig}
     const norm = (text) => String(text || "").replace(/\s+/g, " ").trim();
@@ -5624,6 +5794,9 @@ EMBEDDED_PAGE = r'''<!doctype html>
       return "rtl";
     }
     const plural = (n) => n === 1 ? "رسالة جديدة" : n === 2 ? "رسالتان جديدتان" : n <= 10 ? n + " رسائل جديدة" : n + " رسالة جديدة";
+    const FACES = ["#175cd3", "#3538cd", "#6927da", "#c11574", "#c01048", "#c4320a", "#067647", "#107569"];   // (as .cm.h0 … h7)
+    const quoteHue = (q) => q.mine ? "qhm" : q.admin ? "qha" : "qh" + hue(q.name);
+    const stamp = (seconds) => dayLabel(seconds * 1000) + " " + clock(seconds);
 
     // ---- the count on the button: others' messages after the newest one read here
     function unread() {
@@ -5669,11 +5842,16 @@ EMBEDDED_PAGE = r'''<!doctype html>
       c.busy = true;
       c.again = false;
       c.started = Date.now();
+      const reading = c.read > c.told ? c.read : 0;     // (how far this user has read, to the server once)
       try {
-        const response = await fetchWithTimeout(apiRoot + "/chat?after=" + c.last, {headers: {"X-CSRF-Token": csrf}, cache: "no-store"}, 20000);
+        const response = await fetchWithTimeout(apiRoot + "/chat?after=" + c.last + (reading ? "&seen=" + reading : ""),
+                                                {headers: {"X-CSRF-Token": csrf}, cache: "no-store"}, 20000);
         const data = await response.json().catch(() => null);
-        if (data && data.success) { c.fails = 0; take(data); }
-        else c.fails += 1;
+        if (data && data.success) {
+          c.fails = 0;
+          if (reading) c.told = Math.max(c.told, reading);
+          take(data);
+        } else c.fails += 1;
       } catch (error) {
         // (dropped when the phone came back to the app: asked again at once)
         if (!(error && error.name === "AbortError" && Date.now() - c.started < 19000)) c.fails += 1;
@@ -5692,6 +5870,10 @@ EMBEDDED_PAGE = r'''<!doctype html>
         c.items = [];
         c.pending = [];
         c.last = 0;
+        c.reply = null;
+        c.counts = new Map();
+        closeMenu(false);
+        hideInfo();
         remember("x_chat_on", "0");
         paintOn();
         return;
@@ -5708,6 +5890,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
         if (Array.isArray(data.gone) && data.gone.length) {          // (deleted from the control panel)
           const gone = new Set(data.gone);
           c.items = c.items.filter((item) => !gone.has(item.id));
+          for (const row of c.items.concat(c.pending)) if (row.re && gone.has(row.re.id)) row.re = {id: row.re.id, gone: true};
+          if (c.reply && gone.has(c.reply.id)) c.reply = null;
         }
         const have = new Set(c.items.map((item) => item.id));
         for (const item of incoming) if (!have.has(item.id)) { c.items.push(item); have.add(item.id); }
@@ -5715,6 +5899,9 @@ EMBEDDED_PAGE = r'''<!doctype html>
       }
       for (const item of incoming) if (item.mine) settle(item);
       c.last = Math.max(0, Number(data.last) || 0);
+      if (c.read > c.last) c.read = c.told = 0;                    // (the chat was started again)
+      c.counts = new Map((Array.isArray(data.seen) ? data.seen : []).filter((pair) => Array.isArray(pair))
+        .map((pair) => [Number(pair[0]), Number(pair[1]) || 0]));
       if (c.seen === null || c.seen > c.last) { c.seen = c.last; remember("x_chat_seen", String(c.last)); }   // (first time: none counted)
       prune();
       paintOn();
@@ -5732,7 +5919,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
 
     // ---- sending: one at a time, a little apart (the server refuses two within 2 seconds)
     function queue(text) {
-      c.pending.push({key: ++c.keys, text, state: "wait", error: "", after: c.last, at: serverNow() / 1000});
+      const re = c.reply ? {...c.reply} : null;           // (a reply: the message it answers, shown at once)
+      c.pending.push({key: ++c.keys, text, re, state: "wait", error: "", after: c.last, at: serverNow() / 1000});
       paint(true);
       pump();
     }
@@ -5754,7 +5942,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
         const response = await fetchWithTimeout(apiRoot + "/chat", {
           method: "POST",
           headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf},
-          body: JSON.stringify({csrf_token: csrf, text: p.text}),
+          body: JSON.stringify({csrf_token: csrf, text: p.text, re: p.re ? p.re.id : 0}),
         }, 20000);
         const data = await response.json().catch(() => null);
         if (data && data.success && data.item) {
@@ -5807,8 +5995,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
         return [{key: "state", sig: kind + "|" + c.message, make: () => stateNode(kind)}];
       }
       const out = [{key: "note", sig: c.me.name, make: noteNode}];
-      const rows = c.items.map((item) => ({key: "m:" + item.id, id: item.id, at: item.at, name: item.name, text: item.text, mine: !!item.mine, admin: !!item.admin}))
-        .concat(c.pending.map((p) => ({key: "p:" + p.key, id: 0, at: p.at, name: c.me.name, text: p.text, mine: true, admin: false, state: p.state, error: p.error, pkey: p.key})));
+      const rows = c.items.map((item) => ({key: "m:" + item.id, id: item.id, at: item.at, name: item.name, text: item.text, mine: !!item.mine, admin: !!item.admin, re: item.re || null}))
+        .concat(c.pending.map((p) => ({key: "p:" + p.key, id: 0, at: p.at, name: c.me.name, text: p.text, mine: true, admin: false, re: p.re || null, state: p.state, error: p.error, pkey: p.key})));
       let day = "", before = null, divided = false;
       for (const row of rows) {
         let fresh = false;
@@ -5823,7 +6011,9 @@ EMBEDDED_PAGE = r'''<!doctype html>
           divided = fresh = true;
         }
         const first = fresh || !before || before.mine !== row.mine || before.admin !== row.admin || before.name !== row.name || row.at - before.at > 300;
-        out.push({key: row.key, sig: (first ? "1" : "0") + (row.state ? "|" + row.state + "|" + row.error : ""), other: !row.mine, make: () => bubble(row, first)});
+        const seen = row.mine && row.id ? c.counts.get(row.id) || 0 : 0;     // (seen by somebody: the second tick)
+        const sig = (first ? "1" : "0") + (row.state ? "|" + row.state + "|" + row.error : "") + (row.re ? "|q" + (row.re.gone ? "x" : "") : "") + (seen ? "|s" : "");
+        out.push({key: row.key, sig, other: !row.mine, make: () => bubble(row, first, seen)});
         before = row;
       }
       return out;
@@ -5881,9 +6071,51 @@ EMBEDDED_PAGE = r'''<!doctype html>
       node.textContent = "رسائل جديدة";
       return node;
     }
-    function bubble(row, first) {
+    function quoteNode(q) {                              // (a reply: the message it answers; a tap goes to it)
+      if (q.gone) {
+        const node = document.createElement("div");
+        node.className = "cm-q gone";
+        const mark = document.createElement("i");
+        mark.className = "i i-trash";
+        mark.setAttribute("aria-hidden", "true");
+        const words = document.createElement("span");
+        words.textContent = "ردًّا على رسالة محذوفة";
+        node.append(mark, words);
+        return node;
+      }
+      const node = document.createElement("button");
+      node.type = "button";
+      node.className = "cm-q " + quoteHue(q);
+      node.dataset.jump = String(q.id);
+      const who = document.createElement("b");
+      const name = document.createElement("bdi");
+      name.textContent = q.mine ? "أنت" : q.name;
+      who.appendChild(name);
+      const words = document.createElement("span");
+      words.dir = "auto";
+      words.textContent = q.text || "…";
+      node.append(who, words);
+      node.setAttribute("aria-label", "ردًّا على " + (q.mine ? "رسالتك" : q.name) + ": " + (q.text || "") + ". اضغط للانتقال إليها.");
+      return node;
+    }
+    function bubble(row, first, seen) {
       const line = document.createElement("div");
       line.className = "cm" + (row.mine ? " mine" : row.admin ? " admin" : " h" + hue(row.name)) + (first ? " first" : "") + (row.state ? " is-" + row.state : "");
+      if (row.id) line.dataset.id = String(row.id);
+      if (row.mine && row.id) {                          // (its three dots: «معلومات الرسالة», «رد», «نسخ النص»)
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "cm-more";
+        more.dataset.more = String(row.id);
+        more.setAttribute("aria-label", "خيارات الرسالة");
+        more.setAttribute("aria-haspopup", "menu");
+        more.setAttribute("aria-expanded", String(menuFor === row.id));
+        const dots = document.createElement("i");
+        dots.className = "i i-dots";
+        dots.setAttribute("aria-hidden", "true");
+        more.appendChild(dots);
+        line.appendChild(more);
+      }
       if (!row.mine) {
         const face = document.createElement("span");
         face.className = "cm-av" + (first ? "" : " blank");
@@ -5911,6 +6143,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
         who.appendChild(tick);
       }
       body.appendChild(who);
+      if (row.re) body.appendChild(quoteNode(row.re));
       const text = document.createElement("div");
       text.className = "cm-t";
       text.dir = direction(row.text);
@@ -5927,9 +6160,9 @@ EMBEDDED_PAGE = r'''<!doctype html>
       meta.appendChild(time);
       if (row.mine) {
         const mark = document.createElement("i");
-        mark.className = "i " + (row.state === "fail" ? "i-alert" : row.state ? "i-clock" : "i-check");
+        mark.className = "i " + (row.state === "fail" ? "i-alert" : row.state ? "i-clock" : seen ? "i-checks seen" : "i-check");
         mark.setAttribute("role", "img");
-        mark.setAttribute("aria-label", row.state === "fail" ? "لم تُرسل" : row.state ? "تُرسل" : "أُرسلت");
+        mark.setAttribute("aria-label", row.state === "fail" ? "لم تُرسل" : row.state ? "تُرسل" : seen ? "شوهدت" : "أُرسلت");
         meta.appendChild(mark);
       }
       body.appendChild(meta);
@@ -5966,6 +6199,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       const line = ready && c.fails >= 2 ? "تعذّر الاتصال بالدردشة. نحاول مجددًا…" : "";
       if (stateLine.textContent !== line) stateLine.textContent = line;
       stateLine.hidden = !line;
+      paintReply();
     }
     function paint(stick) {
       paintBadge();
@@ -5992,10 +6226,29 @@ EMBEDDED_PAGE = r'''<!doctype html>
       down.hidden = !c.below;
       if (c.below) downText.textContent = plural(c.below);
       markSeen();
+      if (menuFor && !(menuButton && menuButton.isConnected)) {      // (its message was drawn again: the menu stays with it)
+        menuButton = list.querySelector('.cm-more[data-more="' + menuFor + '"]');
+        if (!menuButton) closeMenu(false);
+      }
+      if (!c.opening) readTo();
     }
+    function readTo() {                                  // (read up to the newest message on screen, while it is)
+      if (!c.open || document.hidden || !c.items.length) return;
+      const edge = list.scrollTop + list.clientHeight - 6;
+      for (let at = c.items.length - 1; at >= 0; at -= 1) {
+        const slot = nodes.get("m:" + c.items[at].id);
+        if (slot && slot.node.isConnected && slot.node.offsetTop < edge) {
+          if (c.items[at].id > c.read) c.read = c.items[at].id;
+          return;
+        }
+      }
+    }
+    let readFrame = 0;
     list.addEventListener("scroll", () => {
       c.stuck = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
       if (c.stuck && c.below) { c.below = 0; down.hidden = true; }
+      closeMenu(false);
+      if (!readFrame) readFrame = requestAnimationFrame(() => { readFrame = 0; readTo(); });
     }, {passive: true});
     if (window.ResizeObserver) {                         // (the keyboard came up: the last message stays in view)
       new ResizeObserver(() => { if (c.open && c.stuck) list.scrollTop = list.scrollHeight; }).observe(list);
@@ -6006,6 +6259,11 @@ EMBEDDED_PAGE = r'''<!doctype html>
       list.scrollTo({top: list.scrollHeight, behavior: "smooth"});
     });
     list.addEventListener("click", (event) => {
+      if (Date.now() - swipe.ended < 350) return;        // (the end of a swipe is no tap)
+      const more = event.target.closest("[data-more]");
+      if (more) { toggleMenu(more, event.detail === 0); return; }
+      const jump = event.target.closest("[data-jump]");
+      if (jump) { jumpTo(Number(jump.dataset.jump)); return; }
       const button = event.target.closest("button[data-act]");
       if (!button) return;
       const p = c.pending.find((entry) => String(entry.key) === button.dataset.key);
@@ -6015,6 +6273,257 @@ EMBEDDED_PAGE = r'''<!doctype html>
       paint(false);
       pump();
     });
+    list.addEventListener("mousedown", (event) => {      // (the phone's keyboard stays up for these)
+      if (event.target.closest(".cm-more, .cm-q")) event.preventDefault();
+    });
+
+    // ---- a swipe to the left answers a message: the row follows the finger, and past 56 px it is a reply
+    const swipe = {row: null, id: 0, x: 0, y: 0, pid: -1, at: 0, live: false, armed: false, ended: 0, arrow: null};
+    function swipeEnd(cancelled) {
+      const row = swipe.row, live = swipe.live, armed = swipe.armed && !cancelled;
+      swipe.row = null;
+      swipe.live = swipe.armed = false;
+      if (!row || !live) return;
+      swipe.ended = Date.now();
+      list.classList.remove("swiping");
+      row.classList.remove("is-armed");
+      row.classList.add("is-back");
+      row.style.transform = "";
+      row.style.removeProperty("--pull");
+      const arrow = swipe.arrow;
+      swipe.arrow = null;
+      setTimeout(() => { row.classList.remove("is-back"); if (arrow) arrow.remove(); }, 220);
+      if (armed) startReply(swipe.id);
+    }
+    list.addEventListener("pointerdown", (event) => {
+      if (swipe.row || !event.isPrimary || event.button !== 0) return;
+      const row = event.target.closest(".cm[data-id]");
+      if (!row || event.target.closest(".cm-more, .cm-acts")) return;
+      Object.assign(swipe, {row, id: Number(row.dataset.id), x: event.clientX, y: event.clientY, pid: event.pointerId, at: Date.now(), live: false, armed: false});
+    });
+    list.addEventListener("pointermove", (event) => {
+      if (!swipe.row || event.pointerId !== swipe.pid) return;
+      if (!swipe.live) {
+        const dx = event.clientX - swipe.x, dy = event.clientY - swipe.y;
+        if (Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) { swipe.row = null; return; }     // (the list scrolls)
+        if (dx > 12) { swipe.row = null; return; }                                                // (to the right: nothing)
+        if (dx > -12 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
+        // (one who may not write answers nothing; a long press picks words, and is no swipe)
+        if (form.hidden || (event.pointerType !== "mouse" && Date.now() - swipe.at > 700)) { swipe.row = null; return; }
+        swipe.live = true;
+        swipe.x = event.clientX;
+        try { list.setPointerCapture(event.pointerId); } catch (_) {}
+        try { const picked = window.getSelection(); if (picked && !picked.isCollapsed) picked.removeAllRanges(); } catch (_) {}
+        list.classList.add("swiping");
+        closeMenu(false);
+        const arrow = document.createElement("span");
+        arrow.className = "cm-ri";
+        arrow.setAttribute("aria-hidden", "true");
+        const icon = document.createElement("i");
+        icon.className = "i i-reply";
+        arrow.appendChild(icon);
+        swipe.row.appendChild(arrow);
+        swipe.arrow = arrow;
+      }
+      const pull = Math.max(0, swipe.x - event.clientX);
+      const shift = pull <= 64 ? pull : 64 + (pull - 64) * 0.2;         // (a little give past the mark)
+      swipe.row.style.transform = "translateX(" + (-Math.min(shift, 84)) + "px)";
+      swipe.row.style.setProperty("--pull", String(Math.min(1, pull / 56)));
+      const armed = pull >= 56;
+      if (armed !== swipe.armed) {
+        swipe.armed = armed;
+        swipe.row.classList.toggle("is-armed", armed);
+        if (armed && navigator.vibrate) { try { navigator.vibrate(10); } catch (_) {} }
+      }
+    });
+    list.addEventListener("pointerup", (event) => { if (event.pointerId === swipe.pid) swipeEnd(false); });
+    list.addEventListener("pointercancel", (event) => { if (event.pointerId === swipe.pid) swipeEnd(true); });
+
+    // ---- the reply being written
+    function startReply(id) {
+      const item = c.items.find((row) => row.id === id);
+      if (!item || form.hidden) return;
+      c.reply = {id: item.id, name: item.name, text: norm(item.text).slice(0, 200), mine: !!item.mine, admin: !!item.admin};
+      paintReply();
+      try { input.focus({preventScroll: true}); } catch (_) {}
+    }
+    function paintReply() {
+      const r = c.reply;
+      replyBar.hidden = !r || form.hidden;
+      if (!r) return;
+      replyBar.className = "chat-reply " + quoteHue(r);
+      const name = document.createElement("bdi");
+      name.textContent = r.mine ? "رسالتك" : r.name;
+      replyName.replaceChildren("الرد على ", name);
+      replyText.textContent = r.text;
+    }
+    byId("chat-reply-x").addEventListener("click", () => { c.reply = null; paintReply(); });
+    byId("chat-reply-x").addEventListener("mousedown", (event) => event.preventDefault());
+
+    // ---- a tap on a quote: to the message it answers (still here), which lights up
+    function jumpTo(id) {
+      const slot = nodes.get("m:" + id);
+      if (!slot || !slot.node.isConnected) { say("الرسالة الأصلية لم تعد موجودة."); return; }
+      const node = slot.node;
+      list.scrollTo({top: Math.max(0, node.offsetTop - (list.clientHeight - node.offsetHeight) / 2), behavior: "smooth"});
+      node.classList.remove("flash");
+      void node.offsetWidth;
+      node.classList.add("flash");
+      setTimeout(() => node.classList.remove("flash"), 1700);
+    }
+    let toastTimer = 0;
+    function say(text) {
+      toast.textContent = text;
+      toast.hidden = false;
+      toast.style.animation = "none";
+      void toast.offsetWidth;
+      toast.style.animation = "";
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toast.hidden = true; }, 2400);
+    }
+
+    // ---- the three dots by one's own message
+    let menuFor = 0, menuButton = null;
+    function closeMenu(refocus) {
+      if (!menuFor) return;
+      const button = menuButton;
+      menu.hidden = true;
+      menuFor = 0;
+      menuButton = null;
+      if (button) {
+        button.setAttribute("aria-expanded", "false");
+        if (refocus && button.isConnected) { try { button.focus({preventScroll: true}); } catch (_) {} }
+      }
+    }
+    function toggleMenu(button, byKeys) {
+      const id = Number(button.dataset.more);
+      if (menuFor === id) { closeMenu(true); return; }
+      closeMenu(false);
+      if (!c.items.some((row) => row.id === id)) return;
+      menuFor = id;
+      menuButton = button;
+      button.setAttribute("aria-expanded", "true");
+      menu.querySelector('[data-do="reply"]').hidden = form.hidden;
+      menu.hidden = false;
+      const area = menu.parentElement.getBoundingClientRect(), spot = button.getBoundingClientRect();
+      const width = menu.offsetWidth, height = menu.offsetHeight;
+      let top = spot.bottom - area.top + 4;
+      const above = top + height > area.height - 8;              // (no room below it: above it)
+      if (above) top = spot.top - area.top - height - 4;
+      menu.style.top = Math.max(8, Math.min(top, area.height - height - 8)) + "px";
+      menu.style.left = Math.max(8, Math.min(spot.left - area.left, area.width - width - 8)) + "px";
+      menu.style.transformOrigin = (above ? "bottom" : "top") + " center";
+      if (byKeys) { try { menu.querySelector("button:not([hidden])").focus({preventScroll: true}); } catch (_) {} }
+    }
+    menu.addEventListener("mousedown", (event) => event.preventDefault());
+    menu.addEventListener("click", async (event) => {
+      const choice = event.target.closest("button[data-do]");
+      if (!choice || !menuFor) return;
+      const id = menuFor, act = choice.dataset.do;
+      closeMenu(act === "copy");
+      const item = c.items.find((row) => row.id === id);
+      if (!item) return;
+      if (act === "info") openInfo(id, true);
+      else if (act === "reply") startReply(id);
+      else say(await copyText(item.text) ? "نُسخ النص." : "تعذّر النسخ. اضغط على النص مطولًا لتحديده.");
+    });
+    menu.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      const choices = [...menu.querySelectorAll("button:not([hidden])")];
+      const at = choices.indexOf(document.activeElement);
+      const next = choices[(at + (event.key === "ArrowDown" ? 1 : choices.length - 1) + choices.length) % choices.length];
+      if (next) next.focus();
+    });
+    document.addEventListener("pointerdown", (event) => {
+      if (menuFor && !menu.contains(event.target) && !event.target.closest(".cm-more")) closeMenu(false);
+    }, true);
+    window.addEventListener("resize", () => closeMenu(false));
+
+    // ---- «معلومات الرسالة»: who has seen it, and when (a step in the history: the phone's back closes it)
+    let infoFor = 0, infoAsk = 0;
+    function openInfo(id, push) {
+      const item = c.items.find((row) => row.id === id && row.mine);
+      if (!item) return false;
+      closeMenu(false);
+      infoFor = id;
+      info.hidden = false;
+      for (const part of sheet.children) if (part !== info) part.inert = true;
+      infoMsg.dir = direction(item.text);
+      infoMsg.textContent = item.text;
+      infoSent.textContent = "أُرسلت " + stamp(item.at);
+      infoCount.textContent = "";
+      infoList.replaceChildren();
+      infoState.textContent = "جارٍ التحميل…";
+      infoState.hidden = false;
+      if (push) { try { history.pushState({ggChat: 1, ggChatInfo: id}, ""); } catch (_) {} }
+      setTimeout(() => { try { infoCard.focus({preventScroll: true}); } catch (_) {} }, 30);
+      loadInfo(id);
+      return true;
+    }
+    async function loadInfo(id) {
+      const ask = ++infoAsk;
+      let data = null;
+      try {
+        const response = await fetchWithTimeout(apiRoot + "/chat-info?id=" + id, {headers: {"X-CSRF-Token": csrf}, cache: "no-store"}, 20000, true);
+        data = await response.json().catch(() => null);
+      } catch (_) {}
+      if (ask !== infoAsk || infoFor !== id) return;
+      if (!data || !data.success) {
+        infoState.textContent = (data && data.message) || "تعذّر جلب معلومات الرسالة. تأكد من الاتصال ثم أعد المحاولة.";
+        return;
+      }
+      const seen = Array.isArray(data.seen) ? data.seen : [];
+      const more = Math.max(0, Number(data.more) || 0), nameless = Math.max(0, Number(data.nameless) || 0);
+      const total = seen.length + more + nameless;
+      infoCount.textContent = total ? String(total) : "";
+      if (total !== (c.counts.get(id) || 0)) { c.counts.set(id, total); paint(false); }      // (its tick, as it is now)
+      if (!total) { infoState.textContent = "لم يشاهدها أحد بعد."; return; }
+      infoState.hidden = true;
+      const rows = seen.map((row) => infoRow(String(row.name || ""), Number(row.at) || 0));
+      if (more) rows.push(infoNote("و" + more + " غيرهم"));
+      if (nameless) rows.push(infoNote(nameless === 1 ? "ومستخدم لم يختر اسمًا بعد" : nameless === 2 ? "ومستخدمان لم يختارا اسمًا بعد" : "و" + nameless + " مستخدمين لم يختاروا أسماء بعد"));
+      infoList.replaceChildren(...rows);
+    }
+    function infoRow(name, at) {
+      const row = document.createElement("li");
+      const face = document.createElement("span");
+      face.className = "ci-av";
+      face.style.background = FACES[hue(name)];
+      face.setAttribute("aria-hidden", "true");
+      face.textContent = initial(name);
+      const who = document.createElement("bdi");
+      who.className = "ci-n";
+      who.textContent = name;
+      const time = document.createElement("time");
+      time.className = "ci-t";
+      time.textContent = at ? stamp(at) : "";
+      row.append(face, who, time);
+      return row;
+    }
+    function infoNote(text) {
+      const row = document.createElement("li");
+      row.className = "ci-more";
+      row.textContent = text;
+      return row;
+    }
+    function hideInfo() {
+      if (!infoFor) return;
+      const id = infoFor;
+      infoFor = 0;
+      infoAsk += 1;
+      info.hidden = true;
+      for (const part of sheet.children) part.inert = false;
+      const back = list.querySelector('.cm-more[data-more="' + id + '"]');
+      if (c.open) { try { (back || sheet).focus({preventScroll: true}); } catch (_) {} }
+    }
+    function closeInfo() {
+      if (!infoFor) return;
+      if (history.state && history.state.ggChatInfo) history.back();      // (its step in the history goes: popstate hides it)
+      else hideInfo();
+    }
+    byId("chat-info-x").addEventListener("click", closeInfo);
+    info.addEventListener("click", (event) => { if (event.target === info) closeInfo(); });
 
     // ---- writing
     function paintComposer() {
@@ -6034,6 +6543,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
       const text = input.value.trim();
       if (!text || form.hidden) return;
       queue(text);
+      c.reply = null;
+      paintReply();
       input.value = "";
       grow();
       paintComposer();
@@ -6088,9 +6599,12 @@ EMBEDDED_PAGE = r'''<!doctype html>
       if (mainPage) mainPage.inert = true;
       fab.inert = true;
       if (push) { try { history.pushState({ggChat: 1}, ""); } catch (_) {} }
+      c.opening = true;                                  // (read: what is in view once it stands where it opens)
       paint(true);
+      c.opening = false;
       const mark = nodes.get("new");
       if (mark && mark.node.offsetTop < list.scrollTop) list.scrollTop = Math.max(0, mark.node.offsetTop - 12);   // (from the first unread)
+      readTo();
       setTimeout(() => {
         const target = !fine ? sheet : !form.hidden ? input : !nameForm.hidden ? nameInput : sheet;
         try { target.focus({preventScroll: true}); } catch (_) {}
@@ -6099,6 +6613,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
     }
     function hide() {
       if (!c.open) return;
+      closeMenu(false);
+      hideInfo();
       c.open = false;
       markSeen();
       c.divider = null;
@@ -6109,27 +6625,40 @@ EMBEDDED_PAGE = r'''<!doctype html>
       if (mainPage) mainPage.inert = false;
       fab.inert = false;
       paintBadge();
-      plan(pace());
+      plan(c.read > c.told ? 500 : pace());             // (how far it was read: to the server soon)
       try { fab.focus({preventScroll: true}); } catch (_) {}
     }
     function close() {
-      if (history.state && history.state.ggChat) history.back();      // (its step in the history goes: popstate hides it)
+      const state = history.state || {};
+      if (state.ggChat) history.go(state.ggChatInfo ? -2 : -1);       // (its steps in the history go: popstate hides it)
       else hide();
     }
     fab.addEventListener("click", () => show(true));
     byId("chat-close").addEventListener("click", close);
     box.addEventListener("click", (event) => { if (event.target === box) close(); });
-    window.addEventListener("popstate", () => { if (history.state && history.state.ggChat) show(false); else hide(); });
+    window.addEventListener("popstate", () => {
+      const state = history.state || {};
+      if (!state.ggChat) { hide(); return; }
+      show(false);
+      if (!state.ggChatInfo) hideInfo();
+      else if (infoFor !== state.ggChatInfo) openInfo(Number(state.ggChatInfo), false);
+    });
     window.addEventListener("keydown", (event) => {
       if (event.key !== "Escape" || !c.open) return;
       event.preventDefault();
-      close();
+      if (menuFor) closeMenu(true);
+      else if (infoFor) closeInfo();
+      else if (c.reply && document.activeElement === input) { c.reply = null; paintReply(); }
+      else close();
     }, true);
 
     paintOn();
     paintComposer();
     setTimeout(poll, 1200);
-    if (history.state && history.state.ggChat) show(false);         // (the page was loaded again while it was open)
+    if (history.state && history.state.ggChat) {        // (the page was loaded again while it was open)
+      if (history.state.ggChatInfo) { try { history.replaceState({ggChat: 1}, ""); } catch (_) {} }
+      show(false);
+    }
     return () => { poll(); };
   })();
 
@@ -16932,6 +17461,20 @@ def _chat_name(value) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()[:40]
 
 
+def _chat_quote(value) -> dict | None:
+    """The message a reply answers, as the page gets it (or only that it is gone)."""
+    if not isinstance(value, dict):
+        return None
+    quoted = _chat_int(value.get("id"))
+    if quoted <= 0:
+        return None
+    name = _chat_name(value.get("name"))
+    if value.get("gone") is True or not name:
+        return {"id": quoted, "gone": True}
+    return {"id": quoted, "name": name, "text": " ".join(str(value.get("text") or "").split())[:200],
+            "mine": value.get("mine") is True, "admin": value.get("admin") is True}
+
+
 def clean_chat_item(row) -> dict | None:
     """One message as the page gets it: only these fields, each of its kind."""
     if not isinstance(row, dict):
@@ -16940,7 +17483,11 @@ def clean_chat_item(row) -> dict | None:
     text = str(row.get("text") or "")[:500]
     if item_id <= 0 or at <= 0 or not name or not text.strip():
         return None
-    return {"id": item_id, "at": at, "name": name, "text": text, "mine": row.get("mine") is True, "admin": row.get("admin") is True}
+    item = {"id": item_id, "at": at, "name": name, "text": text, "mine": row.get("mine") is True, "admin": row.get("admin") is True}
+    quote = _chat_quote(row.get("re"))
+    if quote:
+        item["re"] = quote
+    return item
 
 
 def clean_chat(answer: dict) -> dict:
@@ -16950,6 +17497,13 @@ def clean_chat(answer: dict) -> dict:
     me = answer.get("me") if isinstance(answer.get("me"), dict) else {}
     rows = answer.get("items") if isinstance(answer.get("items"), list) else []
     gone = answer.get("gone") if isinstance(answer.get("gone"), list) else []
+    counts = answer.get("seen") if isinstance(answer.get("seen"), list) else []
+    seen = []                                       # (how many others have seen each of this user's messages)
+    for pair in counts[:400]:
+        if isinstance(pair, list) and len(pair) == 2:
+            item_id, count = _chat_int(pair[0]), _chat_int(pair[1])
+            if item_id > 0 and count > 0:
+                seen.append([item_id, count])
     return {
         "on": True,
         "now": now,
@@ -16959,6 +17513,7 @@ def clean_chat(answer: dict) -> dict:
         "fresh": answer.get("fresh") is True,
         "keep": min(7 * 86400, max(3600, _chat_int(answer.get("keep"), 86400))),
         "me": {"name": _chat_name(me.get("name")), "muted": me.get("muted") is True, "account": me.get("account") is True},
+        "seen": seen,
     }
 
 
@@ -16977,8 +17532,12 @@ def chat_endpoint(access_path: str):
     token = _chat_token()
     if not token:
         return jsonify(success=True, on=False, now=int(time.time()))
+    body = {"token": token, "after": max(0, _chat_int(request.args.get("after")))}
+    seen = _chat_int(request.args.get("seen"))
+    if seen > 0:                                    # (how far this user has read: «من شاهد رسالتي» for the others)
+        body["seen"] = seen
     try:
-        answer = _control_request("chat", {"token": token, "after": max(0, _chat_int(request.args.get("after")))}, seconds=12)
+        answer = _control_request("chat", body, seconds=12)
     except _ControlNoRoute:
         _chat_gone["at"] = time.monotonic()
         return jsonify(success=True, on=False, now=int(time.time()))
@@ -17008,8 +17567,12 @@ def chat_send_endpoint(access_path: str):
     token = _chat_token()
     if not token:
         return jsonify(success=False, message="الدردشة غير متاحة الآن.")
+    body = {"token": token, "text": text}
+    quoted = _chat_int(data.get("re"))
+    if quoted > 0:                                  # (a reply: the message it answers)
+        body["re"] = quoted
     try:
-        answer = _control_request("chat-send", {"token": token, "text": text}, seconds=15)
+        answer = _control_request("chat-send", body, seconds=15)
     except _ControlNoRoute:
         _chat_gone["at"] = time.monotonic()
         return jsonify(success=False, message="الدردشة غير متاحة الآن.")
@@ -17044,6 +17607,36 @@ def chat_name_endpoint(access_path: str):
     except RuntimeError:
         return jsonify(success=False, message="تعذّر حفظ الاسم. تأكد من الإنترنت ثم أعد المحاولة.")
     return jsonify(success=True, name=_chat_name(answer.get("name")) or name)
+
+
+@app.get("/<access_path>/chat-info")
+def chat_info_endpoint(access_path: str):
+    """«معلومات الرسالة»: who has seen one of this user's own messages, and when."""
+    if not hmac.compare_digest(access_path, ACCESS_PATH):
+        abort(404)
+    if not csrf_matches(request.headers.get("X-CSRF-Token", "")):
+        return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
+    item_id = _chat_int(request.args.get("id"))
+    token = _chat_token()
+    if not token or item_id <= 0:
+        return jsonify(success=False, message="معلومات الرسالة غير متاحة الآن.")
+    try:
+        answer = _control_request("chat-info", {"token": token, "id": item_id}, seconds=12)
+    except _ControlNoRoute:                         # (a control server from before «معلومات الرسالة»)
+        return jsonify(success=False, message="معلومات الرسالة غير متاحة الآن.")
+    except _ControlRefused as exc:
+        return jsonify(success=False, message=str(exc) or "تعذّر جلب معلومات الرسالة. أعد المحاولة.")
+    except RuntimeError:
+        return jsonify(success=False, message="تعذّر جلب معلومات الرسالة. تأكد من الإنترنت ثم أعد المحاولة.")
+    rows = answer.get("seen") if isinstance(answer.get("seen"), list) else []
+    seen = []
+    for row in rows[:300]:
+        if isinstance(row, dict):
+            name, at = _chat_name(row.get("name")), _chat_int(row.get("at"))
+            if name and at > 0:
+                seen.append({"name": name, "at": at})
+    return jsonify(success=True, id=item_id, at=max(0, _chat_int(answer.get("at"))), now=_chat_int(answer.get("now")) or int(time.time()),
+                   seen=seen, more=max(0, _chat_int(answer.get("more"))), nameless=max(0, _chat_int(answer.get("nameless"))))
 
 
 @app.get("/<access_path>/stats")

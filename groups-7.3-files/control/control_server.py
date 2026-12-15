@@ -63,6 +63,7 @@ CODES_PATH = DATA_DIR / "codes.json"
 KEYS_PATH = DATA_DIR / "keys.json"
 USAGE_PATH = DATA_DIR / "usage.json"
 NOTICES_PATH = DATA_DIR / "notices.json"
+CHAT_PATH = DATA_DIR / "chat.json"
 ACTS_PATH = DATA_DIR / "acts.json"
 SUPPORT_PATH = DATA_DIR / "support.json"
 MOVE_PATH = DATA_DIR / "move.json"
@@ -2525,6 +2526,173 @@ def notice_rows(codes: list) -> list:
     return rows
 
 
+# ----------------------------------------------------------------------------- the users' group chat
+# «الدردشة»: رسائل بين مستخدمي التطبيق كلهم، كل رسالة باسم كاتبها (اسم حسابه، أو اسم يختاره مرة واحدة من دخل
+# برمز)، وتُحذف بعد ٢٤ ساعة. المالك من اللوحة يوقفها ويشغّلها، ويحذف رسالة أو كل الرسائل، ويمنع مستخدمًا من الكتابة،
+# ويكتب فيها باسم «الإدارة». تبقى في الذاكرة وتُحفظ في chat.json مع كل تغيير.
+CHAT_KEEP = 24 * 3600              # each message lives this long
+CHAT_MAX = 2000                    # at most this many in those 24 hours (the oldest go first)
+CHAT_TEXT_MAX = 500
+CHAT_LINES_MAX = 12
+CHAT_FIRST = 150                   # an app with nothing yet gets the newest this many
+CHAT_GAP = 2                       # seconds between two messages of one user
+CHAT_BURST = (20, 300)             # and at most 20 in 5 minutes
+CHAT_REPEAT = 120                  # the same text again within this many seconds is refused
+CHAT_ADMIN = "الإدارة"
+CHAT_RESERVED = {"الإدارة", "الادارة", "إدارة", "ادارة", "الإداره", "الاداره", "المشرف", "مشرف", "الدعم", "النظام",
+                 "admin", "administrator", "moderator", "mod", "support", "system", "owner"}
+CHAT_LOCK = threading.Lock()       # (never held together with LOCK: each is let go before the other is taken)
+_chat_state: dict | None = None
+_chat_times: dict[str, list] = {}
+_chat_people: tuple = (None, {})   # (codes.json's stamp, who may write by user id): not read again for each request
+_CHAT_BIDI = re.compile("[‪-‮⁦-⁩]")      # (direction overrides: text that reads other than it is)
+_CHAT_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+_CHAT_BLANK = re.compile("[\\s​-‏⁠﻿]")
+
+
+def chat_reserved(name: str) -> bool:
+    return account_key(name) in {account_key(item) for item in CHAT_RESERVED}
+
+
+def _chat() -> dict:
+    """(Under CHAT_LOCK.) The chat as kept, read from its file the first time."""
+    global _chat_state
+    if _chat_state is None:
+        data = read_private_json(CHAT_PATH) or {}
+        items = [item for item in (data.get("items") or []) if isinstance(item, dict) and isinstance(item.get("id"), int)]
+        gone = [item for item in (data.get("gone") or []) if isinstance(item, list) and len(item) == 2]
+        muted, names = data.get("muted"), data.get("names")
+        _chat_state = {"on": data.get("on") is not False, "seq": int(data.get("seq") or 0), "items": items, "gone": gone,
+                       "muted": dict(muted) if isinstance(muted, dict) else {},
+                       "names": dict(names) if isinstance(names, dict) else {}}
+    return _chat_state
+
+
+def _chat_save() -> None:
+    """(Under CHAT_LOCK.)"""
+    write_private_json(CHAT_PATH, {"version": 1, **_chat()})
+
+
+def _chat_prune(data: dict, now: int) -> bool:
+    """(Under CHAT_LOCK.) What is older than 24 hours goes; True when something went."""
+    edge = now - CHAT_KEEP
+    items = [item for item in data["items"] if int(item.get("at") or 0) > edge][-CHAT_MAX:]
+    gone = [item for item in data["gone"] if int(item[1] or 0) > edge]
+    changed = len(items) != len(data["items"]) or len(gone) != len(data["gone"])
+    data["items"], data["gone"] = items, gone
+    return changed
+
+
+def _chat_add(data: dict, item: dict) -> dict:
+    """(Under CHAT_LOCK.) A new message, numbered after the last, then saved."""
+    data["seq"] += 1
+    item = {"id": data["seq"], **item}
+    data["items"].append(item)
+    del data["items"][:-CHAT_MAX]
+    _chat_save()
+    return item
+
+
+def chat_text(value) -> str:
+    """A message as kept: no control or direction-override characters, no runs of blank lines, at most
+    CHAT_LINES_MAX lines and CHAT_TEXT_MAX characters; "" when nothing visible is left."""
+    text = _CHAT_BIDI.sub("", str(value or "").replace("\r\n", "\n").replace("\r", "\n").replace("\t", " "))
+    text = _CHAT_CONTROL.sub("", text)
+    lines = []
+    for line in text.split("\n"):
+        line = re.sub(r"[  ]{2,}", " ", line).strip()
+        if line or (lines and lines[-1]):
+            lines.append(line)
+    while lines and not lines[-1]:
+        lines.pop()
+    if len(lines) > CHAT_LINES_MAX:
+        lines = lines[:CHAT_LINES_MAX - 1] + [" ".join(line for line in lines[CHAT_LINES_MAX - 1:] if line)]
+    text = "\n".join(lines)[:CHAT_TEXT_MAX].strip()
+    return text if _CHAT_BLANK.sub("", text) else ""
+
+
+def _stamp(path: Path) -> tuple:
+    try:
+        found = path.stat()
+    except OSError:
+        return (0, 0, 0)
+    return (found.st_ino, found.st_mtime_ns, found.st_size)     # (each save is a new file: a new inode)
+
+
+def chat_people() -> dict:
+    """Who may use the chat, by user id: whether active, the phones it may work on now, its account's name and the
+    owner's name for it. codes.json is read again only once it changed (or «جهاز واحد» did)."""
+    global _chat_people
+    stamp = (_stamp(CODES_PATH), _stamp(DEVICES_PATH))
+    held = _chat_people
+    if held[0] == stamp:
+        return held[1]
+    with LOCK:
+        codes = load_codes()
+    people = {row["id"]: {"id": row["id"], "active": bool(row.get("active")), "phones": set(allowed_devices(row)),
+                          "user": str((row.get("account") or {}).get("user") or ""),
+                          "label": str(row.get("label") or row.get("code") or "")}
+              for row in codes if row.get("id")}
+    _chat_people = (stamp, people)
+    return people
+
+
+def chat_who(token) -> dict | None:
+    """The user a token belongs to, as code_from_token decides (an active user, on a phone it may work on)."""
+    code_id, device = read_token(token)
+    if not code_id or not device:
+        return None
+    who = chat_people().get(code_id)
+    if not who or not who["active"] or device not in who["phones"]:
+        return None
+    return who
+
+
+def chat_name(who: dict, data: dict) -> str:
+    """(Under CHAT_LOCK.) The name this user writes under: its account's name, or the one it chose (signed in
+    with a code); "" when it has none yet."""
+    return who["user"] or str(data["names"].get(who["id"]) or "")
+
+
+def chat_name_taken(name: str, but: str = "") -> bool:
+    """Whether a name is one somebody chose for the chat (but this user): a new account may not take it."""
+    key = account_key(name)
+    with CHAT_LOCK:
+        return any(account_key(chosen) == key for uid, chosen in _chat()["names"].items() if uid != but)
+
+
+def chat_public(item: dict, me: str) -> dict:
+    """A message as an app gets it: no user id, only whether it is this app's own."""
+    return {"id": item["id"], "at": int(item.get("at") or 0), "name": str(item.get("name") or ""),
+            "text": str(item.get("text") or ""), "mine": bool(me) and item.get("uid") == me, "admin": bool(item.get("admin"))}
+
+
+def chat_ago(seconds: int) -> str:
+    return ("الآن" if seconds < 60 else f"قبل {seconds // 60} د" if seconds < 3600 else f"قبل {seconds // 3600} س")
+
+
+def chat_panel(codes: list) -> dict:
+    """The owner's «الدردشة» tab: the messages, newest first, each with whom the owner knows it as; and the muted."""
+    labels = {row.get("id"): (row.get("label") or row.get("code") or "") for row in codes}
+    users = {row.get("id"): str((row.get("account") or {}).get("user") or "") for row in codes}
+    now = int(time.time())
+    with CHAT_LOCK:
+        data = _chat()
+        if _chat_prune(data, now):
+            _chat_save()
+        items, muted, names, on = list(data["items"]), dict(data["muted"]), dict(data["names"]), data["on"]
+    rows = []
+    for item in reversed(items):
+        uid = str(item.get("uid") or "")
+        rows.append({"id": item["id"], "name": item.get("name") or "", "text": item.get("text") or "",
+                     "admin": bool(item.get("admin")), "uid": uid, "muted": uid in muted, "chosen": uid in names,
+                     "who": (labels.get(uid) or "مستخدم محذوف") if uid else "", "ago": chat_ago(now - int(item.get("at") or 0))})
+    quiet = [{"uid": uid, "name": users.get(uid) or names.get(uid) or "", "who": labels.get(uid) or "مستخدم محذوف"}
+             for uid in muted]
+    return {"on": on, "msgs": rows, "muted": quiet, "count": len(items),       # ("msgs": a dict's "items" is its method in the page)
+            "writers": len({item.get("uid") for item in items if item.get("uid")})}
+
+
 GEMINI_DEFAULT_MODEL = "gemini-3.5-flash"
 CLAUDE_DEFAULT_MODEL = "claude-haiku-5-5"
 OPENROUTER_DEFAULT_MODEL = "google/gemini-2.5-flash"
@@ -3570,6 +3738,8 @@ input[type=file].fs{height:auto;padding:10px 12px;width:100%;margin-bottom:4px}
 .ma{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}.ma .btn{margin:0}.ma .ib{width:38px;height:38px}
 .ma form{margin:0}.rp{flex-basis:100%}.rp summary{list-style:none;cursor:pointer;display:inline-flex}.rp summary::-webkit-details-marker{display:none}
 .rp[open] summary{margin-bottom:10px}.rp .i{width:16px;height:16px}
+.cl li.ad{background:var(--prisoft);border-color:transparent}.cl .nh{flex-wrap:wrap}.cl .nh b{font-size:14px}
+.cs{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:13px;color:var(--mut)}.cs b{color:var(--ink);font-size:15px}
 .nx{margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere}.nr{font-size:12.5px;margin-top:4px}
 .g2{display:grid;gap:12px;margin-top:12px}.g2 .card{margin:0}
 .ph{display:flex;gap:12px;align-items:center}
@@ -3682,6 +3852,7 @@ main{padding-bottom:56px}
 <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01"/></symbol>
 <symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
 <symbol id="i-msg" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+<symbol id="i-chat" viewBox="0 0 24 24"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/></symbol>
 <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
 <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></symbol>
 <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11 12 4l9 7"/><path d="M5.5 9.5V20h4.5v-5.5h4V20h4.5V9.5"/></symbol>
@@ -3695,6 +3866,7 @@ main{padding-bottom:56px}
 <button type="button" data-t="users" aria-current="page">{{ic('users')}}<span>المستخدمون</span></button>
 <button type="button" data-t="keys">{{ic('key')}}<span>المفاتيح</span>{% if nokey %}<i class="dot" title="لا يوجد مفتاح للكاتب الحالي"></i>{% endif %}</button>
 <button type="button" data-t="notices">{{ic('bell')}}<span>التنبيهات</span></button>
+<button type="button" data-t="chat">{{ic('chat')}}<span>الدردشة</span>{% if not chat.on %}<i class="dot" title="الدردشة متوقفة"></i>{% endif %}</button>
 <button type="button" data-t="support">{{ic('msg')}}<span>الرسائل</span>{% if unread %}<i class="cnt" title="{{unread}} رسالة جديدة">{{unread}}</i>{% endif %}</button>
 <button type="button" data-t="failures">{{ic('alert')}}<span>الأعطال</span>{% if failures_new %}<i class="cnt" title="{{failures_new}} عطل جديد">{{failures_new}}</i>{% endif %}</button>
 <button type="button" data-t="script">{{ic('code')}}<span>السكربت</span>{% if script_can_publish %}<i class="dot" title="تحديث جاهز للنشر"></i>{% endif %}</button>
@@ -3901,6 +4073,32 @@ if(j.ok){show(j.comment,false,'\u2066'+j.chars+' / '+j.limit+'\u2069 حرف',j.t
 <p class="nx">{{n.text}}</p><p class="mut nr">{{n.reach}}</p></li>{% endfor %}</ul>
 {% else %}<p class="mut" style="margin-top:8px">لم ترسل أي تنبيه بعد.</p>{% endif %}
 </div>
+</section>
+
+<section class="panel" id="p-chat">
+<div class="card pad"><div class="sh"><h2>الدردشة</h2>
+<form method="post" action="/{{admin}}/chat/switch" data-toast="{{ 'أُوقفت الدردشة' if chat.on else 'شُغّلت الدردشة' }}"><input type="hidden" name="on" value="{{ '0' if chat.on else '1' }}"><button class="sw{{ ' on' if chat.on else '' }}" role="switch" aria-checked="{{ 'true' if chat.on else 'false' }}" aria-label="الدردشة تعمل"><i></i></button></form></div>
+<p class="mut">دردشة جماعية بين كل المستخدمين داخل التطبيق: تظهر كل رسالة باسم كاتبها، وتُحذف بعد ٢٤ ساعة. {{ 'تعمل الآن.' if chat.on else 'متوقفة الآن، وزرّها مخفي في التطبيقات.' }}</p>
+<p class="cs"><span><b>{{chat.count}}</b> رسالة</span><span><b>{{chat.writers}}</b> مستخدم كتب</span><span>خلال آخر ٢٤ ساعة</span></p>
+</div>
+<form class="card pad" method="post" action="/{{admin}}/chat/send" data-toast="تم الإرسال">
+<h2>اكتب في الدردشة</h2><p class="mut">تظهر رسالتك للجميع باسم «الإدارة» مع علامة مميزة.</p>
+<textarea class="ta" name="text" rows="3" maxlength="500" required placeholder="اكتب رسالة…"></textarea>
+<button class="btn wide" style="margin-top:12px">{{ic('chat')}}إرسال</button>
+</form>
+<div class="card pad"><div class="sh"><h2>الرسائل</h2>{% if chat.msgs %}<form method="post" action="/{{admin}}/chat/delete" data-title="حذف كل الرسائل؟" data-confirm="تُحذف كل رسائل الدردشة من الخادم ومن تطبيقات المستخدمين." data-yes="حذف الكل" data-kind="danger" data-toast="حُذفت كل الرسائل"><input type="hidden" name="id" value="0"><button class="btn ghost sm">حذف الكل</button></form>{% endif %}</div>
+{% if chat.msgs %}<ul class="nl cl">{% for m in chat.msgs %}<li{{ ' class=ad' if m.admin else '' }}>
+<div class="nh"><b><bdi>{{m.name}}</bdi></b>{% if m.admin %}<span class="nb">رسالتك</span>{% elif m.who and m.who|lower != m.name|lower %}<span class="mut"><bdi>{{m.who}}</bdi></span>{% endif %}{% if m.muted %}<span class="nb k-urgent">ممنوع</span>{% endif %}<span class="mut">{{m.ago}}</span>
+<form method="post" action="/{{admin}}/chat/delete" data-title="حذف الرسالة؟" data-confirm="تُحذف من الدردشة عند الجميع." data-yes="حذف" data-kind="danger" data-toast="تم حذف الرسالة"><input type="hidden" name="id" value="{{m.id}}"><button class="ib" aria-label="حذف الرسالة">{{ic('trash')}}</button></form></div>
+<p class="nx" dir="auto">{{m.text}}</p>
+{% if m.uid %}<div class="ma" style="margin-top:8px">{% if m.muted %}<form method="post" action="/{{admin}}/chat/mute" data-toast="أُلغي المنع"><input type="hidden" name="uid" value="{{m.uid}}"><input type="hidden" name="on" value="0"><button class="btn ghost sm">إلغاء المنع</button></form>
+{% else %}<form method="post" action="/{{admin}}/chat/mute" data-title="منع «{{m.name}}» من الكتابة؟" data-confirm="لن يستطيع الكتابة في الدردشة حتى تلغي المنع، وتُحذف رسائله منها الآن." data-yes="منع" data-kind="danger" data-toast="تم المنع"><input type="hidden" name="uid" value="{{m.uid}}"><input type="hidden" name="on" value="1"><input type="hidden" name="wipe" value="1"><button class="btn ghost sm">منع من الكتابة</button></form>{% endif %}
+{% if m.chosen %}<form method="post" action="/{{admin}}/chat/rename" data-title="تغيير اسم «{{m.name}}»؟" data-confirm="يُطلب منه اختيار اسم جديد قبل أن يكتب مرة أخرى. رسائله السابقة تبقى باسمها القديم." data-yes="تغيير" data-toast="سيختار اسمًا جديدًا"><input type="hidden" name="uid" value="{{m.uid}}"><button class="btn ghost sm">تغيير اسمه</button></form>{% endif %}</div>{% endif %}
+</li>{% endfor %}</ul>
+{% else %}<p class="mut" style="margin-top:8px">لا رسائل خلال آخر ٢٤ ساعة.</p>{% endif %}
+</div>
+{% if chat.muted %}<div class="card pad"><h2>الممنوعون من الكتابة</h2><ul class="nl">{% for u in chat.muted %}<li><div class="nh"><b><bdi>{{u.name or 'بدون اسم'}}</bdi></b>{% if u.who and u.who|lower != (u.name or '')|lower %}<span class="mut"><bdi>{{u.who}}</bdi></span>{% endif %}
+<form method="post" action="/{{admin}}/chat/mute" data-toast="أُلغي المنع"><input type="hidden" name="uid" value="{{u.uid}}"><input type="hidden" name="on" value="0"><button class="btn ghost sm">إلغاء المنع</button></form></div></li>{% endfor %}</ul></div>{% endif %}
 </section>
 
 <section class="panel" id="p-support">
@@ -4175,7 +4373,7 @@ function take(k){var v=sget(k);if(v==null)return null;sset(k);var at=v.indexOf('
 function toast(m){var t=D.createElement('div');t.className='toast';t.textContent=m;$('.toasts').appendChild(t);setTimeout(function(){t.classList.add('out');setTimeout(function(){t.remove()},300)},2400)}
 
 /* sections */
-var TABS=['users','keys','notices','support','failures','script','link'];
+var TABS=['users','keys','notices','chat','support','failures','script','link'];
 function tab(n,byUser){if(TABS.indexOf(n)<0)n='users';
 $$('.panel').forEach(function(p){p.classList.toggle('on',p.id==='p-'+n)});
 $$('.nav button').forEach(function(b){if(b.dataset.t===n)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
@@ -4451,6 +4649,7 @@ def dashboard():
     all_messages = load_support()["items"]
     return render_template_string(
         DASHBOARD, admin=ADMIN, app_link=app_link(), codes=rows, stats=stats,
+        chat=chat_panel(codes),
         notices=notices, notice_kinds=NOTICE_KINDS, messages=messages,
         unread=sum(1 for m in all_messages if not m.get("read")), messages_total=len(all_messages),
         failures=failures, failures_new=sum(1 for f in all_failures if not f.get("read")), failures_total=len(all_failures),
@@ -5829,6 +6028,91 @@ def notice_delete():
     return redirect(f"/{ADMIN}")
 
 
+@app.post(f"/{ADMIN}/chat/switch")
+def chat_switch():
+    if not logged_in():
+        return redirect(f"/{ADMIN}")
+    with CHAT_LOCK:
+        _chat()["on"] = request.form.get("on") == "1"
+        _chat_save()
+    return redirect(f"/{ADMIN}")
+
+
+@app.post(f"/{ADMIN}/chat/send")
+def chat_owner_send():
+    """The owner writes in the chat, as «الإدارة» (marked as such in the apps)."""
+    if not logged_in():
+        return redirect(f"/{ADMIN}")
+    text = chat_text(request.form.get("text"))
+    if text:
+        now = int(time.time())
+        with CHAT_LOCK:
+            data = _chat()
+            _chat_prune(data, now)
+            _chat_add(data, {"at": now, "uid": "", "name": CHAT_ADMIN, "text": text, "admin": True})
+    return redirect(f"/{ADMIN}")
+
+
+def _chat_drop(data: dict, pick) -> None:
+    """(Under CHAT_LOCK.) The messages picked go, and the apps are told so on their next request."""
+    now = int(time.time())
+    kept = []
+    for item in data["items"]:
+        if pick(item):
+            data["gone"].append([item["id"], now])
+        else:
+            kept.append(item)
+    data["items"] = kept
+
+
+@app.post(f"/{ADMIN}/chat/delete")
+def chat_owner_delete():
+    """One message (its id), or all of them (id 0)."""
+    if not logged_in():
+        return redirect(f"/{ADMIN}")
+    try:
+        target = int(request.form.get("id") or -1)
+    except (TypeError, ValueError):
+        target = -1
+    if target >= 0:
+        with CHAT_LOCK:
+            data = _chat()
+            _chat_drop(data, lambda item: target == 0 or item["id"] == target)
+            _chat_save()
+    return redirect(f"/{ADMIN}")
+
+
+@app.post(f"/{ADMIN}/chat/mute")
+def chat_owner_mute():
+    """A user may write no more (on=1, and with wipe=1 its messages go too), or may again (on=0)."""
+    if not logged_in():
+        return redirect(f"/{ADMIN}")
+    uid = str(request.form.get("uid") or "")[:64]
+    if uid:
+        with CHAT_LOCK:
+            data = _chat()
+            if request.form.get("on") == "1":
+                data["muted"][uid] = int(time.time())
+                if request.form.get("wipe") == "1":
+                    _chat_drop(data, lambda item: item.get("uid") == uid)
+            else:
+                data["muted"].pop(uid, None)
+            _chat_save()
+    return redirect(f"/{ADMIN}")
+
+
+@app.post(f"/{ADMIN}/chat/rename")
+def chat_owner_rename():
+    """A user signed in with a code chooses its chat name again (before it writes once more)."""
+    if not logged_in():
+        return redirect(f"/{ADMIN}")
+    uid = str(request.form.get("uid") or "")[:64]
+    with CHAT_LOCK:
+        if _chat()["names"].pop(uid, None) is not None:
+            _chat_save()
+    return redirect(f"/{ADMIN}")
+
+
 @app.get(f"/{ADMIN}/support/<int:message_id>/<int:index>")
 def support_file(message_id: int, index: int):
     if not logged_in():
@@ -6637,6 +6921,10 @@ def api_register():
     if made:
         return api_err(f"أُنشئ على هذا الجوال حساب من قبل باسم «{(made.get('account') or {}).get('user') or made.get('label')}». "
                        "سجّل الدخول به. لكل جوال حساب واحد.")
+    if chat_reserved(name):
+        return api_err("هذا الاسم محجوز. اختر اسمًا آخر.")
+    if chat_name_taken(name):
+        return api_err("اسم المستخدم مأخوذ. اختر اسمًا آخر.")
     if taken:
         return api_err("اسم المستخدم مأخوذ. اختر اسمًا آخر.")
     if not signup_allowed():
@@ -7102,6 +7390,100 @@ def api_notices():
         after = 0
     items, last = notices_for(row["id"], after)
     return api_ok(notices=items, last=last)
+
+
+@app.post(f"/{API}/chat")
+def api_chat():
+    """«الدردشة» for an app: the messages after the last one it has (the newest CHAT_FIRST the first time, or when it
+    is far behind: then "fresh", and it starts again from these), the ones the owner deleted, and this user's place
+    (its name, whether it may write). When the owner stopped the chat: on=false only."""
+    body = request.get_json(silent=True) or {}
+    who = chat_who(body.get("token"))
+    if not who:
+        return api_err("انتهت صلاحية الدخول أو أوقِف الرمز أو نُقل لجهاز آخر. أعد إدخال الرمز.", 200)
+    try:
+        after = max(0, int(body.get("after") or 0))
+    except (TypeError, ValueError):
+        after = 0
+    now = int(time.time())
+    with CHAT_LOCK:
+        data = _chat()
+        if _chat_prune(data, now):
+            _chat_save()
+        if not data["on"]:
+            return api_ok(on=False, now=now)
+        if after > data["seq"]:                 # (the chat was started again: what the app holds is not ours)
+            after = 0
+        new = [item for item in data["items"] if item["id"] > after]
+        fresh = after == 0 or len(new) > CHAT_FIRST
+        items = [chat_public(item, who["id"]) for item in new[-CHAT_FIRST:]]
+        gone = [item[0] for item in data["gone"] if item[0] <= after] if not fresh else []
+        me = {"name": chat_name(who, data), "muted": who["id"] in data["muted"], "account": bool(who["user"])}
+        last = data["seq"]
+    return api_ok(on=True, now=now, last=last, items=items, gone=gone, fresh=fresh, me=me, keep=CHAT_KEEP)
+
+
+@app.post(f"/{API}/chat-send")
+def api_chat_send():
+    """A message from an app, under its user's name."""
+    body = request.get_json(silent=True) or {}
+    who = chat_who(body.get("token"))
+    if not who:
+        return api_err("انتهت صلاحية الدخول أو أوقِف الرمز أو نُقل لجهاز آخر. أعد إدخال الرمز.", 200)
+    text = chat_text(body.get("text"))
+    if not text:
+        return api_err("اكتب رسالة أولًا.")
+    now = time.time()
+    with CHAT_LOCK:
+        data = _chat()
+        _chat_prune(data, int(now))
+        if not data["on"]:
+            return api_err("الدردشة متوقفة الآن.")
+        if who["id"] in data["muted"]:
+            return api_err("لا يمكنك الكتابة في الدردشة الآن.")
+        name = chat_name(who, data)
+        if not name:
+            return api_err("اختر اسمًا يظهر في الدردشة أولًا.")
+        times = [at for at in _chat_times.get(who["id"], []) if now - at < CHAT_BURST[1]]
+        if times and now - times[-1] < CHAT_GAP:
+            return api_err("أرسلت رسالة للتو. انتظر لحظة ثم أرسل.")
+        if len(times) >= CHAT_BURST[0]:
+            return api_err("رسائل كثيرة في وقت قصير. انتظر قليلًا ثم أكمل.")
+        mine = next((item for item in reversed(data["items"]) if item.get("uid") == who["id"]), None)
+        if mine and mine.get("text") == text and now - int(mine.get("at") or 0) < CHAT_REPEAT:
+            return api_err("أرسلت هذه الرسالة نفسها للتو.")
+        _chat_times[who["id"]] = times + [now]
+        item = _chat_add(data, {"at": int(now), "uid": who["id"], "name": name, "text": text})
+        last = data["seq"]
+    return api_ok(item=chat_public(item, who["id"]), last=last, now=int(now))
+
+
+@app.post(f"/{API}/chat-name")
+def api_chat_name():
+    """The name a user signed in with a code writes under, chosen once (the owner can let it choose again).
+    A user with an account writes under its account's name."""
+    body = request.get_json(silent=True) or {}
+    who = chat_who(body.get("token"))
+    if not who:
+        return api_err("انتهت صلاحية الدخول أو أوقِف الرمز أو نُقل لجهاز آخر. أعد إدخال الرمز.", 200)
+    if who["user"]:
+        return api_err("اسمك في الدردشة هو اسم حسابك.")
+    name = str(body.get("name") or "").strip()
+    if not ACCOUNT_NAME.match(name):
+        return api_err("الاسم من 3 إلى 24 حرفًا أو رقمًا، بلا مسافات (يُسمح بـ _ و . و -).")
+    if chat_reserved(name):
+        return api_err("هذا الاسم محجوز. اختر اسمًا آخر.")
+    key = account_key(name)
+    accounts = {account_key(person["user"]) for person in chat_people().values() if person["user"]}
+    with CHAT_LOCK:
+        data = _chat()
+        if data["names"].get(who["id"]):
+            return api_err(f"اخترت اسمك في الدردشة من قبل: «{data['names'][who['id']]}».")
+        if key in accounts or any(account_key(chosen) == key for uid, chosen in data["names"].items() if uid != who["id"]):
+            return api_err("هذا الاسم مأخوذ. اختر اسمًا آخر.")
+        data["names"][who["id"]] = name
+        _chat_save()
+    return api_ok(name=name)
 
 
 @app.post(f"/{API}/app-latest")

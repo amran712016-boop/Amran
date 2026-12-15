@@ -286,6 +286,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
       --ic-hash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 9h16M4 15h16M10 3 8 21M16 3l-2 18'/%3E%3C/svg%3E");
       --ic-terminal: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 17 6-6-6-6M12 19h8'/%3E%3C/svg%3E");
       --ic-back: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14M13 6l6 6-6 6'/%3E%3C/svg%3E");
+      --ic-chats: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z'/%3E%3Cpath d='M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1'/%3E%3C/svg%3E");
+      --ic-clock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E");
     }
 
     /* the page in an ordinary browser (the app itself is always light) */
@@ -390,6 +392,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .i-clip { --m: var(--ic-clip); } .i-send { --m: var(--ic-send); } .i-headset { --m: var(--ic-headset); }
     .i-terminal { --m: var(--ic-terminal); } .i-hash { --m: var(--ic-hash); }
     .i-trash { --m: var(--ic-trash); } .i-back { --m: var(--ic-back); }
+    .i-chats { --m: var(--ic-chats); } .i-clock { --m: var(--ic-clock); } .i-wifi-off { --m: var(--ic-wifi-off); }
 
     /* ------------------------------------------------------------------ hero */
     .mast {
@@ -1677,6 +1680,212 @@ EMBEDDED_PAGE = r'''<!doctype html>
     @keyframes live { 0% { box-shadow: 0 0 0 0 rgba(50, 213, 131, 0.55); } 70% { box-shadow: 0 0 0 6px rgba(50, 213, 131, 0); } 100% { box-shadow: 0 0 0 0 rgba(50, 213, 131, 0); } }
     @keyframes slide { from { transform: translateX(170%); } to { transform: translateX(-270%); } }
 
+    /* ------------------------------------------------------------------ «الدردشة» (the chat button at the top right)
+       Across from the app's «الدعم» button and in its likeness (34 px, white, 6 px from the top and 9 px from the
+       side), with a red count of the messages others wrote since the chat was last open. The chat is a sheet. */
+    .chat-fab {
+      position: fixed; z-index: 60;
+      top: calc(6px + env(safe-area-inset-top));
+      right: max(9px, calc(50% - 271px));          /* (a wide screen: at the page's corner) */
+      display: grid; place-items: center;
+      width: 34px; height: 34px; padding: 0;
+      border-radius: 50%; border: 1px solid var(--line);
+      color: var(--brand); background: var(--surface);
+      box-shadow: 0 1px 3px rgba(16, 24, 40, 0.16), 0 2px 6px rgba(16, 24, 40, 0.1);
+      -webkit-tap-highlight-color: transparent;
+      transition: transform 0.12s var(--ease);
+    }
+    .chat-fab .i { width: 19px; height: 19px; }
+    .chat-fab:active { transform: scale(0.94); }
+    .chat-badge {
+      position: absolute; top: -6px; left: -7px;
+      min-width: 18px; height: 18px; padding: 0 5px;
+      display: grid; place-items: center;
+      border-radius: 999px; background: #d92d20; color: #fff;
+      box-shadow: 0 0 0 2px var(--surface);
+      font-size: 10.5px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums;
+      animation: chat-bump 0.36s var(--ease) both;
+    }
+    @keyframes chat-bump { 0% { transform: scale(0.3); } 60% { transform: scale(1.15); } 100% { transform: none; } }
+    body.chat-on .brand { padding-inline-start: 42px; }     /* (room for it, as for «الدعم» on the other side) */
+    @media (max-width: 359px) {        /* (a narrow phone: the page's edge is nearer the buttons, less room is needed) */
+      body[data-app="1"] .brand { padding-inline-end: 32px; }
+      body.chat-on .brand { padding-inline-start: 32px; }
+    }
+    body.chat-open { overflow: hidden; }
+    body.st-open .chat-fab { visibility: hidden; }
+    @media (max-height: 300px) { .chat-fab { display: none; } body.chat-on .brand { padding-inline-start: 0; } }
+
+    .usage-sheet.chat-sheet {
+      display: flex; flex-direction: column;
+      height: 88vh; height: 88dvh; max-height: none;
+      padding: 0; overflow: hidden;
+    }
+    .chat-sheet:focus { outline: none; }
+    .chat-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 20px 14px 11px; border-bottom: 1px solid var(--line); }
+    .chat-mark {
+      flex: none; display: grid; place-items: center;
+      width: 38px; height: 38px; border-radius: 12px; color: #fff;
+      background: linear-gradient(135deg, #5b8cff 0%, #7c5cff 100%);
+      box-shadow: 0 6px 14px -6px rgba(91, 140, 255, 0.8);
+    }
+    .chat-mark .i { width: 19px; height: 19px; }
+    .chat-titles { flex: 1; min-width: 0; display: grid; gap: 1px; }
+    .chat-titles b { font-size: 15.5px; font-weight: 600; line-height: 1.35; }
+    .chat-titles span { font-size: 11.5px; line-height: 1.5; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .chat-body { position: relative; flex: 1; min-height: 0; display: flex; background: var(--surface-2); }
+    .chat-list {
+      position: relative; flex: 1; min-width: 0;
+      display: flex; flex-direction: column;
+      padding: 10px 10px 12px;
+      overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none;
+    }
+    .chat-list:focus-visible { outline-offset: -2px; }
+    .chat-list > :first-child { margin-top: auto; }          /* (a few messages sit at the bottom, by the box) */
+    .cm { display: flex; align-items: flex-start; gap: 6px; margin-top: 2px; }
+    .cm.first { margin-top: 9px; }
+    .cm.mine { justify-content: flex-end; }
+    .cm-av {
+      flex: none; display: grid; place-items: center;
+      width: 30px; height: 30px; border-radius: 50%;
+      color: #fff; background: var(--av); font-size: 13px; font-weight: 600; line-height: 1;
+    }
+    .cm-av.blank { height: 0; visibility: hidden; }
+    .cm-av .i { width: 15px; height: 15px; }
+    .cm-c { min-width: 0; max-width: min(80%, 440px); display: grid; justify-items: start; }
+    .cm.mine .cm-c { justify-items: end; }
+    .cm-b {
+      position: relative; min-width: 0; max-width: 100%;
+      padding: 5px 11px 7px;
+      border: 1px solid var(--line); border-radius: 16px;
+      background: var(--surface); color: var(--text);
+      box-shadow: var(--sh-1);
+      font-size: 13.5px; line-height: 1.6; overflow-wrap: anywhere;
+    }
+    .cm.first:not(.mine) .cm-b { border-start-start-radius: 5px; }
+    .cm.mine .cm-b { background: #2f5bea; border-color: #2f5bea; color: #fff; }
+    .cm.mine.first .cm-b { border-start-end-radius: 5px; }
+    .cm.is-wait .cm-b, .cm.is-send .cm-b { opacity: 0.8; }
+    .cm.is-fail .cm-b { box-shadow: 0 0 0 2px var(--bad-line); }
+    .cm-n { display: flex; align-items: center; gap: 4px; min-width: 0; margin-bottom: 1px; font-size: 12px; font-weight: 600; line-height: 1.5; color: var(--nc); }
+    .cm-n bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cm-n .i { width: 12px; height: 12px; }
+    .cm-t { white-space: pre-wrap; }
+    .cm-t[dir="rtl"] { text-align: right; }
+    .cm-t[dir="ltr"] { text-align: left; }
+    .cm-sp { display: inline-block; width: 38px; height: 1px; }      /* room at the end of the last line for the time */
+    .cm.mine .cm-sp { width: 54px; }
+    .cm-m {
+      position: absolute; bottom: 5px; left: 10px;
+      display: inline-flex; align-items: center; gap: 3px;
+      direction: ltr; font-size: 10.5px; line-height: 1; color: var(--text-3);
+      font-variant-numeric: tabular-nums; pointer-events: none;
+    }
+    .cm-t[dir="ltr"] + .cm-m { left: auto; right: 10px; }
+    .cm.mine .cm-m { color: rgba(255, 255, 255, 0.9); }
+    .cm-m .i { width: 13px; height: 13px; }
+    .cm-fail { display: grid; justify-items: end; margin-top: 3px; font-size: 11.5px; line-height: 1.6; text-align: end; color: var(--bad); }
+    .cm-acts { display: flex; gap: 16px; }
+    .cm-fail button { padding: 3px 0; border: 0; background: none; font-size: 12px; font-weight: 600; color: var(--brand); }
+    .cm.h0 { --av: #175cd3; --nc: #175cd3; } .cm.h1 { --av: #3538cd; --nc: #3538cd; }
+    .cm.h2 { --av: #6927da; --nc: #6927da; } .cm.h3 { --av: #c11574; --nc: #c11574; }
+    .cm.h4 { --av: #c01048; --nc: #c01048; } .cm.h5 { --av: #c4320a; --nc: #c4320a; }
+    .cm.h6 { --av: #067647; --nc: #067647; } .cm.h7 { --av: #107569; --nc: #107569; }
+    .cm.admin { --av: #b54708; --nc: #b54708; }
+    .cm.admin .cm-b { background: #fffaeb; border-color: #fedf89; }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) .cm.h0 { --nc: #84caff; } :root:not([data-theme="light"]) .cm.h1 { --nc: #a4bcfd; }
+      :root:not([data-theme="light"]) .cm.h2 { --nc: #bdb4fe; } :root:not([data-theme="light"]) .cm.h3 { --nc: #faa7e0; }
+      :root:not([data-theme="light"]) .cm.h4 { --nc: #fea3b4; } :root:not([data-theme="light"]) .cm.h5 { --nc: #f7b27a; }
+      :root:not([data-theme="light"]) .cm.h6 { --nc: #75e0a7; } :root:not([data-theme="light"]) .cm.h7 { --nc: #5fe9d0; }
+      :root:not([data-theme="light"]) .cm.admin { --nc: #fdb022; }
+      :root:not([data-theme="light"]) .cm.admin .cm-b { background: #2a1f0e; border-color: #4e3a12; }
+    }
+    .cm-day {
+      align-self: center; margin: 12px 0 3px; padding: 2px 10px;
+      border: 1px solid var(--line); border-radius: 999px; background: var(--surface);
+      font-size: 11px; font-weight: 500; line-height: 1.7; color: var(--text-3);
+    }
+    .cm-new { display: flex; align-items: center; gap: 8px; margin: 12px 2px 0; font-size: 11px; font-weight: 600; color: var(--brand); }
+    .cm-new::before, .cm-new::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: 0.35; }
+    .cm-note {
+      align-self: center; max-width: 94%; margin: 2px 0 4px; padding: 7px 12px;
+      border-radius: 12px; background: var(--surface-3); color: var(--text-2);
+      font-size: 11.5px; line-height: 1.7; text-align: center;
+    }
+    .chat-down {
+      position: absolute; bottom: 10px; left: 50%; z-index: 1;
+      display: inline-flex; align-items: center; gap: 6px;
+      height: 30px; padding: 0 12px; border: 0; border-radius: 999px;
+      background: #2f5bea; color: #fff; font-size: 12px; font-weight: 600;
+      box-shadow: var(--sh-2); transform: translateX(-50%);
+      animation: fade 0.2s ease-out both;
+    }
+    .chat-down .i { width: 14px; height: 14px; transform: rotate(90deg); }
+    .chat-state { flex: none; padding: 7px 14px; border-top: 1px solid var(--line); background: var(--surface-3); color: var(--text-2); font-size: 12px; line-height: 1.6; text-align: center; }
+    .chat-form {
+      flex: none; display: flex; align-items: flex-end; gap: 8px;
+      padding: 9px 12px calc(9px + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--line); background: var(--surface);
+    }
+    .chat-field { position: relative; flex: 1; min-width: 0; }
+    .chat-field textarea {
+      display: block; width: 100%; height: 42px; min-height: 42px; max-height: 128px;
+      padding: 9px 15px; resize: none; overflow-y: auto;
+      border: 1px solid var(--line-2); border-radius: 21px;
+      background: var(--surface-2); color: var(--text);
+      font-size: 14px; line-height: 1.6;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .chat-field textarea::placeholder { color: var(--text-3); }
+    .chat-field textarea:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+    .chat-count {
+      position: absolute; bottom: calc(100% + 6px); left: 6px;
+      padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px;
+      background: var(--surface); box-shadow: var(--sh-1);
+      font-size: 11px; line-height: 1.6; color: var(--text-3); font-variant-numeric: tabular-nums;
+    }
+    .chat-count.full { color: var(--bad); border-color: var(--bad-line); }
+    .chat-send {
+      flex: none; display: grid; place-items: center;
+      width: 42px; height: 42px; padding: 0; border: 0; border-radius: 50%;
+      background: #2f5bea; color: #fff;
+      box-shadow: 0 6px 14px -6px rgba(47, 91, 234, 0.7);
+      transition: opacity 0.15s, transform 0.12s var(--ease);
+    }
+    .chat-send .i { width: 19px; height: 19px; margin-left: 2px; transform: scaleX(-1); }    /* (it points the way the writing goes) */
+    .chat-send:active:not(:disabled) { transform: scale(0.94); }
+    .chat-send:disabled { opacity: 0.4; box-shadow: none; cursor: default; }
+    .chat-name { flex: none; display: grid; gap: 6px; padding: 12px 14px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--surface); }
+    .chat-name label { font-size: 13px; font-weight: 600; }
+    .chat-hint { font-size: 11.5px; line-height: 1.7; color: var(--text-3); }
+    .chat-name-row { display: flex; gap: 8px; }
+    .chat-name-row input {
+      flex: 1; min-width: 0; height: 40px; padding: 0 12px;
+      border: 1px solid var(--line-2); border-radius: 11px;
+      background: var(--surface-2); color: var(--text); font-size: 14px;
+    }
+    .chat-name-row input:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+    .chat-name-row .btn { flex: none; min-height: 40px; }
+    .chat-name-err { font-size: 12px; line-height: 1.6; color: var(--bad); }
+    .chat-muted {
+      flex: none; display: flex; align-items: center; gap: 8px;
+      padding: 13px 14px calc(13px + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--line); background: var(--surface); color: var(--text-2); font-size: 12.5px;
+    }
+    .chat-muted .i { color: var(--bad); }
+    .chat-empty {
+      margin: auto; display: grid; justify-items: center; gap: 6px;
+      max-width: 300px; padding: 28px 18px; text-align: center;
+      font-size: 12.5px; line-height: 1.7; color: var(--text-3);
+    }
+    .chat-empty b { font-size: 14.5px; font-weight: 600; color: var(--text); }
+    .chat-empty .ce-ic { display: grid; place-items: center; width: 54px; height: 54px; margin-bottom: 4px; border-radius: 50%; background: var(--brand-soft); color: var(--brand); }
+    .chat-empty .ce-ic .i { width: 24px; height: 24px; }
+    .chat-spin { width: 22px; height: 22px; border: 2.5px solid var(--line-2); border-top-color: var(--brand); border-radius: 50%; animation: spin 0.8s linear infinite; }
+    .chat-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+    @media (min-width: 760px) { .usage-sheet.chat-sheet { height: min(88dvh, 720px); } }
+
     /* ------------------------------------------------------------------ «إحصائياتي» (the chart button at the top)
        The charts' service colors: the page's own four hues, at steps checked to stay apart as stacked columns
        (also for color-blind eyes), each mode on its own surface; money in teal, the hours in the page's blue. */
@@ -1860,8 +2069,9 @@ EMBEDDED_PAGE = r'''<!doctype html>
     }
   </style>
 </head>
-<body{% if in_app %} data-app="1"{% endif %}>
+<body{% if in_app %} data-app="1"{% endif %}{% if control_on %} class="chat-on"{% endif %}>
   {% if owner_copy %}<button id="cost-reset" class="cost-reset" type="button" tabindex="-1" aria-hidden="true"></button>{% endif %}
+  {% if control_on %}<button id="chat-open" class="chat-fab" type="button" aria-haspopup="dialog" aria-controls="chat-box" aria-label="الدردشة" title="الدردشة"><i class="i i-chats" aria-hidden="true"></i><span id="chat-badge" class="chat-badge" dir="ltr" aria-hidden="true" hidden></span></button>{% endif %}
   <main class="page">
     <header class="mast">
       <div class="brand">
@@ -2125,6 +2335,40 @@ EMBEDDED_PAGE = r'''<!doctype html>
       <button id="help-cancel" class="btn btn-ghost" type="button">إلغاء</button>
       <button id="help-send" class="btn btn-pine ic i-send" type="button">إرسال</button>
     </div>
+  </div>
+</div>{% endif %}
+{% if control_on %}<div id="chat-box" class="pc-backdrop" hidden>
+  <div class="usage-sheet chat-sheet" role="dialog" aria-modal="true" aria-labelledby="chat-title" aria-describedby="chat-sub" tabindex="-1">
+    <div class="chat-head">
+      <span class="chat-mark" aria-hidden="true"><i class="i i-chats"></i></span>
+      <div class="chat-titles">
+        <b id="chat-title">الدردشة</b>
+        <span id="chat-sub">لجميع المستخدمين · تُحذف الرسائل بعد 24 ساعة</span>
+      </div>
+      <button id="chat-close" class="usage-x" type="button" aria-label="إغلاق">×</button>
+    </div>
+    <div class="chat-body">
+      <div id="chat-list" class="chat-list" role="log" aria-label="الرسائل" tabindex="0"></div>
+      <button id="chat-down" class="chat-down" type="button" hidden><i class="i i-back" aria-hidden="true"></i><span id="chat-down-text">رسائل جديدة</span></button>
+    </div>
+    <p id="chat-state" class="chat-state" role="status" hidden></p>
+    <form id="chat-form" class="chat-form" autocomplete="off" novalidate hidden>
+      <div class="chat-field">
+        <textarea id="chat-input" rows="1" maxlength="500" dir="auto" placeholder="اكتب رسالة…" aria-label="رسالتك"></textarea>
+        <span id="chat-count" class="chat-count" dir="ltr" hidden></span>
+      </div>
+      <button id="chat-send" class="chat-send" type="submit" aria-label="إرسال" disabled><i class="i i-send" aria-hidden="true"></i></button>
+    </form>
+    <form id="chat-name-form" class="chat-name" autocomplete="off" novalidate hidden>
+      <label for="chat-name-input">اختر اسمك في الدردشة</label>
+      <p class="chat-hint">يظهر مع رسائلك لجميع المستخدمين، ولا يُغيَّر بعد حفظه.</p>
+      <div class="chat-name-row">
+        <input id="chat-name-input" type="text" maxlength="24" dir="auto" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="مثال: abu_ali">
+        <button id="chat-name-save" class="btn btn-pine" type="submit">حفظ</button>
+      </div>
+      <p id="chat-name-error" class="chat-name-err" role="alert" hidden></p>
+    </form>
+    <p id="chat-muted" class="chat-muted" hidden><i class="i i-alert" aria-hidden="true"></i><span>لا يمكنك الكتابة في الدردشة الآن.</span></p>
   </div>
 </div>{% endif %}
 <div id="fast-box" class="pc-backdrop pc-center" hidden>
@@ -5319,6 +5563,576 @@ EMBEDDED_PAGE = r'''<!doctype html>
     return () => { if (st.open) setTimeout(load, 60); };
   })();
 
+  // ---------------------------------------------------------------- «الدردشة» (the chat button at the top right)
+  // One room for every user of the program, kept 24 hours on the control server. Its button sits across from the
+  // app's «الدعم» and carries a red count of the messages others wrote since the chat was last open; the chat opens
+  // as a sheet over the page. It is asked every 3 seconds while open and every 30 while closed (only while the app
+  // is in view). A message shows at once, and as sent once the server has it; one that did not go stays, with
+  // «إعادة الإرسال».
+  const chatResume = (() => {
+    const fab = document.getElementById("chat-open");
+    const box = document.getElementById("chat-box");
+    if (!fab || !box) return () => {};
+    const byId = (id) => document.getElementById(id);
+    const sheet = box.querySelector(".chat-sheet");
+    const badge = byId("chat-badge"), list = byId("chat-list"), down = byId("chat-down"), downText = byId("chat-down-text");
+    const stateLine = byId("chat-state"), form = byId("chat-form"), input = byId("chat-input"), counter = byId("chat-count");
+    const sendButton = byId("chat-send"), nameForm = byId("chat-name-form"), nameInput = byId("chat-name-input");
+    const nameError = byId("chat-name-error"), nameSave = byId("chat-name-save"), mutedLine = byId("chat-muted");
+    const mainPage = document.querySelector("main.page");
+    const fine = !!(window.matchMedia && window.matchMedia("(pointer: fine)").matches);
+    const remember = (key, value) => { try { localStorage.setItem(key, value); } catch (_) {} };
+    const recall = (key) => { try { return localStorage.getItem(key); } catch (_) { return null; } };
+    const storedSeen = () => {
+      const value = parseInt(recall("x_chat_seen") || "", 10);
+      return Number.isFinite(value) && value >= 0 ? value : null;
+    };
+    const c = {
+      on: recall("x_chat_on") !== "0",        // (as it was last time: the button does not pop in a moment later)
+      known: false, open: false, message: "", fails: 0,
+      items: [], last: 0, skew: 0, keep: 86400,
+      me: {name: "", muted: false, account: false},
+      pending: [], keys: 0, seen: storedSeen(), divider: null, below: 0, stuck: true,
+      busy: false, again: false, timer: 0, started: 0,
+      sending: false, sentAt: 0, sendTimer: 0,
+    };
+    const nodes = new Map();                  // what the list shows, by key: {node, sig}
+    const norm = (text) => String(text || "").replace(/\s+/g, " ").trim();
+    const pad = (n) => String(n).padStart(2, "0");
+    const serverNow = () => Date.now() + c.skew;
+    const clock = (seconds) => { const when = new Date(seconds * 1000); return pad(when.getHours()) + ":" + pad(when.getMinutes()); };
+    const dayOf = (ms) => { const when = new Date(ms); return when.getFullYear() + "-" + (when.getMonth() + 1) + "-" + when.getDate(); };
+    function dayLabel(ms) {
+      const now = new Date(serverNow());
+      if (dayOf(ms) === dayOf(now.getTime())) return "اليوم";
+      if (dayOf(ms) === dayOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime())) return "أمس";
+      const when = new Date(ms);
+      return when.getDate() + "/" + (when.getMonth() + 1);
+    }
+    function hue(name) {
+      let hash = 0;
+      for (const ch of String(name).toLowerCase()) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+      return hash % 8;
+    }
+    const initial = (name) => (Array.from(String(name).replace(/^[_.\-]+/, ""))[0] || "؟").toUpperCase();
+    const RTL = /[֐-ࣿיִ-﷿ﹰ-ﻼ]/, LTR = /[A-Za-zÀ-ɏͰ-ԯ]/;
+    function direction(text) {                // (by its first letter: the time sits at the end of its last line)
+      for (const ch of text) {
+        if (RTL.test(ch)) return "rtl";
+        if (LTR.test(ch)) return "ltr";
+      }
+      return "rtl";
+    }
+    const plural = (n) => n === 1 ? "رسالة جديدة" : n === 2 ? "رسالتان جديدتان" : n <= 10 ? n + " رسائل جديدة" : n + " رسالة جديدة";
+
+    // ---- the count on the button: others' messages after the newest one read here
+    function unread() {
+      const stored = storedSeen();
+      if (stored !== null && (c.seen === null || stored > c.seen)) c.seen = stored;     // (read in another window)
+      if (c.seen === null) return 0;
+      let count = 0;
+      for (const item of c.items) if (item.id > c.seen && !item.mine) count += 1;
+      return count;
+    }
+    function markSeen() {
+      const newest = c.items.length ? c.items[c.items.length - 1].id : 0;
+      const value = Math.max(c.last, newest);
+      if (c.seen === null || value > c.seen) { c.seen = value; remember("x_chat_seen", String(value)); }
+    }
+    function paintBadge() {
+      const count = c.open || !c.on ? 0 : unread();
+      const text = count > 99 ? "99+" : String(count);
+      if (!count) badge.hidden = true;
+      else if (badge.hidden || badge.textContent !== text) {
+        badge.textContent = text;
+        badge.hidden = false;
+        badge.style.animation = "none";
+        void badge.offsetWidth;                 // (its little bounce again, for the new count)
+        badge.style.animation = "";
+      }
+      const label = count ? "الدردشة: " + plural(count) : "الدردشة";
+      if (fab.getAttribute("aria-label") !== label) { fab.setAttribute("aria-label", label); fab.title = label; }
+    }
+    function paintOn() {
+      fab.hidden = !c.on;
+      document.body.classList.toggle("chat-on", c.on);
+      paintBadge();
+    }
+
+    // ---- asking the program
+    const pace = () => (c.open ? 3000 : 30000) * (c.fails > 2 ? 4 : c.fails ? 2 : 1);
+    function plan(ms) { clearTimeout(c.timer); c.timer = setTimeout(poll, ms); }
+    async function poll() {
+      clearTimeout(c.timer);
+      if (document.hidden) return;                       // (the app is away: asked again when it comes back)
+      if (c.busy || c.sending) { c.again = true; return; }
+      c.busy = true;
+      c.again = false;
+      c.started = Date.now();
+      try {
+        const response = await fetchWithTimeout(apiRoot + "/chat?after=" + c.last, {headers: {"X-CSRF-Token": csrf}, cache: "no-store"}, 20000);
+        const data = await response.json().catch(() => null);
+        if (data && data.success) { c.fails = 0; take(data); }
+        else c.fails += 1;
+      } catch (error) {
+        // (dropped when the phone came back to the app: asked again at once)
+        if (!(error && error.name === "AbortError" && Date.now() - c.started < 19000)) c.fails += 1;
+      } finally {
+        c.busy = false;
+      }
+      paint(false);
+      if (c.again) poll();
+      else plan(pace());
+    }
+    function take(data) {
+      c.known = true;
+      if (!data.on) {                                    // (stopped from the control panel, or not for this user)
+        c.on = false;
+        c.message = String(data.message || "");
+        c.items = [];
+        c.pending = [];
+        c.last = 0;
+        remember("x_chat_on", "0");
+        paintOn();
+        return;
+      }
+      c.on = true;
+      c.message = "";
+      remember("x_chat_on", "1");
+      if (Number(data.now) > 0) c.skew = Number(data.now) * 1000 - Date.now();
+      c.keep = Number(data.keep) > 0 ? Number(data.keep) : 86400;
+      if (data.me) c.me = {name: String(data.me.name || ""), muted: !!data.me.muted, account: !!data.me.account};
+      const incoming = Array.isArray(data.items) ? data.items : [];
+      if (data.fresh) c.items = incoming.slice();
+      else {
+        if (Array.isArray(data.gone) && data.gone.length) {          // (deleted from the control panel)
+          const gone = new Set(data.gone);
+          c.items = c.items.filter((item) => !gone.has(item.id));
+        }
+        const have = new Set(c.items.map((item) => item.id));
+        for (const item of incoming) if (!have.has(item.id)) { c.items.push(item); have.add(item.id); }
+        c.items.sort((a, b) => a.id - b.id);
+      }
+      for (const item of incoming) if (item.mine) settle(item);
+      c.last = Math.max(0, Number(data.last) || 0);
+      if (c.seen === null || c.seen > c.last) { c.seen = c.last; remember("x_chat_seen", String(c.last)); }   // (first time: none counted)
+      prune();
+      paintOn();
+    }
+    function settle(item) {                              // one of mine that arrived: its copy waiting here goes
+      const text = norm(item.text);
+      const at = c.pending.findIndex((p) => p.state !== "wait" && item.id > p.after && norm(p.text) === text);
+      if (at >= 0) c.pending.splice(at, 1);
+    }
+    function prune() {                                   // (24 hours, by the server's clock)
+      const edge = serverNow() / 1000 - c.keep;
+      c.items = c.items.filter((item) => item.at > edge);
+      if (c.items.length > 400) c.items = c.items.slice(-400);
+    }
+
+    // ---- sending: one at a time, a little apart (the server refuses two within 2 seconds)
+    function queue(text) {
+      c.pending.push({key: ++c.keys, text, state: "wait", error: "", after: c.last, at: serverNow() / 1000});
+      paint(true);
+      pump();
+    }
+    function pump() {
+      clearTimeout(c.sendTimer);
+      if (c.sending) return;
+      const next = c.pending.find((p) => p.state === "wait");
+      if (!next) return;
+      const wait = c.sentAt + 2200 - Date.now();
+      if (wait > 0) { c.sendTimer = setTimeout(pump, wait); return; }
+      deliver(next);
+    }
+    async function deliver(p) {
+      c.sending = true;
+      p.state = "send";
+      paint(false);
+      let failed = "";
+      try {
+        const response = await fetchWithTimeout(apiRoot + "/chat", {
+          method: "POST",
+          headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf},
+          body: JSON.stringify({csrf_token: csrf, text: p.text}),
+        }, 20000);
+        const data = await response.json().catch(() => null);
+        if (data && data.success && data.item) {
+          const at = c.pending.indexOf(p);
+          if (at >= 0) c.pending.splice(at, 1);
+          if (!c.items.some((item) => item.id === data.item.id)) {
+            c.items.push(data.item);
+            c.items.sort((a, b) => a.id - b.id);
+          }
+        } else failed = (data && data.message) || "تعذّر الإرسال. أعد المحاولة.";
+      } catch (_) {
+        failed = "تعذّر الإرسال. تأكد من الاتصال ثم أعد المحاولة.";
+      }
+      c.sending = false;
+      c.sentAt = Date.now();
+      if (failed) {
+        // (the ones after it wait with it, to go again in order; and the chat as it is now: stopped, muted, a name)
+        for (const q of c.pending) if (q === p || q.state === "wait") { q.state = "fail"; q.error = failed; }
+        c.again = true;
+      }
+      paint(!failed);
+      if (c.again) poll();
+      pump();
+    }
+
+    // ---- the list
+    function reconcile(wanted) {                         // (only what changed is touched: a reader hears only the new)
+      const keys = new Set(wanted.map((entry) => entry.key));
+      for (const [key, slot] of nodes) if (!keys.has(key)) { slot.node.remove(); nodes.delete(key); }
+      let before = null;
+      for (const entry of wanted) {
+        let slot = nodes.get(entry.key);
+        if (slot && slot.sig !== entry.sig) {
+          const node = entry.make();
+          slot.node.replaceWith(node);
+          slot.node = node;
+          slot.sig = entry.sig;
+        } else if (!slot) {
+          slot = {node: entry.make(), sig: entry.sig};
+          nodes.set(entry.key, slot);
+        }
+        const spot = before ? before.nextSibling : list.firstChild;
+        if (spot !== slot.node) list.insertBefore(slot.node, spot);
+        before = slot.node;
+      }
+    }
+    function entries() {
+      if (!c.on || (!c.items.length && !c.pending.length)) {
+        const kind = !c.known ? (c.fails ? "problem" : "loading") : !c.on ? "off" : "empty";
+        return [{key: "state", sig: kind + "|" + c.message, make: () => stateNode(kind)}];
+      }
+      const out = [{key: "note", sig: c.me.name, make: noteNode}];
+      const rows = c.items.map((item) => ({key: "m:" + item.id, id: item.id, at: item.at, name: item.name, text: item.text, mine: !!item.mine, admin: !!item.admin}))
+        .concat(c.pending.map((p) => ({key: "p:" + p.key, id: 0, at: p.at, name: c.me.name, text: p.text, mine: true, admin: false, state: p.state, error: p.error, pkey: p.key})));
+      let day = "", before = null, divided = false;
+      for (const row of rows) {
+        let fresh = false;
+        if (dayOf(row.at * 1000) !== day) {
+          day = dayOf(row.at * 1000);
+          const label = dayLabel(row.at * 1000);
+          out.push({key: "day:" + day, sig: label, make: () => chip(label)});
+          fresh = true;
+        }
+        if (!divided && c.divider !== null && row.id > c.divider && !row.mine) {
+          out.push({key: "new", sig: "", make: newMark});
+          divided = fresh = true;
+        }
+        const first = fresh || !before || before.mine !== row.mine || before.admin !== row.admin || before.name !== row.name || row.at - before.at > 300;
+        out.push({key: row.key, sig: (first ? "1" : "0") + (row.state ? "|" + row.state + "|" + row.error : ""), other: !row.mine, make: () => bubble(row, first)});
+        before = row;
+      }
+      return out;
+    }
+    function stateNode(kind) {
+      const node = document.createElement("div");
+      node.className = "chat-empty";
+      if (kind === "loading") {
+        const spin = document.createElement("span");
+        spin.className = "chat-spin";
+        spin.setAttribute("aria-hidden", "true");
+        const words = document.createElement("span");
+        words.textContent = "جارٍ تحميل الرسائل…";
+        node.append(spin, words);
+        return node;
+      }
+      const [glyph, head, line] = {
+        empty: ["i-chats", "لا رسائل بعد", "اكتب أول رسالة. تظهر لجميع المستخدمين، وتُحذف بعد 24 ساعة."],
+        off: ["i-chats", c.message ? "الدردشة غير متاحة" : "الدردشة متوقفة الآن", c.message || "يمكنك العودة إليها لاحقًا."],
+        problem: ["i-wifi-off", "تعذّر تحميل الدردشة", "تأكد من الاتصال. نعيد المحاولة تلقائيًا."],
+      }[kind];
+      const icon = document.createElement("span");
+      icon.className = "ce-ic";
+      icon.setAttribute("aria-hidden", "true");
+      const mark = document.createElement("i");
+      mark.className = "i " + glyph;
+      icon.appendChild(mark);
+      const title = document.createElement("b");
+      title.textContent = head;
+      const words = document.createElement("span");
+      words.textContent = line;
+      node.append(icon, title, words);
+      return node;
+    }
+    function noteNode() {
+      const note = document.createElement("p");
+      note.className = "cm-note";
+      if (c.me.name) {
+        const name = document.createElement("bdi");
+        name.textContent = c.me.name;
+        note.append("تظهر رسائلك باسم «", name, "» لجميع المستخدمين. ");
+      }
+      note.append("لا تشارك رمز الدخول أو كلمة المرور مع أحد.");
+      return note;
+    }
+    function chip(label) {
+      const node = document.createElement("p");
+      node.className = "cm-day";
+      node.textContent = label;
+      return node;
+    }
+    function newMark() {
+      const node = document.createElement("p");
+      node.className = "cm-new";
+      node.textContent = "رسائل جديدة";
+      return node;
+    }
+    function bubble(row, first) {
+      const line = document.createElement("div");
+      line.className = "cm" + (row.mine ? " mine" : row.admin ? " admin" : " h" + hue(row.name)) + (first ? " first" : "") + (row.state ? " is-" + row.state : "");
+      if (!row.mine) {
+        const face = document.createElement("span");
+        face.className = "cm-av" + (first ? "" : " blank");
+        face.setAttribute("aria-hidden", "true");
+        if (first && row.admin) {
+          const shield = document.createElement("i");
+          shield.className = "i i-shield";
+          face.appendChild(shield);
+        } else if (first) face.textContent = initial(row.name);
+        line.appendChild(face);
+      }
+      const column = document.createElement("div");
+      column.className = "cm-c";
+      const body = document.createElement("div");
+      body.className = "cm-b";
+      const who = document.createElement("div");
+      who.className = "cm-n" + (first && !row.mine ? "" : " chat-sr");      // (the name once a run; for a reader always)
+      const name = document.createElement("bdi");
+      name.textContent = row.mine ? "أنت" : row.name;
+      who.appendChild(name);
+      if (row.admin && first) {
+        const tick = document.createElement("i");
+        tick.className = "i i-ok";
+        tick.setAttribute("aria-hidden", "true");
+        who.appendChild(tick);
+      }
+      body.appendChild(who);
+      const text = document.createElement("div");
+      text.className = "cm-t";
+      text.dir = direction(row.text);
+      text.textContent = row.text;
+      const room = document.createElement("span");
+      room.className = "cm-sp";
+      room.setAttribute("aria-hidden", "true");
+      text.appendChild(room);
+      body.appendChild(text);
+      const meta = document.createElement("span");
+      meta.className = "cm-m";
+      const time = document.createElement("time");
+      time.textContent = clock(row.at);
+      meta.appendChild(time);
+      if (row.mine) {
+        const mark = document.createElement("i");
+        mark.className = "i " + (row.state === "fail" ? "i-alert" : row.state ? "i-clock" : "i-check");
+        mark.setAttribute("role", "img");
+        mark.setAttribute("aria-label", row.state === "fail" ? "لم تُرسل" : row.state ? "تُرسل" : "أُرسلت");
+        meta.appendChild(mark);
+      }
+      body.appendChild(meta);
+      column.appendChild(body);
+      if (row.state === "fail") {
+        const fail = document.createElement("div");
+        fail.className = "cm-fail";
+        const why = document.createElement("span");
+        why.textContent = row.error || "لم تُرسل.";
+        const again = document.createElement("button");
+        again.type = "button";
+        again.dataset.act = "retry";
+        again.dataset.key = String(row.pkey);
+        again.textContent = "إعادة الإرسال";
+        const drop = document.createElement("button");
+        drop.type = "button";
+        drop.dataset.act = "drop";
+        drop.dataset.key = String(row.pkey);
+        drop.textContent = "حذف";
+        const acts = document.createElement("span");
+        acts.className = "cm-acts";
+        acts.append(again, drop);
+        fail.append(why, acts);
+        column.appendChild(fail);
+      }
+      line.appendChild(column);
+      return line;
+    }
+    function paintForms() {
+      const ready = c.known && c.on;
+      form.hidden = !(ready && !c.me.muted && c.me.name);
+      nameForm.hidden = !(ready && !c.me.muted && !c.me.name && !c.me.account);
+      mutedLine.hidden = !(ready && c.me.muted);
+      const line = ready && c.fails >= 2 ? "تعذّر الاتصال بالدردشة. نحاول مجددًا…" : "";
+      if (stateLine.textContent !== line) stateLine.textContent = line;
+      stateLine.hidden = !line;
+    }
+    function paint(stick) {
+      paintBadge();
+      if (!c.open) return;
+      const bottom = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+      let anchor = null, offset = 0;
+      if (!bottom && !stick) {                           // (reading back: what is in view stays in view)
+        for (const node of list.children) {
+          if (node.offsetTop + node.offsetHeight > list.scrollTop) { anchor = node; offset = node.offsetTop - list.scrollTop; break; }
+        }
+      }
+      paintForms();
+      const wanted = entries();
+      let added = 0;
+      for (const entry of wanted) if (entry.other && !nodes.has(entry.key)) added += 1;
+      reconcile(wanted);
+      if (stick || bottom) {
+        list.scrollTop = list.scrollHeight;
+        c.below = 0;
+      } else {
+        if (anchor && anchor.isConnected) list.scrollTop = anchor.offsetTop - offset;
+        c.below += added;
+      }
+      down.hidden = !c.below;
+      if (c.below) downText.textContent = plural(c.below);
+      markSeen();
+    }
+    list.addEventListener("scroll", () => {
+      c.stuck = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+      if (c.stuck && c.below) { c.below = 0; down.hidden = true; }
+    }, {passive: true});
+    if (window.ResizeObserver) {                         // (the keyboard came up: the last message stays in view)
+      new ResizeObserver(() => { if (c.open && c.stuck) list.scrollTop = list.scrollHeight; }).observe(list);
+    }
+    down.addEventListener("click", () => {
+      c.below = 0;
+      down.hidden = true;
+      list.scrollTo({top: list.scrollHeight, behavior: "smooth"});
+    });
+    list.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-act]");
+      if (!button) return;
+      const p = c.pending.find((entry) => String(entry.key) === button.dataset.key);
+      if (!p) return;
+      if (button.dataset.act === "retry") { p.state = "wait"; p.error = ""; }
+      else c.pending.splice(c.pending.indexOf(p), 1);
+      paint(false);
+      pump();
+    });
+
+    // ---- writing
+    function paintComposer() {
+      const length = input.value.length;
+      sendButton.disabled = !input.value.trim();
+      counter.hidden = length < 400;
+      if (length >= 400) {
+        counter.textContent = length + " / 500";
+        counter.classList.toggle("full", length >= 500);
+      }
+    }
+    function grow() {
+      input.style.height = "";
+      if (input.scrollHeight > input.clientHeight) input.style.height = Math.min(128, input.scrollHeight + 2) + "px";
+    }
+    function submit() {
+      const text = input.value.trim();
+      if (!text || form.hidden) return;
+      queue(text);
+      input.value = "";
+      grow();
+      paintComposer();
+    }
+    input.addEventListener("input", () => { grow(); paintComposer(); });
+    input.addEventListener("keydown", (event) => {         // (Enter sends with a keyboard; on a phone it is a new line)
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing || !fine) return;
+      event.preventDefault();
+      submit();
+    });
+    sendButton.addEventListener("mousedown", (event) => event.preventDefault());   // (the phone's keyboard stays up)
+    form.addEventListener("submit", (event) => { event.preventDefault(); submit(); });
+    nameForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const name = nameInput.value.trim();
+      const fail = (text) => { nameError.textContent = text; nameError.hidden = false; };
+      nameError.hidden = true;
+      if (!/^\S{3,24}$/.test(name)) { fail("الاسم من 3 إلى 24 حرفًا أو رقمًا، بلا مسافات (يُسمح بـ _ و . و -)."); return; }
+      nameSave.disabled = true;
+      try {
+        const response = await fetchWithTimeout(apiRoot + "/chat-name", {
+          method: "POST",
+          headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf},
+          body: JSON.stringify({csrf_token: csrf, name}),
+        }, 20000);
+        const data = await response.json().catch(() => null);
+        if (data && data.success) {
+          c.me.name = String(data.name || name);
+          nameInput.value = "";
+          paint(true);
+          if (fine) { try { input.focus({preventScroll: true}); } catch (_) {} }
+        } else {
+          fail((data && data.message) || "تعذّر حفظ الاسم. أعد المحاولة.");
+          poll();                                        // (perhaps it was chosen already: the chat as it is now)
+        }
+      } catch (_) {
+        fail("تعذّر حفظ الاسم. تأكد من الاتصال ثم أعد المحاولة.");
+      } finally {
+        nameSave.disabled = false;
+      }
+    });
+
+    // ---- opening and closing (a step in the history, so the phone's back button closes it)
+    function show(push) {
+      if (c.open) return;
+      c.open = true;
+      c.divider = unread() ? c.seen : null;            // («رسائل جديدة» after the newest one read before)
+      c.below = 0;
+      c.stuck = true;
+      box.hidden = false;
+      document.body.classList.add("chat-open");
+      if (mainPage) mainPage.inert = true;
+      fab.inert = true;
+      if (push) { try { history.pushState({ggChat: 1}, ""); } catch (_) {} }
+      paint(true);
+      const mark = nodes.get("new");
+      if (mark && mark.node.offsetTop < list.scrollTop) list.scrollTop = Math.max(0, mark.node.offsetTop - 12);   // (from the first unread)
+      setTimeout(() => {
+        const target = !fine ? sheet : !form.hidden ? input : !nameForm.hidden ? nameInput : sheet;
+        try { target.focus({preventScroll: true}); } catch (_) {}
+      }, 60);
+      poll();
+    }
+    function hide() {
+      if (!c.open) return;
+      c.open = false;
+      markSeen();
+      c.divider = null;
+      c.below = 0;
+      down.hidden = true;
+      box.hidden = true;
+      document.body.classList.remove("chat-open");
+      if (mainPage) mainPage.inert = false;
+      fab.inert = false;
+      paintBadge();
+      plan(pace());
+      try { fab.focus({preventScroll: true}); } catch (_) {}
+    }
+    function close() {
+      if (history.state && history.state.ggChat) history.back();      // (its step in the history goes: popstate hides it)
+      else hide();
+    }
+    fab.addEventListener("click", () => show(true));
+    byId("chat-close").addEventListener("click", close);
+    box.addEventListener("click", (event) => { if (event.target === box) close(); });
+    window.addEventListener("popstate", () => { if (history.state && history.state.ggChat) show(false); else hide(); });
+    window.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !c.open) return;
+      event.preventDefault();
+      close();
+    }, true);
+
+    paintOn();
+    paintComposer();
+    setTimeout(poll, 1200);
+    if (history.state && history.state.ggChat) show(false);         // (the page was loaded again while it was open)
+    return () => { poll(); };
+  })();
+
   // ---------------------------------------------------------------- back from the background
   // When the phone comes back to the app, the page does not wait for its next round: it asks the program at once
   // for the counters, the account's tasks (one that started or ended meanwhile shows) and the notices, and wakes
@@ -5357,6 +6171,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     resyncAccount();
     loadCommentsUsage(true);              // (back in the app: the balance as it is now)
     statsResume();                        // («إحصائياتي» open: its numbers again)
+    chatResume();                         // («الدردشة»: what came meanwhile, and its count)
     if (force || away > 60000) { checkUpdate(); checkAppUpdate(false); }
   }
   document.addEventListener("visibilitychange", () => {
@@ -16098,6 +16913,137 @@ def my_stats_endpoint(access_path: str):
     else:
         message = "الإحصائيات الكاملة غير متاحة في هذه النسخة."
     return jsonify(success=True, remote=remote, message=message, accounts=my_stats_accounts(remote, since))
+
+
+# ---- «الدردشة»: one room for every user, kept 24 hours on the control server; the page asks through here ----
+_chat_gone = {"at": -1e9}       # when the control server said it has no chat (older than this script): 10 minutes off
+
+
+def _chat_int(value, default: int = 0) -> int:
+    if isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _chat_name(value) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()[:40]
+
+
+def clean_chat_item(row) -> dict | None:
+    """One message as the page gets it: only these fields, each of its kind."""
+    if not isinstance(row, dict):
+        return None
+    item_id, at, name = _chat_int(row.get("id")), _chat_int(row.get("at")), _chat_name(row.get("name"))
+    text = str(row.get("text") or "")[:500]
+    if item_id <= 0 or at <= 0 or not name or not text.strip():
+        return None
+    return {"id": item_id, "at": at, "name": name, "text": text, "mine": row.get("mine") is True, "admin": row.get("admin") is True}
+
+
+def clean_chat(answer: dict) -> dict:
+    now = _chat_int(answer.get("now")) or int(time.time())
+    if answer.get("on") is not True:
+        return {"on": False, "now": now}
+    me = answer.get("me") if isinstance(answer.get("me"), dict) else {}
+    rows = answer.get("items") if isinstance(answer.get("items"), list) else []
+    gone = answer.get("gone") if isinstance(answer.get("gone"), list) else []
+    return {
+        "on": True,
+        "now": now,
+        "last": max(0, _chat_int(answer.get("last"))),
+        "items": [item for item in map(clean_chat_item, rows[-400:]) if item],
+        "gone": [number for number in (_chat_int(value) for value in gone[:5000]) if number > 0],
+        "fresh": answer.get("fresh") is True,
+        "keep": min(7 * 86400, max(3600, _chat_int(answer.get("keep"), 86400))),
+        "me": {"name": _chat_name(me.get("name")), "muted": me.get("muted") is True, "account": me.get("account") is True},
+    }
+
+
+def _chat_token() -> str:
+    if not control_configured() or time.monotonic() - _chat_gone["at"] < 600:
+        return ""
+    return _current_token()
+
+
+@app.get("/<access_path>/chat")
+def chat_endpoint(access_path: str):
+    if not hmac.compare_digest(access_path, ACCESS_PATH):
+        abort(404)
+    if not csrf_matches(request.headers.get("X-CSRF-Token", "")):
+        return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
+    token = _chat_token()
+    if not token:
+        return jsonify(success=True, on=False, now=int(time.time()))
+    try:
+        answer = _control_request("chat", {"token": token, "after": max(0, _chat_int(request.args.get("after")))}, seconds=12)
+    except _ControlNoRoute:
+        _chat_gone["at"] = time.monotonic()
+        return jsonify(success=True, on=False, now=int(time.time()))
+    except _ControlRefused as exc:                     # (this user's code stopped, or moved to another phone)
+        return jsonify(success=True, on=False, now=int(time.time()), message=str(exc))
+    except RuntimeError:
+        return jsonify(success=False, message="تعذّر الاتصال بالدردشة. تأكد من الإنترنت.")
+    return jsonify(success=True, **clean_chat(answer))
+
+
+def _chat_body() -> dict | None:
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    return data if csrf_ok(data) else None
+
+
+@app.post("/<access_path>/chat")
+def chat_send_endpoint(access_path: str):
+    if not hmac.compare_digest(access_path, ACCESS_PATH):
+        abort(404)
+    data = _chat_body()
+    if data is None:
+        return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
+    text = str(data.get("text") or "")[:2000]
+    if not text.strip():
+        return jsonify(success=False, message="اكتب رسالة أولًا.")
+    token = _chat_token()
+    if not token:
+        return jsonify(success=False, message="الدردشة غير متاحة الآن.")
+    try:
+        answer = _control_request("chat-send", {"token": token, "text": text}, seconds=15)
+    except _ControlNoRoute:
+        _chat_gone["at"] = time.monotonic()
+        return jsonify(success=False, message="الدردشة غير متاحة الآن.")
+    except _ControlRefused as exc:
+        return jsonify(success=False, message=str(exc) or "تعذّر الإرسال. أعد المحاولة.")
+    except RuntimeError:
+        return jsonify(success=False, message="تعذّر الإرسال. تأكد من الإنترنت ثم أعد المحاولة.")
+    item = clean_chat_item(answer.get("item"))
+    if not item:
+        return jsonify(success=False, message="تعذّر الإرسال. أعد المحاولة.")
+    return jsonify(success=True, item=item, last=max(0, _chat_int(answer.get("last"))))
+
+
+@app.post("/<access_path>/chat-name")
+def chat_name_endpoint(access_path: str):
+    if not hmac.compare_digest(access_path, ACCESS_PATH):
+        abort(404)
+    data = _chat_body()
+    if data is None:
+        return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
+    name = _chat_name(data.get("name"))
+    token = _chat_token()
+    if not token:
+        return jsonify(success=False, message="الدردشة غير متاحة الآن.")
+    try:
+        answer = _control_request("chat-name", {"token": token, "name": name}, seconds=15)
+    except _ControlNoRoute:
+        _chat_gone["at"] = time.monotonic()
+        return jsonify(success=False, message="الدردشة غير متاحة الآن.")
+    except _ControlRefused as exc:
+        return jsonify(success=False, message=str(exc) or "تعذّر حفظ الاسم. أعد المحاولة.")
+    except RuntimeError:
+        return jsonify(success=False, message="تعذّر حفظ الاسم. تأكد من الإنترنت ثم أعد المحاولة.")
+    return jsonify(success=True, name=_chat_name(answer.get("name")) or name)
 
 
 @app.get("/<access_path>/stats")

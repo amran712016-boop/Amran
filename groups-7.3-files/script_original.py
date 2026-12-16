@@ -13,9 +13,9 @@ import base64
 import gzip
 import hashlib
 import hmac
+import http.client
 import concurrent.futures
 import importlib.util
-import itertools
 import json
 import logging
 import math
@@ -36,7 +36,7 @@ import urllib.request
 from collections import defaultdict, deque
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from flask import Flask, abort, jsonify, make_response, redirect, render_template_string, request, session
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -15674,14 +15674,23 @@ def collected_payload() -> list[dict]:
 
 
 # «عرض الأكثر مشاهدة» in «عرض التغريدات»: the current view count of a day's tweets, from FxTwitter's free
-# API (api.fxtwitter.com/status/<id>). It is asked FX_AT_ONCE tweets at a time, with no wait between
-# them (a test asked 140 at once, then 140 one after another, and none was refused). If the service
-# refuses (too many requests), or several tweets get no answer while none is answered, the fetching
-# waits a few minutes (longer each time), then goes on where it stopped, one tweet at a time, slowly.
+# API (api.fxtwitter.com/status/<id>). FX_PER_MINUTE tweets are asked a minute (a new one every 60 ms: a
+# day of 1000 tweets takes about a minute), with at most FX_AT_ONCE waiting for their answer at the same
+# time, so a slow answer holds up no other. Each asking thread keeps its connection to the service open
+# between asks (not a new one for every tweet). Each answer shows on the page as it comes; the counts are
+# written to disk every FX_SAVE_SECONDS and at the end. If the service refuses (too many requests), or
+# FX_DOWN_AFTER tweets in a row get no answer, the fetching waits a few minutes (longer each time), then
+# goes on where it stopped, one tweet at a time, slowly.
 # The counts are kept with the saved tweets. Every day of the last 7 can be checked (today's too); once a
 # day is asked for, its button waits VIEWS_AGAIN_SECONDS, then it can be asked for again (all its tweets).
 FX_STATUS_URL = "https://api.fxtwitter.com/status/{}"
-FX_AT_ONCE = 10                      # tweets asked at the same time
+FX_HEADERS = {"User-Agent": "x-group-tool/1.0", "Accept": "application/json"}
+FX_PER_MINUTE = 1000                 # tweets asked a minute
+FX_AT_ONCE = 50                      # at most this many waiting for their answer at the same time
+FX_CATCH_UP_SECONDS = 0.2            # an ask made late is made up for (at most this much: a few asks), so the minute holds
+FX_SAVE_SECONDS = 5                  # while it runs, the counts are written to disk at most this often
+FX_RETRY_SECONDS = 10                # a tweet with no answer is asked again after the others, not sooner than this
+FX_DOWN_AFTER = 10                   # this many tweets in a row with no answer (3 once slow): the service or the connection is down
 FX_SLOW_GAP_SECONDS = (5.0, 8.0)     # once the service has refused: one tweet at a time, this far apart
 FX_PAUSE_SECONDS = 180               # the first wait; the next ones wait 6, 9, 12 then 15 minutes
 FX_PAUSE_MAX_SECONDS = 900
@@ -15760,31 +15769,85 @@ def fx_content(tweet: dict) -> dict:
     return content
 
 
-def fx_tweet_views(status_id: str) -> tuple[str, int | None, str, dict | None]:
-    """Ask FxTwitter about one tweet. Returns (outcome, views, detail, content): ("ok", views or None,
-    the tweet's link, its content) · ("gone", None, "", None) deleted, private or not found ·
-    ("blocked", None, seconds to wait or "", None) too many requests · ("error", None, why, None) no
-    usable answer."""
-    asking = urllib.request.Request(FX_STATUS_URL.format(status_id), headers={
-        "User-Agent": "x-group-tool/1.0", "Accept": "application/json"})
+fx_local = threading.local()          # each asking thread's own connection to the service, kept open between asks
+
+
+def fx_get(url: str, opened: list | None = None) -> tuple[int, object, bytes]:
+    """GET one of FxTwitter's addresses: (status, headers, body). With `opened` (a list that gets each new
+    connection, to close them all at the end), over this thread's connection, kept open between asks: one
+    the service closed meanwhile is opened again and the ask made once more on it. Without it, when a proxy
+    is set for the address, or when the service sends the ask elsewhere: through urllib, a connection each
+    time. Raises OSError, http.client.HTTPException or ValueError when no answer came."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("not an address")
+    proxied = urllib.request.getproxies().get(parts.scheme) and not urllib.request.proxy_bypass(parts.hostname)
+    if opened is not None and not proxied:
+        target = (parts.path or "/") + ("?" + parts.query if parts.query else "")
+        where = (parts.scheme, parts.netloc)
+        for attempt in (1, 2):
+            connection = getattr(fx_local, "connection", None)
+            if connection is None or getattr(fx_local, "where", None) != where:
+                if connection is not None:
+                    connection.close()
+                kind = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+                connection = kind(parts.netloc, timeout=20)
+                fx_local.connection, fx_local.where = connection, where
+                opened.append(connection)
+            reused = connection.sock is not None
+            try:
+                connection.request("GET", target, headers=FX_HEADERS)
+                response = connection.getresponse()
+                body = response.read(4 * 1024 * 1024)
+            except Exception as exc:
+                connection.close()
+                if (attempt == 1 and reused and isinstance(exc, (OSError, http.client.HTTPException))
+                        and not isinstance(exc, socket.timeout)):
+                    continue                 # closed by the service while it waited: once more, on a new one
+                raise
+            if not response.isclosed():
+                connection.close()           # (longer than was read: not kept)
+            if not 300 <= response.status < 400:
+                return response.status, response.headers, body
+            break                            # sent elsewhere: urllib follows it
+    asking = urllib.request.Request(url, headers=FX_HEADERS)
     try:
         with urllib.request.urlopen(asking, timeout=20) as response:
-            data = json.loads(response.read(4 * 1024 * 1024).decode("utf-8"))
+            return response.status, response.headers, response.read(4 * 1024 * 1024)
     except urllib.error.HTTPError as exc:
         try:
-            body = json.loads(exc.read(4096).decode("utf-8"))
+            body = exc.read(4 * 1024 * 1024)
         except Exception:
-            body = None
-        if exc.code == 429:
-            return "blocked", None, str(exc.headers.get("Retry-After") or ""), None
-        if isinstance(body, dict) and body.get("code") in (401, 403, 404, 410):
+            body = b""
+        return exc.code, exc.headers, body
+
+
+def fx_tweet_views(status_id: str, opened: list | None = None) -> tuple[str, int | None, str, dict | None]:
+    """Ask FxTwitter about one tweet (for `opened`, see fx_get). Returns (outcome, views, detail, content):
+    ("ok", views or None, the tweet's link, its content) · ("gone", None, "", None) deleted, private or not
+    found · ("blocked", None, seconds to wait or "", None) too many requests · ("error", None, why, None)
+    no usable answer."""
+    try:
+        status, headers, body = fx_get(FX_STATUS_URL.format(status_id), opened)
+    except Exception as exc:                 # no answer, or a cut connection
+        return "error", None, type(exc).__name__, None
+    if status >= 300:
+        try:
+            refusal = json.loads(body.decode("utf-8"))
+        except Exception:
+            refusal = None
+        if status == 429:
+            return "blocked", None, str(headers.get("Retry-After") or ""), None
+        if isinstance(refusal, dict) and refusal.get("code") in (401, 403, 404, 410):
             return "gone", None, "", None    # FxTwitter's own answer about this tweet
-        if exc.code in (403, 503):
-            return "blocked", None, str(exc.headers.get("Retry-After") or ""), None
-        if exc.code in (404, 410):
+        if status in (403, 503):
+            return "blocked", None, str(headers.get("Retry-After") or ""), None
+        if status in (404, 410):
             return "gone", None, "", None
-        return "error", None, f"HTTP {exc.code}", None
-    except Exception as exc:                 # no answer, a cut connection, or not JSON
+        return "error", None, f"HTTP {status}", None
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except Exception as exc:                 # not JSON
         return "error", None, type(exc).__name__, None
     tweet = data.get("tweet") if isinstance(data, dict) else None
     if not isinstance(tweet, dict):
@@ -15819,11 +15882,11 @@ def views_worker() -> None:
                                error="توقف جلب المشاهدات بسبب خطأ. اضغط «عرض الأكثر مشاهدة» ليكمل.")
 
 
-def keep_views(answers: list[tuple[str, str, int | None, str, dict | None]]) -> None:
+def keep_views(answers: list[tuple[str, str, int | None, str, dict | None]], save: bool = True) -> None:
     """Keep what FxTwitter said of these tweets ((id, outcome, views, link, content)): the count, or
     «لا يوجد رقم» (deleted, private, no count, or no answer three times), and the tweet's content,
     then take them out of the line. A tweet whose author turns out to be an ignored account is
-    removed, and the page is told."""
+    removed, and the page is told. With save false, it is not written to disk yet (save_collected)."""
     ignored = {status_id for status_id, outcome, _, link, _ in answers if outcome == "ok" and link and tweet_is_ignored(link)}
     with collected_lock:
         for status_id, outcome, views, link, content in answers:
@@ -15844,7 +15907,8 @@ def keep_views(answers: list[tuple[str, str, int | None, str, dict | None]]) -> 
             elif outcome == "gone":
                 for key in ("body", "pictures", "quote"):
                     row.pop(key, None)       # deleted or private: nothing of it to show
-        persist_collected_unlocked()
+        if save:
+            persist_collected_unlocked()
     with views_lock:
         for status_id, *_ in answers:
             try:
@@ -15855,68 +15919,130 @@ def keep_views(answers: list[tuple[str, str, int | None, str, dict | None]]) -> 
             views_state["removed"] = (views_state["removed"] + [status_id for status_id, *_ in answers if status_id in ignored])[-500:]
 
 
+def save_collected() -> None:
+    with collected_lock:
+        persist_collected_unlocked()
+
+
+def views_next(out: set, retry_at: dict[str, float], now: float) -> tuple[str | None, float | None]:
+    """The first tweet in line that may be asked now (not out already, and not waiting to be asked
+    again): (its id, None); else (None, when the soonest of those waiting may be asked, or None)."""
+    soonest = None
+    with views_lock:
+        for status_id in views_queue:
+            if status_id in out:
+                continue
+            at = retry_at.get(status_id, 0.0)
+            if at <= now:
+                return status_id, None
+            soonest = at if soonest is None else min(soonest, at)
+    return None, soonest
+
+
 def fetch_queued_views() -> None:
-    """Fetch the queued tweets' view counts, FX_AT_ONCE at a time with no wait between them. A refusal
-    (or no answer at all) makes it wait out the block, then go on one tweet at a time, slowly."""
+    """Fetch the queued tweets' view counts: a new tweet asked every 60/FX_PER_MINUTE seconds, with at
+    most FX_AT_ONCE waiting for their answer, each answer kept as it comes. A refusal (or no answer at
+    all) makes it wait out the block once the asks out are back, then go on one tweet at a time, slowly."""
     pauses = 0                       # waits in a row, with no answer between them
     failed: dict[str, int] = {}      # failed asks of each tweet
     failing: set[str] = set()        # the tweets that failed since the last answer
+    retry_at: dict[str, float] = {}  # a tweet that failed is not asked again before this (time.monotonic())
+    refused: list[str] = []          # the service's refusals (the seconds it asked to wait, or ""): no new asks
+    out: dict = {}                   # the asks waiting for their answer: future → its tweet
+    opened: list = []                # the connections opened to the service, closed at the end
     slow = False
-    with concurrent.futures.ThreadPoolExecutor(max_workers=FX_AT_ONCE, thread_name_prefix="tweet-views") as pool:
-        while True:
-            with views_lock:
-                if not views_queue:
-                    views_state.update(running=False, paused_until=0.0, slow=False)
-                    return
-                asking = list(itertools.islice(views_queue, 1 if slow else FX_AT_ONCE))
-            done, again, refused = [], [], []
-            for status_id, (outcome, views, detail, content) in zip(asking, pool.map(fx_tweet_views, asking)):
-                if outcome == "blocked":
-                    refused.append(detail)           # stays where it is: asked again after the wait
-                    continue
-                if outcome == "error":
-                    failed[status_id] = failed.get(status_id, 0) + 1
-                    failing.add(status_id)
-                    if failed[status_id] < 3:
-                        again.append(status_id)      # asked again after the others
-                        continue
-                    # It keeps failing while others are answered: no count for it.
-                done.append((status_id, outcome, views, detail if outcome == "ok" else "", content if outcome == "ok" else None))
-            answered = any(outcome in ("ok", "gone") for _, outcome, *_ in done)
-            if answered:
-                pauses = 0
-                failing.clear()
-            if done:
-                keep_views(done)
-            views_to_end_of_line(again)
-            if not refused and not answered and len(failing) >= 3:
-                refused.append("")                   # three tweets and no answer: the service or the connection is down
-            if refused:
-                pauses += 1
-                if pauses > FX_MAX_PAUSES:
+    next_ask = time.monotonic()      # the next tweet is not asked before this
+    unsaved, saved_at = False, time.monotonic()
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=FX_AT_ONCE, thread_name_prefix="tweet-views") as pool:
+            while True:
+                now = time.monotonic()
+                wake = None          # (time.monotonic()) when to look again if no answer comes first
+                while not refused and len(out) < (1 if slow else FX_AT_ONCE):
+                    if now < next_ask:
+                        wake = next_ask
+                        break
+                    status_id, wake = views_next(set(out.values()), retry_at, now)
+                    if status_id is None:
+                        break
+                    out[pool.submit(fx_tweet_views, status_id, opened)] = status_id
+                    # Every 60/FX_PER_MINUTE seconds (slow: a few seconds after this one's answer).
+                    next_ask = float("inf") if slow else max(next_ask + 60.0 / FX_PER_MINUTE, now - FX_CATCH_UP_SECONDS)
+                if unsaved and (not out or now - saved_at >= FX_SAVE_SECONDS):
+                    save_collected()
+                    unsaved, saved_at = False, now
+                if not out:
                     with views_lock:
-                        views_queue.clear()
-                        views_state.update(running=False, paused_until=0.0, slow=False,
-                                           error="توقف جلب المشاهدات لأن الخدمة لم تعد تجيب. اضغط «عرض الأكثر مشاهدة» لاحقًا ليكمل.")
-                    return
-                asked = 0
-                for detail in refused:
+                        if not views_queue:
+                            views_state.update(running=False, paused_until=0.0, slow=False)
+                            return
+                    if refused:
+                        pauses += 1
+                        if pauses > FX_MAX_PAUSES:
+                            with views_lock:
+                                views_queue.clear()
+                                views_state.update(running=False, paused_until=0.0, slow=False,
+                                                   error="توقف جلب المشاهدات لأن الخدمة لم تعد تجيب. اضغط «عرض الأكثر مشاهدة» لاحقًا ليكمل.")
+                            return
+                        asked = 0
+                        for detail in refused:
+                            try:
+                                asked = max(asked, int(float(detail)))
+                            except (ValueError, OverflowError):
+                                pass                 # no number of seconds (empty, a date, "inf")
+                        wait = min(max(asked, FX_PAUSE_SECONDS * pauses), FX_PAUSE_MAX_SECONDS)
+                        slow = True
+                        with views_lock:
+                            views_state.update(paused_until=time.time() + wait, slow=True)
+                        time.sleep(wait)
+                        with views_lock:
+                            views_state["paused_until"] = 0.0
+                        refused, next_ask = [], time.monotonic()
+                    elif wake is not None:
+                        time.sleep(max(0.0, wake - time.monotonic()))
+                    continue
+                finished, _ = concurrent.futures.wait(
+                    list(out), timeout=None if wake is None else max(0.0, wake - time.monotonic()),
+                    return_when=concurrent.futures.FIRST_COMPLETED)
+                done, again, answered = [], [], False
+                for future in finished:
+                    status_id = out.pop(future)
                     try:
-                        asked = max(asked, int(float(detail)))
-                    except (ValueError, OverflowError):
-                        pass                         # no number of seconds (empty, a date, "inf")
-                wait = min(max(asked, FX_PAUSE_SECONDS * pauses), FX_PAUSE_MAX_SECONDS)
-                slow = True
+                        outcome, views, detail, content = future.result()
+                    except Exception as exc:         # (not expected: every case is answered)
+                        outcome, views, detail, content = "error", None, type(exc).__name__, None
+                    if outcome == "blocked":
+                        refused.append(detail)       # stays where it is: asked again after the wait
+                        continue
+                    if outcome == "error":
+                        failed[status_id] = failed.get(status_id, 0) + 1
+                        failing.add(status_id)
+                        if failed[status_id] < 3:
+                            again.append(status_id)  # asked again after the others, a little later
+                            retry_at[status_id] = time.monotonic() + FX_RETRY_SECONDS
+                            continue
+                        # It keeps failing while others are answered: no count for it.
+                    else:
+                        answered = True
+                    done.append((status_id, outcome, views, detail if outcome == "ok" else "", content if outcome == "ok" else None))
+                if answered:
+                    pauses = 0
+                    failing.clear()
+                if slow and finished:
+                    next_ask = time.monotonic() + random.uniform(*FX_SLOW_GAP_SECONDS)
+                if done:
+                    keep_views(done, save=False)
+                    unsaved = True
+                views_to_end_of_line(again)
                 with views_lock:
-                    views_state.update(paused_until=time.time() + wait, slow=True)
-                time.sleep(wait)
-                with views_lock:
-                    views_state["paused_until"] = 0.0
-                continue
-            if again and not answered:
-                time.sleep(10)                       # a moment's trouble: try them again shortly
-            elif slow:
-                time.sleep(random.uniform(*FX_SLOW_GAP_SECONDS))
+                    left = len(views_queue)
+                if not refused and len(failing) >= (3 if slow else min(FX_DOWN_AFTER, max(3, left))):
+                    refused.append("")               # tweets in a row and no answer: the service or the connection is down
+    finally:
+        if unsaved:
+            save_collected()
+        for connection in opened:
+            connection.close()
 
 
 def queue_views(ids: list[str]) -> int:

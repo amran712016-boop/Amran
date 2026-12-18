@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مكتبة المنشورات</title>
+<meta name="claude:search" content="مكتبة فيها 500 منشور قصير جاهز للنشر في اكس، مقسمة اربعة انواع: يوميات وراي وانتقاد وفايدة. تفلتر وتبحث وتنسخ المنشور او تفتحه في اكس بضغطة، وتعلم على اللي نشرته وتشوف خطة اليوم. A library of 500 short Arabic posts for X with copy buttons, filters, a daily plan and a posted tracker, like a content bank.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#eef1f8);--muted:light-dark(#4a5164,#a7afc3);
+--zone:light-dark(#eef2ff,#121933);--line:light-dark(#d6dcf0,#252d4a);--card:light-dark(#ffffff,#0f1426);
+--cobalt:#1240e0;--strip:light-dark(#1240e0,#0f2a9e);
+--d:light-dark(#b35c00,#ffb15c);--o:light-dark(#1240e0,#8fa8ff);--c:light-dark(#c42d20,#ff8d80);--b:light-dark(#08727a,#62d2d8)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:150px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "IBM Plex Sans Arabic",system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(22px,4vw,48px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin-inline:auto}
+header{background:var(--strip);color:#fff}
+h1{font-size:clamp(32px,6vw,52px);line-height:1.05;margin:0 0 12px;font-weight:700}
+header p{margin:0;max-width:62ch;font-size:17px;opacity:.92}
+.meter{display:flex;align-items:center;gap:14px;margin-top:22px;flex-wrap:wrap}
+.track{flex:1 1 220px;height:12px;border-radius:99px;background:rgb(255 255 255/.22);overflow:hidden}
+.track i{display:block;height:100%;width:0;background:#fff;border-radius:99px;transition:width .3s}
+#count{font-weight:700;font-size:18px;white-space:nowrap}
+.plan{background:var(--zone)}
+.planhead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h2{font-size:clamp(24px,3.6vw,32px);line-height:1.1;margin:0}
+.hint{color:var(--muted);margin:6px 0 18px;max-width:70ch}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:14px}
+#plan{grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))}
+.slot{display:flex;flex-direction:column}.slot .card{flex:1}
+.slot h3{margin:0 0 8px;font-size:15px;color:var(--muted);font-weight:500}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding-block:12px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
+.chips button{flex:none}
+.tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:10px}
+input[type=search]{flex:1 1 220px;font:inherit;font-size:16px;min-height:44px;padding:8px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+label.hide{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;color:var(--muted)}
+label.hide input{width:20px;height:20px;accent-color:var(--cobalt)}
+button,.open{font:inherit;font-size:15px;min-height:44px;padding:8px 16px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:8px}
+button:focus-visible,.open:focus-visible,input:focus-visible{outline:3px solid var(--cobalt);outline-offset:2px}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chips b{font-weight:700;opacity:.75}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
+.k-d{background:var(--d)}.k-o{background:var(--o)}.k-c{background:var(--c)}.k-b{background:var(--b)}
+#reroll{background:var(--cobalt);color:#fff;border-color:var(--cobalt)}
+.status{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--muted);margin:0 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 16px 14px;display:flex;flex-direction:column;gap:10px}
+.meta{display:flex;justify-content:space-between;gap:10px;font-size:14px;color:var(--muted)}
+.tag{font-weight:700;display:inline-flex;align-items:center;gap:8px}
+.t-d .tag{color:var(--d)}.t-o .tag{color:var(--o)}.t-c .tag{color:var(--c)}.t-b .tag{color:var(--b)}
+.text{margin:0;white-space:pre-line;font-size:17px;line-height:1.75;flex:1}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+.copy{background:var(--cobalt);color:#fff;border-color:var(--cobalt)}
+.mark[aria-pressed=true]{background:var(--zone);color:var(--ink);font-weight:700}
+.mark:disabled{opacity:.5;cursor:default}
+.done{opacity:.6}
+.empty{color:var(--muted)}
+footer{border-top:1px solid var(--line)}
+footer ul{margin:0;padding-inline-start:20px;color:var(--muted);max-width:75ch}
+footer li{margin-bottom:6px}
+#toast{position:fixed;inset-inline:16px;bottom:18px;margin-inline:auto;max-width:360px;background:var(--ink);color:var(--bg);padding:12px 16px;border-radius:12px;text-align:center;font-weight:500;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9}
+#toast.on{opacity:1}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+  <h1>مكتبة المنشورات</h1>
+  <p>500 منشور جاهز لاكس في اربعة انواع. انسخ المنشور او افتحه في اكس، وبعد ما تنشره اضغط "نشرته" عشان ما يتكرر.</p>
+  <div class="meter"><div class="track"><i id="fill"></i></div><span id="count">نشرت 0 من 500</span></div>
+</div></header>
+
+<section class="band plan" aria-labelledby="planh"><div class="wrap">
+  <div class="planhead"><h2 id="planh">خطة اليوم</h2><button id="reroll" type="button">غير الخطة</button></div>
+  <p class="hint">ثلاث منشورات من انواع مختلفة: فايدة الصبح، وراي او انتقاد العصر، ويوميات بالليل. خل بين كل منشور والثاني ثلاث ساعات على الاقل، وحط مع كل واحد صورة.</p>
+  <div id="plan" class="grid"><p class="empty">جاري التحميل...</p></div>
+</div></section>
+
+<nav class="band" aria-label="فلترة المنشورات"><div class="wrap">
+  <div class="chips" id="chips">
+    <button type="button" data-t="all" aria-pressed="true">الكل <b>500</b></button>
+    <button type="button" data-t="d" aria-pressed="false"><span class="dot k-d"></span>يوميات <b>125</b></button>
+    <button type="button" data-t="o" aria-pressed="false"><span class="dot k-o"></span>راي <b>125</b></button>
+    <button type="button" data-t="c" aria-pressed="false"><span class="dot k-c"></span>انتقاد <b>125</b></button>
+    <button type="button" data-t="b" aria-pressed="false"><span class="dot k-b"></span>فايدة <b>125</b></button>
+  </div>
+  <div class="tools">
+    <input id="q" type="search" placeholder="ابحث في المنشورات" aria-label="ابحث في المنشورات" autocomplete="off">
+    <label class="hide"><input id="hideDone" type="checkbox"> اخفي اللي نشرته</label>
+  </div>
+</div></nav>
+
+<main class="band"><div class="wrap">
+  <p class="status"><span id="shown">جاري تحميل المنشورات...</span><span id="note"></span></p>
+  <div id="list" class="grid"></div>
+</div></main>
+
+<footer class="band"><div class="wrap">
+  <ul>
+    <li>الرقم اللي جنب كل نوع هو عدد المنشورات اللي باقي ما نشرتها.</li>
+    <li>انشر 2 الى 4 في اليوم بيدك او بالجدولة اللي في اكس، مش دفعة وحدة.</li>
+    <li>اليوميات مواقف عامة: انشر اللي يشبه حياتك او عدل تفاصيله، واللي ما يشبهك اتركه.</li>
+    <li>خلك موجود اول ساعة بعد النشر ورد على اللي يعلقوا.</li>
+    <li>الكتابة بدون فواصل ولا تشكيل ولا همزات عن قصد.</li>
+  </ul>
+</div></footer>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+{
+const T = {d: "يوميات", o: "راي", c: "انتقاد", b: "فايدة"};
+const MONTHS = ["يناير","فبراير","مارس","ابريل","مايو","يونيو","يوليو","اغسطس","سبتمبر","اكتوبر","نوفمبر","ديسمبر"];
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, ch => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[ch]));
+const norm = s => String(s).replace(/[\u064B-\u0652\u0670\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").toLowerCase();
+const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const validDay = v => v && typeof v.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v.day);
+const nice = day => { const [, m, d] = day.split("-").map(Number); return d + " " + (MONTHS[m - 1] || ""); };
+const load = (k, def) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : def; } catch (e) { return def; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+
+let posts = [];
+const byId = new Map();
+let posted = new Map();
+let store = "wait";
+let db = null;
+const busy = new Set();
+const state = {type: "all", q: "", hide: false, roll: 0, rollDay: ""};
+
+const note = msg => { $("note").textContent = msg; };
+let toastTimer = 0;
+const toast = msg => { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 2200); };
+const persist = () => save("filters-v1", state);
+
+function markLabel(done) { return done ? "✓ نشرته " + nice(done.day) : "نشرته"; }
+
+function card(p) {
+  const done = posted.get(p.id);
+  const url = "https://twitter.com/intent/tweet?text=" + encodeURIComponent(p.x);
+  const off = store === "wait" || store === "ro";
+  return '<article class="card t-' + esc(p.t) + (done ? " done" : "") + '" data-id="' + esc(p.id) + '">'
+    + '<div class="meta"><span class="tag"><span class="dot k-' + esc(p.t) + '"></span>' + esc(T[p.t] || "") + " " + esc(p.n) + '</span><span>' + esc(p.x.length) + ' حرف</span></div>'
+    + '<p class="text">' + esc(p.x) + '</p>'
+    + '<div class="acts"><button type="button" class="copy">انسخ</button>'
+    + '<a class="open" href="' + esc(url) + '" target="_blank" rel="noopener">افتح في اكس</a>'
+    + '<button type="button" class="mark" aria-pressed="' + (done ? "true" : "false") + '"' + (off ? " disabled" : "") + '>' + esc(markLabel(done)) + '</button></div>'
+    + '</article>';
+}
+
+function visible() {
+  const q = norm(state.q.trim());
+  return posts.filter(p => (state.type === "all" || p.t === state.type) && (!state.hide || !posted.has(p.id)) && (!q || p.k.includes(q)));
+}
+
+function render() {
+  if (!posts.length) return;
+  const rows = visible();
+  $("list").innerHTML = rows.map(card).join("") || '<p class="empty">ما فيه منشورات بهذا البحث.</p>';
+  $("shown").textContent = rows.length + " منشور";
+}
+
+function counts() {
+  if (!posts.length) return;
+  const done = posts.filter(p => posted.has(p.id)).length;
+  $("count").textContent = "نشرت " + done + " من " + posts.length;
+  $("fill").style.width = (posts.length ? done / posts.length * 100 : 0) + "%";
+  for (const b of document.querySelectorAll("#chips button")) {
+    const t = b.dataset.t;
+    const left = posts.filter(p => (t === "all" || p.t === t) && !posted.has(p.id)).length;
+    b.querySelector("b").textContent = left;
+    b.setAttribute("aria-pressed", state.type === t ? "true" : "false");
+  }
+}
+
+function seed(str) { let h = 2166136261; for (const ch of str) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+
+function pick(type, salt) {
+  const list = posts.filter(p => p.t === type);
+  if (!list.length) return null;
+  const start = seed(today() + "|" + state.roll + "|" + salt) % list.length;
+  for (let i = 0; i < list.length; i++) {
+    const p = list[(start + i) % list.length];
+    const d = posted.get(p.id);
+    if (!d || d.day === today()) return p;
+  }
+  return null;
+}
+
+function plan() {
+  if (!posts.length) return;
+  const now = new Date();
+  const dayNum = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 864e5);
+  const slots = [["الصبح", "b"], ["العصر", dayNum % 2 ? "o" : "c"], ["الليل", "d"]];
+  $("plan").innerHTML = slots.map(([when, t], i) => {
+    const p = pick(t, i);
+    return '<div class="slot"><h3>' + when + '</h3>' + (p ? card(p) : '<p class="empty">خلصت منشورات ' + T[t] + '</p>') + '</div>';
+  }).join("");
+}
+
+function refreshAll() { render(); plan(); counts(); }
+
+function patch(id) {
+  const done = posted.get(id);
+  for (const el of document.querySelectorAll('.card[data-id="' + CSS.escape(id) + '"]')) {
+    el.classList.toggle("done", !!done);
+    const b = el.querySelector(".mark");
+    b.setAttribute("aria-pressed", done ? "true" : "false");
+    b.textContent = markLabel(done);
+    if (done && state.hide && el.closest("#list")) el.remove();
+  }
+}
+
+function setPosted(id, v) { if (v) posted.set(id, v); else posted.delete(id); patch(id); counts(); }
+
+async function toggle(p) {
+  if (store === "wait" || store === "ro" || busy.has(p.id)) return;
+  const was = posted.get(p.id) || null;
+  const next = was ? null : {day: today(), at: Date.now()};
+  setPosted(p.id, next);
+  if (next) toast("تمام، علمته منشور");
+  if (store === "local") { save("posted-v1", Object.fromEntries(posted)); return; }
+  busy.add(p.id);
+  try {
+    const ref = db.collection("posted").doc(p.id);
+    if (next) await ref.set(next); else await ref.delete();
+  } catch (e) {
+    setPosted(p.id, was);
+    const code = e && e.code;
+    if (code === "invalid_argument") { store = "ro"; note("ما تقدر تعلم على المنشورات في هذا العرض"); refreshAll(); }
+    else if (code === "quota_exceeded") toast("المساحة امتلت وما انحفظت العلامة");
+    else toast("ما انحفظت العلامة، جرب مرة ثانية");
+  } finally { busy.delete(p.id); }
+}
+
+async function copy(p, el) {
+  try { await navigator.clipboard.writeText(p.x); toast("نسخته، الصقه في اكس"); }
+  catch (e) {
+    const r = document.createRange();
+    r.selectNodeContents(el.querySelector(".text"));
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e2) {}
+    toast(ok ? "نسخته، الصقه في اكس" : "حددت لك النص، انسخه من القائمة");
+  }
+}
+
+function useLocal(msg) {
+  store = "local";
+  const saved = load("posted-v1", {});
+  posted = new Map(Object.entries(saved).filter(([, v]) => validDay(v)));
+  note(msg);
+  refreshAll();
+}
+
+function connect() {
+  if (!(window.claude && typeof window.claude.use === "function")) { useLocal("علاماتك محفوظة في هذا الجهاز بس"); return; }
+  const timer = setTimeout(() => note("علاماتك لسه ما وصلت، ممكن تتاخر شوي"), 10000);
+  window.claude.use("db").then(d => {
+    if (!d) { clearTimeout(timer); useLocal("علاماتك محفوظة في هذا الجهاز بس"); return; }
+    db = d;
+    db.collection("posted").onSnapshot(snap => {
+      const next = new Map();
+      for (const doc of snap.docs) { const v = doc.data(); if (validDay(v)) next.set(doc.id, v); }
+      const first = store === "wait";
+      const old = posted;
+      posted = next;
+      if (first) store = "db";
+      if (!snap.metadata.fromCache) { clearTimeout(timer); note(""); }
+      if (first || state.hide) { refreshAll(); return; }
+      for (const id of new Set([...old.keys(), ...next.keys()])) if ((old.get(id) || {}).day !== (next.get(id) || {}).day) patch(id);
+      counts();
+    }, () => {
+      clearTimeout(timer);
+      store = "ro";
+      note("ما قدرت اوصل لعلاماتك الحين");
+      refreshAll();
+    });
+  }, () => { clearTimeout(timer); useLocal("علاماتك محفوظة في هذا الجهاز بس"); });
+}
+
+async function fetchPosts() {
+  try {
+    const res = await fetch("posts.json");
+    if (!res.ok) throw new Error(String(res.status));
+    let text;
+    const reader = res.body && res.body.getReader ? res.body.getReader() : null;
+    if (reader) {
+      const dec = new TextDecoder();
+      let got = 0;
+      text = "";
+      for (;;) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        got += value.length;
+        text += dec.decode(value, {stream: true});
+        $("shown").textContent = "جاري تحميل المنشورات... " + Math.round(got / 1024) + " كيلوبايت";
+      }
+      text += dec.decode();
+    } else text = await res.text();
+    posts = JSON.parse(text).filter(p => p && typeof p.x === "string" && T[p.t]);
+  } catch (e) {
+    $("shown").textContent = "ما قدرت احمل المنشورات، افتح الصفحة مرة ثانية";
+    $("plan").innerHTML = "";
+    return;
+  }
+  for (const p of posts) { p.k = norm(p.x); byId.set(p.id, p); }
+  refreshAll();
+}
+
+document.addEventListener("click", e => {
+  const chip = e.target.closest("#chips button");
+  if (chip) { state.type = chip.dataset.t; persist(); counts(); render(); return; }
+  const el = e.target.closest(".card");
+  if (!el) return;
+  const p = byId.get(el.dataset.id);
+  if (!p) return;
+  if (e.target.closest(".copy")) copy(p, el);
+  else if (e.target.closest(".mark")) toggle(p);
+});
+
+$("reroll").addEventListener("click", () => { state.roll++; persist(); plan(); });
+
+let qTimer = 0;
+$("q").addEventListener("input", () => { state.q = $("q").value; clearTimeout(qTimer); qTimer = setTimeout(() => { persist(); render(); }, 150); });
+$("hideDone").addEventListener("change", () => { state.hide = $("hideDone").checked; persist(); render(); });
+
+addEventListener("claude:export", e => e.detail.setRows("#list", posts.map(p => ({"النوع": T[p.t], "الرقم": String(p.n), "المنشور": p.x, "نشرته": posted.has(p.id) ? posted.get(p.id).day : ""}))));
+
+function start(saved) {
+  const keep = Object.assign({}, load("filters-v1", {}), saved || {});
+  if (["all", "d", "o", "c", "b"].includes(keep.type)) state.type = keep.type;
+  if (typeof keep.q === "string") state.q = keep.q;
+  state.hide = keep.hide === true;
+  state.rollDay = today();
+  state.roll = keep.rollDay === state.rollDay && Number.isInteger(keep.roll) ? keep.roll : 0;
+  $("q").value = state.q;
+  $("hideDone").checked = state.hide;
+  const hot = window.claude && window.claude.hot;
+  if (hot && hot.snapshot) hot.snapshot(() => state);
+  fetchPosts();
+  connect();
+}
+
+const hot = window.claude && window.claude.hot;
+if (hot && hot.ready) hot.ready(start); else start(hot && hot.data ? hot.data : {});
+}
+</script>
+</body>
+</html>

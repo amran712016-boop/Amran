@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>مكتبة المنشورات</title>
-<meta name="claude:search" content="مكتبة فيها 500 منشور قصير جاهز للنشر في اكس، مقسمة اربعة انواع: يوميات وراي وانتقاد وفايدة. تفلتر وتبحث وتنسخ المنشور او تفتحه في اكس بضغطة، وتعلم على اللي نشرته وتشوف خطة اليوم. A library of 500 short Arabic posts for X with copy buttons, filters, a daily plan and a posted tracker, like a content bank.">
+<meta name="claude:search" content="مكتبة فيها 600 منشور جاهز للنشر في اكس، مقسمة خمسة انواع: تقنية ويوميات وراي وانتقاد وفايدة، فيها القصير والمتوسط والطويل. تفلتر وتبحث وتنسخ المنشور او تفتحه في اكس بضغطة، وتعلم على اللي نشرته وتشوف خطة اليوم. A library of 600 Arabic posts for X, including tech tips, with copy buttons, filters, a daily plan and a posted tracker, like a content bank.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;700&display=swap" rel="stylesheet">
@@ -13,7 +13,7 @@
 --bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#eef1f8);--muted:light-dark(#4a5164,#a7afc3);
 --zone:light-dark(#eef2ff,#121933);--line:light-dark(#d6dcf0,#252d4a);--card:light-dark(#ffffff,#0f1426);
 --cobalt:#1240e0;--strip:light-dark(#1240e0,#0f2a9e);
---d:light-dark(#b35c00,#ffb15c);--o:light-dark(#1240e0,#8fa8ff);--c:light-dark(#c42d20,#ff8d80);--b:light-dark(#08727a,#62d2d8)}
+--d:light-dark(#b35c00,#ffb15c);--o:light-dark(#1240e0,#8fa8ff);--c:light-dark(#c42d20,#ff8d80);--b:light-dark(#08727a,#62d2d8);--t:light-dark(#7a3ec2,#c9a2ff)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:150px}
@@ -47,13 +47,14 @@ button:focus-visible,.open:focus-visible,input:focus-visible{outline:3px solid v
 .chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .chips b{font-weight:700;opacity:.75}
 .dot{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
-.k-d{background:var(--d)}.k-o{background:var(--o)}.k-c{background:var(--c)}.k-b{background:var(--b)}
+.k-d{background:var(--d)}.k-o{background:var(--o)}.k-c{background:var(--c)}.k-b{background:var(--b)}.k-t{background:var(--t)}
 #reroll{background:var(--cobalt);color:#fff;border-color:var(--cobalt)}
 .status{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--muted);margin:0 0 14px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 16px 14px;display:flex;flex-direction:column;gap:10px}
 .meta{display:flex;justify-content:space-between;gap:10px;font-size:14px;color:var(--muted)}
 .tag{font-weight:700;display:inline-flex;align-items:center;gap:8px}
-.t-d .tag{color:var(--d)}.t-o .tag{color:var(--o)}.t-c .tag{color:var(--c)}.t-b .tag{color:var(--b)}
+.t-d .tag{color:var(--d)}.t-o .tag{color:var(--o)}.t-c .tag{color:var(--c)}.t-b .tag{color:var(--b)}.t-t .tag{color:var(--t)}
+.long{font-weight:700;color:var(--ink)}
 .text{margin:0;white-space:pre-line;font-size:17px;line-height:1.75;flex:1}
 .acts{display:flex;gap:8px;flex-wrap:wrap}
 .copy{background:var(--cobalt);color:#fff;border-color:var(--cobalt)}
@@ -72,19 +73,20 @@ footer li{margin-bottom:6px}
 <body>
 <header class="band"><div class="wrap">
   <h1>مكتبة المنشورات</h1>
-  <p>500 منشور جاهز لاكس في اربعة انواع. انسخ المنشور او افتحه في اكس، وبعد ما تنشره اضغط "نشرته" عشان ما يتكرر.</p>
-  <div class="meter"><div class="track"><i id="fill"></i></div><span id="count">نشرت 0 من 500</span></div>
+  <p>600 منشور جاهز لاكس في خمسة انواع، منها 100 منشور تقنية. انسخ المنشور او افتحه في اكس، وبعد ما تنشره اضغط "نشرته" عشان ما يتكرر.</p>
+  <div class="meter"><div class="track"><i id="fill"></i></div><span id="count">نشرت 0 من 600</span></div>
 </div></header>
 
 <section class="band plan" aria-labelledby="planh"><div class="wrap">
   <div class="planhead"><h2 id="planh">خطة اليوم</h2><button id="reroll" type="button">غير الخطة</button></div>
-  <p class="hint">ثلاث منشورات من انواع مختلفة: فايدة الصبح، وراي او انتقاد العصر، ويوميات بالليل. خل بين كل منشور والثاني ثلاث ساعات على الاقل، وحط مع كل واحد صورة.</p>
+  <p class="hint">ثلاث منشورات من انواع مختلفة: تقنية الصبح، وفايدة او راي او انتقاد العصر، ويوميات بالليل. خل بين كل منشور والثاني ثلاث ساعات على الاقل، وحط مع كل واحد صورة.</p>
   <div id="plan" class="grid"><p class="empty">جاري التحميل...</p></div>
 </div></section>
 
 <nav class="band" aria-label="فلترة المنشورات"><div class="wrap">
   <div class="chips" id="chips">
-    <button type="button" data-t="all" aria-pressed="true">الكل <b>500</b></button>
+    <button type="button" data-t="all" aria-pressed="true">الكل <b>600</b></button>
+    <button type="button" data-t="t" aria-pressed="false"><span class="dot k-t"></span>تقنية <b>100</b></button>
     <button type="button" data-t="d" aria-pressed="false"><span class="dot k-d"></span>يوميات <b>125</b></button>
     <button type="button" data-t="o" aria-pressed="false"><span class="dot k-o"></span>راي <b>125</b></button>
     <button type="button" data-t="c" aria-pressed="false"><span class="dot k-c"></span>انتقاد <b>125</b></button>
@@ -106,6 +108,8 @@ footer li{margin-bottom:6px}
     <li>الرقم اللي جنب كل نوع هو عدد المنشورات اللي باقي ما نشرتها.</li>
     <li>انشر 2 الى 4 في اليوم بيدك او بالجدولة اللي في اكس، مش دفعة وحدة.</li>
     <li>اليوميات مواقف عامة: انشر اللي يشبه حياتك او عدل تفاصيله، واللي ما يشبهك اتركه.</li>
+    <li>منشورات التقنية مكتوبة بصوتك: اللي فيها اهلك او تطبيقاتك عدلها على حياتك، وقبل ما تنشر عن خاصية تاكد انها موجودة في جوالك وصورها منه.</li>
+    <li>"طويل" يعني فوق 280 حرف: يحتاج بريميوم، واول 280 حرف بس اللي تبان قبل "عرض المزيد". انشر منها واحد في اليوم بالكثير.</li>
     <li>خلك موجود اول ساعة بعد النشر ورد على اللي يعلقوا.</li>
     <li>الكتابة بدون فواصل ولا تشكيل ولا همزات عن قصد.</li>
   </ul>
@@ -115,7 +119,8 @@ footer li{margin-bottom:6px}
 
 <script>
 {
-const T = {d: "يوميات", o: "راي", c: "انتقاد", b: "فايدة"};
+const T = {t: "تقنية", d: "يوميات", o: "راي", c: "انتقاد", b: "فايدة"};
+const LONG = 280;
 const MONTHS = ["يناير","فبراير","مارس","ابريل","مايو","يونيو","يوليو","اغسطس","سبتمبر","اكتوبر","نوفمبر","ديسمبر"];
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, ch => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[ch]));
@@ -146,7 +151,7 @@ function card(p) {
   const url = "https://twitter.com/intent/tweet?text=" + encodeURIComponent(p.x);
   const off = store === "wait" || store === "ro";
   return '<article class="card t-' + esc(p.t) + (done ? " done" : "") + '" data-id="' + esc(p.id) + '">'
-    + '<div class="meta"><span class="tag"><span class="dot k-' + esc(p.t) + '"></span>' + esc(T[p.t] || "") + " " + esc(p.n) + '</span><span>' + esc(p.x.length) + ' حرف</span></div>'
+    + '<div class="meta"><span class="tag"><span class="dot k-' + esc(p.t) + '"></span>' + esc(T[p.t] || "") + " " + esc(p.n) + '</span><span>' + (p.x.length > LONG ? '<span class="long">طويل</span> · ' : '') + esc(p.x.length) + ' حرف</span></div>'
     + '<p class="text">' + esc(p.x) + '</p>'
     + '<div class="acts"><button type="button" class="copy">انسخ</button>'
     + '<a class="open" href="' + esc(url) + '" target="_blank" rel="noopener">افتح في اكس</a>'
@@ -197,7 +202,7 @@ function plan() {
   if (!posts.length) return;
   const now = new Date();
   const dayNum = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 864e5);
-  const slots = [["الصبح", "b"], ["العصر", dayNum % 2 ? "o" : "c"], ["الليل", "d"]];
+  const slots = [["الصبح", "t"], ["العصر", ["b", "o", "c"][dayNum % 3]], ["الليل", "d"]];
   $("plan").innerHTML = slots.map(([when, t], i) => {
     const p = pick(t, i);
     return '<div class="slot"><h3>' + when + '</h3>' + (p ? card(p) : '<p class="empty">خلصت منشورات ' + T[t] + '</p>') + '</div>';
@@ -335,7 +340,7 @@ addEventListener("claude:export", e => e.detail.setRows("#list", posts.map(p => 
 
 function start(saved) {
   const keep = Object.assign({}, load("filters-v1", {}), saved || {});
-  if (["all", "d", "o", "c", "b"].includes(keep.type)) state.type = keep.type;
+  if (keep.type === "all" || Object.hasOwn(T, keep.type)) state.type = keep.type;
   if (typeof keep.q === "string") state.q = keep.q;
   state.hide = keep.hide === true;
   state.rollDay = today();

@@ -11,7 +11,7 @@ import re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 POSTS = os.path.join(HERE, "..", "posts")
-TYPES = [("d", "diaries"), ("o", "opinions"), ("c", "criticism"), ("b", "benefits")]
+TYPES = [("t", "tech"), ("d", "diaries"), ("o", "opinions"), ("c", "criticism"), ("b", "benefits")]
 
 rows = []
 for code, name in TYPES:

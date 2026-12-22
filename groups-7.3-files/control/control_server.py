@@ -29,7 +29,10 @@ import base64
 import bisect
 import calendar
 import csv
+import errno
+import functools
 import io
+import itertools
 import gzip
 import hashlib
 import heapq
@@ -45,8 +48,10 @@ import ssl
 import struct
 import subprocess
 import sys
+import tarfile
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -54,8 +59,8 @@ import zlib
 from pathlib import Path
 from urllib.parse import quote
 
-from flask import Flask, jsonify, redirect, render_template_string, request, send_file, session
-from werkzeug.serving import ThreadedWSGIServer
+from flask import Flask, Response, g, jsonify, redirect, request, send_file, session
+from werkzeug.serving import ThreadedWSGIServer, WSGIRequestHandler
 
 # ----------------------------------------------------------------------------- where everything lives
 DATA_DIR = Path(os.environ.get("CONTROL_DATA") or (Path(__file__).resolve().parent / "control-data"))
@@ -93,10 +98,27 @@ def read_private_json(path: Path) -> dict | None:
     return loaded if isinstance(loaded, dict) else None
 
 
+_known: dict[str, tuple] = {}
+
+
+def known_of(path: Path, make):
+    """make(what this file holds), made again only when the file has changed since (a count for the panel's top bar,
+    asked for with every answer, does not read a big file each time)."""
+    try:
+        stat = path.stat()
+        sign = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    except OSError:
+        sign = None
+    held = _known.get(str(path))
+    if held is None or held[0] != sign:
+        held = _known[str(path)] = (sign, make(read_private_json(path) or {}))
+    return held[1]
+
+
 def write_private_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     try:
         os.chmod(temporary, 0o600)
     except OSError:
@@ -288,7 +310,27 @@ def republish_moves_in_background() -> None:
         time.sleep(600)
 
 
-# ---- «نسخة احتياطية»: all the server's data in one file, encrypted with the control panel's password ----
+# ---- «نسخة احتياطية»: everything this server keeps, in one file, encrypted with the control panel's password ----
+# All of data/ goes in it: the users with their balances and every line of «سجل الرصيد», the keys (the writers' and
+# Binance's) and the transfers used already, the settings, «التحليلات», the chat, the users' messages with their
+# pictures and videos, the failures, the groups' messages, the published script and APK, and the server's own secrets
+# and certificate. A file added to data/ later goes in by itself (every .json there, and the folders named here).
+# The file (GGBAK2): its mark, a salt and a nonce; a tar of those files, encrypted as it is written, so a big one is
+# never in memory; and a seal over all of it (HMAC), checked before anything in it is read. The older backups (GGBAK1,
+# one JSON of the small files, without Binance's keys) are restored as they always were.
+BACKUP_MAGIC, BACKUP_MAGIC_OLD, BACKUP_MAGIC_PART = b"GGBAK2", b"GGBAK1", b"GGPART"
+BACKUP_FOLDERS = ("ledger", "analytics", "reports", "failures", "support", "group-messages", "script", "app")
+BACKUP_NAME = re.compile(r"(?:(?:" + "|".join(BACKUP_FOLDERS) + r")/(?:[0-9A-Za-z_][0-9A-Za-z._-]{0,99}/){0,2}"
+                         r"[0-9A-Za-z_][0-9A-Za-z._-]{0,99}|[0-9A-Za-z_-]{1,60}\.json|server\.(?:crt|key))")
+BACKUP_NOT = re.compile(r"support/pending/.*|.*\.(?:tmp|part|restore)")       # (what is on its way in, not kept yet)
+BACKUP_PLAIN = (".json", ".jsonl", ".txt", ".py", ".crt", ".key")            # (compressed in it, up to this size:)
+BACKUP_PLAIN_MAX = 32 * 1024 * 1024
+BACKUP_BLOCK = 1 << 16
+BACKUP_OUT = DATA_DIR / "backup-out"            # (a backup made, until it is downloaded: BACKUP_OUT_HOURS at most)
+BACKUP_OUT_HOURS = 2
+BACKUP_PART = 20 * 1024 * 1024                  # («تطبيق المالك» saves a bigger one in parts of this size)
+RESTORE_READY = DATA_DIR / "restore-ready"      # (a backup opened and checked: it takes the data's place at the next start)
+# What an older backup holds:
 BACKUP_FILES = ("secrets.json", "codes.json", "keys.json", "usage.json", "notices.json", "acts.json", "support.json",
                 "move.json", "prices.json", "welcomed.json", "lifetime.json", "pace.json", "history.json", "prompt.json",
                 "devices.json", "activity.json", "income.json", "groups.json", "server.crt", "server.key")
@@ -296,7 +338,7 @@ BACKUP_LEDGER = re.compile(r"ledger/[0-9A-Za-z_-]{1,64}\.jsonl\.gz")     # («س
 BACKUP_LEDGER_OLD = re.compile(r"ledger/old/[0-9A-Za-z_-]{1,64}/\d{10}-\d{10}\.jsonl\.gz")   # (its archived parts)
 BACKUP_MAX = 512 * 1024 * 1024
 BACKUP_ANALYTICS = re.compile(r"analytics/(?:meta|\d{4}-\d{2})\.json")      # («التحليلات»: each month's file)
-BACKUP_MAGIC = b"GGBAK1"
+BACKUP_NEEDS = ("secrets.json", "server.crt", "server.key")
 
 
 def _backup_keys(password: str, salt: bytes) -> tuple[bytes, bytes]:
@@ -309,60 +351,333 @@ def _xor(data: bytes, stream: bytes) -> bytes:
     return (int.from_bytes(data, "big") ^ int.from_bytes(stream[:len(data)], "big")).to_bytes(len(data), "big")
 
 
-def backup_pack(password: str) -> bytes:
-    try:
-        analytics_flush()
-    except Exception:
-        pass
-    files = {}
-    for name in BACKUP_FILES:
-        path = DATA_DIR / name
-        if path.is_file():
-            files[name] = base64.b64encode(path.read_bytes()).decode("ascii")
-    ids = {path.stem for path in LEDGER_DIR.glob("*.jsonl")} if LEDGER_DIR.is_dir() else set()
-    ids |= {path.name for path in LEDGER_OLD_DIR.iterdir() if path.is_dir()} if LEDGER_OLD_DIR.is_dir() else set()
-    for code_id in sorted(ids):
-        path = LEDGER_DIR / f"{code_id}.jsonl"
-        with _ledger_lock:                           # (the file and its parts as they are at one moment)
-            raw = path.read_bytes() if path.is_file() else None
-            parts = _ledger_old_parts(code_id)
-        if raw is not None and BACKUP_LEDGER.fullmatch(f"ledger/{path.name}.gz"):
-            files[f"ledger/{path.name}.gz"] = base64.b64encode(gzip.compress(raw)).decode("ascii")
-        for _, _, part in parts:
-            name = f"ledger/old/{code_id}/{part.name}"
+def _backup_block(key: bytes, number: int, data: bytes) -> bytes:
+    """One block of a backup, encrypted or decrypted: with its own stretch of the key's stream (SHAKE-256)."""
+    return _xor(data, hashlib.shake_256(key + number.to_bytes(8, "big")).digest(len(data)))
+
+
+class _BackupWriter:
+    """What is written to it goes to the file encrypted, block by block; close() puts the seal at the end."""
+
+    def __init__(self, out, password: str):
+        salt, nonce = secrets.token_bytes(16), secrets.token_bytes(16)
+        enc_key, mac_key = _backup_keys(password, salt)
+        self.out, self.key, self.number, self.held = out, enc_key + nonce, 0, bytearray()
+        head = BACKUP_MAGIC + salt + nonce
+        self.seal = hmac.new(mac_key, head, hashlib.sha256)
+        out.write(head)
+
+    def write(self, data) -> int:
+        self.held += data
+        while len(self.held) >= BACKUP_BLOCK:
+            self._put(bytes(self.held[:BACKUP_BLOCK]))
+            del self.held[:BACKUP_BLOCK]
+        return len(data)
+
+    def _put(self, plain: bytes) -> None:
+        body = _backup_block(self.key, self.number, plain)
+        self.number += 1
+        self.seal.update(body)
+        self.out.write(body)
+
+    def close(self) -> None:
+        if self.held:
+            self._put(bytes(self.held))
+        self.held = bytearray()
+        self.out.write(self.seal.digest())
+
+
+class _BackupReader:
+    """A backup, decrypted as it is read; its seal is checked first, over the whole file (ValueError: the reason)."""
+
+    def __init__(self, source, password: str):
+        source.seek(0, 2)
+        size = source.tell()
+        source.seek(0)
+        head = source.read(38)
+        if not head.startswith(BACKUP_MAGIC) or size < 38 + 32:
+            raise ValueError("هذا ليس ملف نسخة احتياطية من لوحة التحكّم.")
+        enc_key, mac_key = _backup_keys(password, head[6:22])
+        seal, left = hmac.new(mac_key, head, hashlib.sha256), size - 38 - 32
+        while left:
+            data = source.read(min(left, 1 << 20))
+            if not data:
+                raise ValueError("ملف النسخة ناقص. نزّله من جديد.")
+            seal.update(data)
+            left -= len(data)
+        if not hmac.compare_digest(seal.digest(), source.read(32)):
+            raise ValueError("كلمة المرور لا تطابق كلمة مرور هذه النسخة، أو الملف تالف أو ناقص.")
+        source.seek(38)
+        self.source, self.key, self.number, self.left, self.held = source, enc_key + head[22:38], 0, size - 38 - 32, b""
+
+    def read(self, size: int = -1) -> bytes:
+        out = []
+        while size:
+            if not self.held:
+                if not self.left:
+                    break
+                body = self.source.read(min(self.left, BACKUP_BLOCK))
+                if not body:
+                    raise ValueError("ملف النسخة ناقص. نزّله من جديد.")
+                self.held = _backup_block(self.key, self.number, body)
+                self.number += 1
+                self.left -= len(body)
+            piece = self.held if size < 0 else self.held[:size]
+            self.held = self.held[len(piece):]
+            size -= len(piece) if size > 0 else 0
+            out.append(piece)
+        return b"".join(out)
+
+
+def backup_names(apk: bool = True):
+    """Every file of data/ that goes in a backup (the published APK, a big file, only when apk is on), one after the
+    other as they are taken: a folder's own files before the ones in the folders inside it are looked for. So a line
+    of «سجل الرصيد» on its way to the archive meanwhile is in one or the other (or both: its reader knows it). A
+    group's record goes before its messages (one that comes meanwhile is kept, and only not known as read)."""
+    names = sorted(path.name for path in DATA_DIR.glob("*") if path.is_file())
+    yield from (name for name in names if BACKUP_NAME.fullmatch(name))
+    for folder in BACKUP_FOLDERS:
+        if folder == "app" and not apk:
+            continue
+        for depth in (1, 2):
+            inside = (DATA_DIR / folder).glob("*") if depth == 1 else (
+                path for place in sorted((DATA_DIR / folder).glob("*")) if place.is_dir() for path in place.rglob("*"))
+            found = [path.relative_to(DATA_DIR).as_posix() for path in inside if path.is_file()]
+            found.sort(key=lambda name: (name.rsplit("/", 1)[0], not name.endswith("/group.json"), name))
+            yield from (name for name in found if BACKUP_NAME.fullmatch(name) and not BACKUP_NOT.fullmatch(name))
+
+
+def backup_pack(password: str, out, apk: bool = True) -> None:
+    """Everything this server keeps, written to out (an open file) as one encrypted backup."""
+    for flush in (analytics_flush, chat_flush):          # (what is counted or read but not written yet)
+        try:
+            flush()
+        except Exception:
+            pass
+    writer = _BackupWriter(out, password)
+    with tarfile.open(fileobj=writer, mode="w|", format=tarfile.PAX_FORMAT) as tar:
+        def put(name: str, data: bytes, when: float) -> None:
+            if name.endswith(BACKUP_PLAIN):
+                name, data = name + ".z", zlib.compress(data, 5)
+            info = tarfile.TarInfo(name)
+            info.size, info.mtime, info.mode = len(data), int(when), 0o600
+            tar.addfile(info, io.BytesIO(data))
+
+        def take(name: str) -> tuple[bytes, float] | None:
             try:
-                if BACKUP_LEDGER_OLD.fullmatch(name):
-                    files[name] = base64.b64encode(part.read_bytes()).decode("ascii")
+                return (DATA_DIR / name).read_bytes(), (DATA_DIR / name).stat().st_mtime
             except OSError:
+                return None                              # (gone meanwhile: a user or a message deleted just now)
+
+        put("backup.json", json.dumps({"v": 2, "at": int(time.time()), "folders": [
+            name for name in BACKUP_FOLDERS if name != "app" or apk]}).encode("utf-8"), time.time())
+        with LOCK:                                       # (the users, what they used and their prices: of one moment)
+            small = {name: take(name) for name in backup_names(apk=False) if "/" not in name}
+        for name, found in small.items():
+            if found:
+                put(name, *found)
+        small.clear()
+        for name in backup_names(apk):
+            if "/" not in name:
                 continue
-    for path in sorted(ANALYTICS_DIR.glob("*.json")) if ANALYTICS_DIR.is_dir() else []:
-        if BACKUP_ANALYTICS.fullmatch(f"analytics/{path.name}"):
-            files[f"analytics/{path.name}"] = base64.b64encode(path.read_bytes()).decode("ascii")
-    plain = json.dumps({"v": 1, "at": int(time.time()), "files": files}).encode("utf-8")
-    salt, nonce = secrets.token_bytes(16), secrets.token_bytes(16)
-    enc_key, mac_key = _backup_keys(password, salt)
-    body = _xor(plain, key_stream(enc_key, nonce, len(plain)))
-    head = BACKUP_MAGIC + salt + nonce
-    return head + body + hmac.new(mac_key, head + body, hashlib.sha256).digest()
+            if name.startswith("ledger/") and name.count("/") == 1:
+                with _ledger_lock:                       # (as it is between two changes)
+                    found = take(name)
+                if found:
+                    put(name, *found)
+                continue
+            try:
+                with open(DATA_DIR / name, "rb") as source:
+                    kept = os.fstat(source.fileno())
+                    if name.endswith(BACKUP_PLAIN) and kept.st_size <= BACKUP_PLAIN_MAX:
+                        put(name, source.read(kept.st_size), kept.st_mtime)
+                        continue
+                    info = tarfile.TarInfo(name)         # (a picture, a video, the APK: as it is, straight from the disk)
+                    info.size, info.mtime, info.mode = kept.st_size, int(kept.st_mtime), 0o600
+                    tar.addfile(info, source)
+            except FileNotFoundError:
+                continue
+    writer.close()
 
 
-def backup_unpack(blob: bytes, password: str) -> dict:
-    """The files in a backup, or raises ValueError with the reason for the owner."""
-    if not blob.startswith(BACKUP_MAGIC) or len(blob) < len(BACKUP_MAGIC) + 32 + 32:
+def backup_size(apk: bool = True) -> int:
+    """About how big a backup is now, in bytes."""
+    size = 0
+    for name in backup_names(apk):
+        try:
+            one = (DATA_DIR / name).stat().st_size
+        except OSError:
+            continue
+        size += one // 5 if name.endswith(BACKUP_PLAIN) and one <= BACKUP_PLAIN_MAX else one
+    return size
+
+
+_backup_about: dict = {"at": 0.0, "size": 0}
+
+
+def backup_about() -> tuple[int, int]:
+    """For the panel's card: about how big a backup is now, and how much of it is the app's files (APK)."""
+    apk = sum(path.stat().st_size for path in (DATA_DIR / "app").glob("*.apk"))
+    if time.monotonic() - _backup_about["at"] > 600 or not _backup_about["at"]:
+        _backup_about.update(size=backup_size(apk=False), at=time.monotonic())
+    return _backup_about["size"] + apk, apk
+
+
+def _backup_place(folder: Path, name: str):
+    """A file of a backup, opened to be written in its place under folder (its folders and it: the owner's only)."""
+    place = folder
+    for step in name.split("/")[:-1]:
+        place = place / step
+        place.mkdir(exist_ok=True, mode=0o700)
+    return os.fdopen(os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb")
+
+
+def backup_unpack(source, password: str, folder: Path) -> dict:
+    """The files of a backup (an open file), put in folder; {"at", "folders"}: when it was made, and which of data/'s
+    folders it holds whole. ValueError with the reason for the owner when it is not a whole backup of this password's."""
+    source.seek(0)
+    if source.read(6) == BACKUP_MAGIC_OLD:
+        return _backup_unpack_old(source, password, folder)
+    about, have = {}, set()
+    with tarfile.open(fileobj=_BackupReader(source, password), mode="r|") as tar:
+        for info in tar:
+            packed = info.name.endswith(".z")
+            name = info.name[:-2] if packed else info.name
+            if not info.isfile() or not (name == "backup.json" or BACKUP_NAME.fullmatch(name)):
+                continue
+            data = tar.extractfile(info)
+            if name == "backup.json":                    # (the first in it)
+                about = json.loads(zlib.decompress(data.read()).decode("utf-8"))
+                about["folders"] = [folder for folder in about.get("folders") or [] if folder in BACKUP_FOLDERS]
+                continue
+            if "/" in name and name.split("/")[0] not in about.get("folders", []):
+                continue
+            with _backup_place(folder, name) as handle:
+                if packed:
+                    handle.write(zlib.decompress(data.read()))
+                else:
+                    shutil.copyfileobj(data, handle, 1 << 20)
+            os.utime(folder / name, (info.mtime, info.mtime))
+            have.add(name)
+    if not about or not have.issuperset(BACKUP_NEEDS):
+        raise ValueError("النسخة ناقصة: لا تحمل أسرار الخادم وشهادته.")
+    return {"at": int(about.get("at") or 0), "whole": True, "folders": about["folders"]}
+
+
+def _backup_unpack_old(source, password: str, folder: Path) -> dict:
+    """A backup of before (GGBAK1): the files it holds, put in folder as the server keeps them."""
+    source.seek(0)
+    blob = source.read(BACKUP_MAX + 1)
+    if len(blob) > BACKUP_MAX:
+        raise ValueError("ملف النسخة أكبر من 512MB، فلا يُستعاد من اللوحة.")
+    if len(blob) < len(BACKUP_MAGIC_OLD) + 32 + 32:
         raise ValueError("هذا ليس ملف نسخة احتياطية من لوحة التحكّم.")
-    salt, nonce = blob[6:22], blob[22:38]
     body, mac = blob[38:-32], blob[-32:]
-    enc_key, mac_key = _backup_keys(password, salt)
+    enc_key, mac_key = _backup_keys(password, blob[6:22])
     if not hmac.compare_digest(hmac.new(mac_key, blob[:38] + body, hashlib.sha256).digest(), mac):
         raise ValueError("كلمة المرور لا تطابق كلمة مرور هذه النسخة، أو الملف تالف.")
-    plain = _xor(body, key_stream(enc_key, nonce, len(body)))
-    data = json.loads(plain.decode("utf-8"))
-    files = {name: base64.b64decode(value) for name, value in (data.get("files") or {}).items()
+    data = json.loads(_xor(body, key_stream(enc_key, blob[22:38], len(body))).decode("utf-8"))
+    files = {name: value for name, value in (data.get("files") or {}).items()
              if name in BACKUP_FILES or BACKUP_LEDGER.fullmatch(name) or BACKUP_LEDGER_OLD.fullmatch(name)
              or BACKUP_ANALYTICS.fullmatch(name)}
-    if "secrets.json" not in files or "server.crt" not in files or "server.key" not in files:
+    if not set(files).issuperset(BACKUP_NEEDS):
         raise ValueError("النسخة ناقصة: لا تحمل أسرار الخادم وشهادته.")
-    return {"at": int(data.get("at") or 0), "files": files}
+    for name, value in files.items():
+        content = base64.b64decode(value)
+        if BACKUP_LEDGER.fullmatch(name):
+            name, content = name[:-len(".gz")], gzip.decompress(content)
+        with _backup_place(folder, name) as handle:
+            handle.write(content)
+    # (it holds «سجل الرصيد» and «التحليلات» whole, and the reports' ids inside usage.json; of the other files, only
+    # the ones in it take the place of this server's)
+    return {"at": int(data.get("at") or 0), "whole": False, "folders": ["ledger", "analytics", "reports"]}
+
+
+class BackupParts:
+    """The parts of one backup (as «تطبيق المالك» saves a big one), or the one file it is, read as one file."""
+
+    def __init__(self, files: list):
+        parts, self.at = [], 0
+        for file in files:
+            file.seek(0)
+            head = file.read(18)
+            file.seek(0, 2)
+            size = file.tell()
+            if head.startswith(BACKUP_MAGIC_PART) and len(head) == 18:
+                parts.append((int.from_bytes(head[14:16], "big"), int.from_bytes(head[16:18], "big"), head[6:14], file, 18, size - 18))
+            else:
+                parts.append((1, 1, b"", file, 0, size))
+        parts.sort(key=lambda part: part[0])
+        count = parts[0][1] if parts else 0
+        if len({part[2] for part in parts}) > 1 or any(part[1] != count for part in parts) or (count == 1 and len(parts) > 1):
+            raise ValueError("الملفات المختارة ليست أجزاء نسخة واحدة.")
+        have = {part[0] for part in parts}
+        if have != set(range(1, count + 1)):
+            missing = "، ".join(str(number) for number in range(1, count + 1) if number not in have)
+            raise ValueError(f"هذه النسخة {count} ملفات، وينقص منها رقم {missing}. اخترها كلها معًا.")
+        self.parts = [part for index, part in enumerate(parts) if not index or part[0] != parts[index - 1][0]]
+        self.size = sum(part[5] for part in self.parts)
+
+    def tell(self) -> int:
+        return self.at
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        self.at = offset + (self.size if whence == 2 else self.at if whence == 1 else 0)
+        return self.at
+
+    def read(self, size: int = -1) -> bytes:
+        size = self.size - self.at if size < 0 else size
+        out, start = [], 0
+        for _, _, _, file, skip, length in self.parts:
+            if size > 0 and start <= self.at < start + length:
+                file.seek(skip + self.at - start)
+                piece = file.read(min(size, start + length - self.at))
+                out.append(piece)
+                self.at += len(piece)
+                size -= len(piece)
+            start += length
+        return b"".join(out)
+
+
+def restore_put() -> None:
+    """(At the start, before anything is read.) A backup that «استعادة» opened and checked takes the place of this
+    server's data, which goes to before-restore-…: only names change, in the same folder, so it is done at once. One
+    cut short goes on at the next start, and one that cannot be done is undone."""
+    order = read_private_json(RESTORE_READY / "order.json")
+    if not order:                                    # (none, or one whose opening was cut short)
+        shutil.rmtree(RESTORE_READY, ignore_errors=True)
+        return
+    keep, fresh, moves = DATA_DIR / str(order["keep"]), RESTORE_READY / "data", []
+
+    def move(source: Path, target: Path) -> None:
+        os.replace(source, target)
+        moves.append((source, target))
+
+    try:
+        if not order.get("moved"):
+            keep.mkdir(parents=True, exist_ok=True, mode=0o700)
+            old = {path.name for path in fresh.iterdir()} | {name for name in order.get("folders") or [] if name in BACKUP_FOLDERS}
+            if order.get("whole"):                   # (a file of this server's that the backup does not have goes too)
+                old |= {path.name for path in DATA_DIR.iterdir() if BACKUP_NAME.fullmatch(path.name)}
+            for name in sorted(old):
+                if (DATA_DIR / name).exists():
+                    move(DATA_DIR / name, keep / name)
+            write_private_json(RESTORE_READY / "order.json", dict(order, moved=True))
+        for path in sorted(fresh.iterdir()):
+            move(path, DATA_DIR / path.name)
+        print(f"استُعيدت النسخة الاحتياطية. ما كان قبلها في {keep.name}", flush=True)
+    except OSError as exc:
+        print(f"تعذّرت استعادة النسخة ({exc}): يبقى ما كان.", flush=True)
+        for source, target in reversed(moves):
+            try:
+                os.replace(target, source)
+            except OSError as again:
+                print(f"  {target.name}: {again}", flush=True)
+    shutil.rmtree(RESTORE_READY, ignore_errors=True)
+
+
+restore_put()
+shutil.rmtree(BACKUP_OUT, ignore_errors=True)          # (a backup made before this start, and not downloaded)
 
 
 def load_secrets() -> dict:
@@ -886,6 +1201,72 @@ def load_usage() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+# The ids of each user's last reports, so that one the app sends again (its answer was lost on the way) is not counted
+# twice: data/reports/<user id>.txt, a line for each, added as they come. They were kept in usage.json, and nearly all
+# of it: every comment and every report wrote the ids of all the users again, while the panel waited for its turn.
+REPORTS_DIR = DATA_DIR / "reports"
+REPORTS_KEPT = 3000
+
+
+def _reports_path(code_id: str) -> Path | None:
+    clean = re.sub(r"[^0-9A-Za-z_-]", "", str(code_id or ""))[:64]
+    return REPORTS_DIR / f"{clean}.txt" if clean else None
+
+
+def _reports_write(path: Path, ids: list) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temporary = path.with_suffix(".tmp")
+    with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as handle:
+        handle.write("".join(f"{one}\n" for one in ids[-REPORTS_KEPT:]))
+    os.replace(temporary, path)
+
+
+def reports_of(code_id: str, code: dict) -> list:
+    """(Under LOCK.) The ids of this user's reports, oldest first. The ones still in their usage row (kept there by the
+    versions before) go to their file."""
+    path = _reports_path(code_id)
+    try:
+        ids = path.read_text(encoding="utf-8").split() if path else []
+    except (OSError, UnicodeDecodeError):
+        ids = []
+    if isinstance(code.get("seen"), list):
+        ids = [word for word in (re.sub(r"\s", "", str(one))[:40] for one in code["seen"]) if word] + ids
+        if path and ids:
+            _reports_write(path, ids)
+        del code["seen"]
+    return ids
+
+
+def reports_add(code_id: str, ids: list, before: int) -> None:
+    """(Under LOCK.) The ids just counted; before: how many the file had."""
+    path = _reports_path(code_id)
+    if not path or not ids:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as handle:
+            handle.write("".join(f"{one}\n" for one in ids))
+        if before + len(ids) > REPORTS_KEPT * 2:
+            _reports_write(path, path.read_text(encoding="utf-8").split())
+    except OSError as exc:                           # (they are counted already: only a repeated one may count again)
+        print(f"تقارير التنفيذ: {exc}", flush=True)
+
+
+def reports_out_of_usage() -> None:
+    """(At the start.) The ids the versions before kept in usage.json, to their files."""
+    with LOCK:
+        usage = load_usage()
+        rows = [(code_id, row) for code_id, row in usage.items() if isinstance(row, dict) and "seen" in row]
+        try:
+            for code_id, row in rows:
+                reports_of(code_id, row)
+                row.pop("seen", None)
+            if rows:
+                write_private_json(USAGE_PATH, usage)
+        except OSError as exc:                       # (a full disk: they stay in usage.json, and go with their next report)
+            print(f"تقارير التنفيذ: {exc}", flush=True)
+
+
 def record_comment(code_id: str, account: str, name: str, price: float = COST_PER_COMMENT) -> None:
     """Count one written comment, at its price, against this code and the X account that asked for it."""
     account = (account or "—")[:48]
@@ -921,10 +1302,10 @@ def record_actions(code_id: str, items: list, prices: dict, charged: list | None
         code = _with_cost(usage.setdefault(code_id, {"total": 0, "accounts": {}}), "total")
         code.setdefault("accounts", {})
         services = code.setdefault("services", {})
-        seen = code.get("seen") if isinstance(code.get("seen"), list) else []
+        seen, new = reports_of(code_id, code), []
         known = set(seen)
         for item in items:
-            report = str(item.get("id") or "")[:40]
+            report = re.sub(r"\s", "", str(item.get("id") or ""))[:40]
             if report and report in known:
                 continue
             done = item.get("done") if isinstance(item.get("done"), dict) else {}
@@ -952,10 +1333,10 @@ def record_actions(code_id: str, items: list, prices: dict, charged: list | None
             if item.get("name"):
                 who["name"] = str(item.get("name"))[:40]
             if report:
-                seen.append(report)
+                new.append(report)
                 known.add(report)
-        code["seen"] = seen[-3000:]
         write_private_json(USAGE_PATH, usage)
+        reports_add(code_id, new, len(seen))
     income_add(added)
     return round(added, 4)
 
@@ -1780,7 +2161,6 @@ _an_lock = threading.Lock()
 _an_flush_lock = threading.Lock()
 _an_months: dict[str, dict] = {}     # "YYYY-MM" (UTC) -> {hour number: {user id: [AN_WIDTH numbers]}}
 _an_dirty: set[str] = set()
-_an_frozen = False                   # (a restore is putting a backup's files in place: nothing more is written)
 _an_flusher: threading.Thread | None = None
 
 
@@ -1830,7 +2210,7 @@ def _an_add_unlocked(code_id: str, at: float, values: dict) -> None:
 def analytics_count(code_id: str, grown: dict) -> None:
     """Services done just now: the app's numbers grew, or a comment was written."""
     values = {index: int(grown.get(name) or 0) for index, name in enumerate(SERVICES) if int(grown.get(name) or 0) > 0}
-    if not values or not code_id or not _analytics_live or _an_frozen:
+    if not values or not code_id or not _analytics_live:
         return
     with _an_lock:
         _an_add_unlocked(str(code_id), time.time(), values)
@@ -1851,7 +2231,7 @@ def _an_money_of(entry: dict) -> dict:
 
 def analytics_money(code_id: str, rows: list) -> None:
     """(From ledger_add.) The money of the lines just written to this user's «سجل الرصيد»."""
-    if not code_id or not _analytics_live or _an_frozen:
+    if not code_id or not _analytics_live:
         return
     with _an_lock:
         for row in rows:
@@ -1882,7 +2262,7 @@ def analytics_flush() -> None:
     """What was counted since the last time, to its month's file."""
     with _an_flush_lock:
         with _an_lock:
-            if _an_frozen or not _an_dirty:
+            if not _an_dirty:
                 return
             snapshot = {month: {str(hour): {code_id: [_an_number(value) for value in values] for code_id, values in users.items()}
                                 for hour, users in sorted(_an_months.get(month, {}).items())}
@@ -1904,14 +2284,6 @@ def _an_flush_loop() -> None:
             analytics_flush()
         except Exception as exc:
             print(f"التحليلات: {exc}", flush=True)
-
-
-def analytics_freeze() -> None:
-    """(A restore.) What is in memory is not written any more: the backup's files take its place."""
-    global _an_frozen
-    with _an_flush_lock, _an_lock:
-        _an_frozen = True
-        _an_dirty.clear()
 
 
 def _an_fill_once() -> None:
@@ -2242,11 +2614,13 @@ def support_unread() -> int:
     return sum(1 for item in load_support()["items"] if not item.get("read"))
 
 
-def support_rows(codes: list) -> list:
+def support_rows(codes: list, only: int = 0) -> list:
+    """The newest messages as the panel shows them (only: that one)."""
     names = {row.get("id"): row for row in codes}
     rows = []
     now = int(time.time())
-    for item in load_support()["items"][:SUPPORT_SHOWN]:
+    items = load_support()["items"]
+    for item in ([item for item in items if int(item.get("id") or 0) == only] if only else items[:SUPPORT_SHOWN]):
         code = names.get(item.get("code_id")) or {}
         delta = now - int(item.get("at") or 0)
         ago = ("الآن" if delta < 60 else f"قبل {delta // 60} د" if delta < 3600
@@ -2306,11 +2680,13 @@ def light_failure(item: dict) -> dict:
     return item
 
 
-def failure_rows(codes: list) -> list:
+def failure_rows(codes: list, only: int = 0) -> list:
+    """The newest failures as the panel shows them (only: that one)."""
     names = {row.get("id"): row for row in codes}
     now = int(time.time())
     rows = []
-    for item in load_failures()["items"][:FAILURES_SHOWN]:
+    items = load_failures()["items"]
+    for item in ([item for item in items if int(item.get("id") or 0) == only] if only else items[:FAILURES_SHOWN]):
         code = names.get(item.get("code_id")) or {}
         delta = now - int(item.get("at") or 0)
         ago = ("الآن" if delta < 60 else f"قبل {delta // 60} د" if delta < 3600
@@ -2546,6 +2922,7 @@ CHAT_REPEAT = 120                  # the same text again within this many second
 CHAT_QUOTE = 160                   # what a reply keeps of the message it answers (characters)
 CHAT_TRAIL = 400                   # each reader's steps through the messages, at most (the oldest go first)
 CHAT_LAZY = 20                     # read marks are written with the next save, or at most this many seconds later
+CHAT_SHOWN = 60                    # the newest the panel shows first («عرض الأقدم» brings the rest)
 CHAT_ADMIN = "الإدارة"
 CHAT_RESERVED = {"الإدارة", "الادارة", "إدارة", "ادارة", "الإداره", "الاداره", "المشرف", "مشرف", "الدعم", "النظام",
                  "admin", "administrator", "moderator", "mod", "support", "system", "owner"}
@@ -2797,7 +3174,7 @@ def chat_ago(seconds: int) -> str:
     return ("الآن" if seconds < 60 else f"قبل {seconds // 60} د" if seconds < 3600 else f"قبل {seconds // 3600} س")
 
 
-def chat_panel(codes: list) -> dict:
+def chat_panel(codes: list, everything: bool = False) -> dict:
     """The owner's «الدردشة» tab: the messages, newest first, each with whom the owner knows it as; and the muted."""
     labels = {row.get("id"): (row.get("label") or row.get("code") or "") for row in codes}
     users = {row.get("id"): str((row.get("account") or {}).get("user") or "") for row in codes}
@@ -2810,7 +3187,8 @@ def chat_panel(codes: list) -> dict:
         items, muted, names, on = list(data["items"]), dict(data["muted"]), dict(data["names"]), data["on"]
         trails = chat_trails(data, people)
     rows = []
-    for item in reversed(items):
+    shown = items if everything else items[-CHAT_SHOWN:]
+    for item in reversed(shown):
         uid = str(item.get("uid") or "")
         seen = [users.get(reader) or names.get(reader) or labels.get(reader) or "بدون اسم" for reader, _ in chat_readers(item, trails)]
         quote = item.get("re") if isinstance(item.get("re"), dict) else None
@@ -2821,7 +3199,8 @@ def chat_panel(codes: list) -> dict:
                                           {"name": str(quote.get("name") or ""), "text": str(quote.get("text") or "")}) if quote else None})
     quiet = [{"uid": uid, "name": users.get(uid) or names.get(uid) or "", "who": labels.get(uid) or "مستخدم محذوف"}
              for uid in muted]
-    return {"on": on, "msgs": rows, "muted": quiet, "count": len(items),       # ("msgs": a dict's "items" is its method in the page)
+    return {"on": on, "msgs": rows, "older": len(items) - len(shown), "muted": quiet, "count": len(items),   # ("msgs": a dict's
+            # "items" is its method in the page)
             "writers": len({item.get("uid") for item in items if item.get("uid")})}
 
 
@@ -4144,7 +4523,7 @@ body{align-items:center;justify-content:center;padding:24px;background:var(--sof
 </form></main></body></html>
 """
 
-DASHBOARD = r"""{% macro usd(v) %}{% set r = (v or 0)|float|round(4) %}{% set a = r|abs %}{{ '−' if r < 0 else '' }}${{ '%.2f'|format(a) if (a * 100 - (a * 100)|round)|abs < 0.000001 else ('%.4f'|format(a)).rstrip('0') }}{% endmacro %}{% macro ic(n) %}<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-{{n}}"/></svg>{% endmacro %}{% set nokey = (engine=='gemini' and not gemini_set) or (engine=='claude' and not claude_set) %}<!doctype html>
+DASHBOARD = r"""<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#ffffff"><meta name="robots" content="noindex,nofollow"><meta name="format-detection" content="telephone=no">
@@ -4366,7 +4745,7 @@ input::placeholder{color:var(--mut);opacity:.8}
 .ldbar{position:fixed;top:0;inset-inline:0;z-index:200;height:3px;display:none;background:linear-gradient(90deg,transparent,var(--pri),transparent) no-repeat;background-size:45% 100%;animation:ldbar 1s linear infinite}
 html.loading .ldbar{display:block}
 .ldpill{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:201;display:none;align-items:center;gap:9px;padding:9px 16px;border-radius:99px;background:var(--ink);color:var(--card);font-size:14px;font-weight:600;box-shadow:var(--pop);white-space:nowrap}
-html.loading .ldpill{display:flex}
+html.slow .ldpill{display:flex}
 .ldpill::before{content:"";width:16px;height:16px;flex:none;border-radius:50%;border:2px solid currentColor;border-top-color:transparent;animation:spin .7s linear infinite}
 @keyframes ldbar{0%{background-position:-60% 0}100%{background-position:160% 0}}
 .btn.busy,.ib.busy,.hb.busy{opacity:1;position:relative;color:transparent!important;pointer-events:none}
@@ -4500,6 +4879,17 @@ dialog[open]{animation:pop .22s cubic-bezier(.2,.8,.2,1)}
 .toasts{position:fixed;inset-inline:0;bottom:calc(var(--nav) + var(--sb) + 14px);z-index:99;display:flex;flex-direction:column;align-items:center;gap:8px;padding:0 16px;pointer-events:none}
 .toast{background:var(--ink);color:var(--card);padding:10px 18px;border-radius:12px;font-weight:500;font-size:14px;box-shadow:var(--pop);animation:pop .2s}
 .toast.out{opacity:0;transition:opacity .3s}
+.toast.bad,.toast.warn{pointer-events:auto;max-width:520px;line-height:1.6}.toast.bad{background:var(--bad);color:var(--badk)}
+/* the pieces of the page that come and change by themselves */
+[data-b]:not(.panel):not(.setb){display:contents}.noshare [data-share]{display:none!important}
+/* a row out of view costs nothing until it comes into it: a long list opens and changes as quickly as a short one */
+.u,.msg,.nl>li{content-visibility:auto;contain-intrinsic-size:58px;contain-intrinsic-size:auto 58px}
+.msg{contain-intrinsic-size:380px;contain-intrinsic-size:auto 380px}.nl>li{contain-intrinsic-size:165px;contain-intrinsic-size:auto 165px}
+.gone{opacity:0;transform:scale(.98);transition:opacity .16s,transform .16s;pointer-events:none}
+.sk{height:84px;margin-top:16px;border-radius:16px;border:1px solid var(--line);background:linear-gradient(100deg,var(--card) 40%,var(--soft) 50%,var(--card) 60%) 0/220% 100%;animation:sk 1.2s linear infinite}
+.sk + .sk{height:150px;margin-top:12px}.setb .sk{margin:0;height:56px}@keyframes sk{from{background-position:130% 0}to{background-position:-90% 0}}
+.err{margin-top:14px;padding:10px 12px;border-radius:12px;background:var(--badsoft);color:var(--bad);font-size:14px;line-height:1.6}
+.ub>.wait{color:var(--mut);font-size:14px}.ckl small{color:var(--mut)}
 
 /* ---- wider screens ---- */
 @media(min-width:420px){.add .wd{display:inline}}
@@ -4579,28 +4969,521 @@ main{padding-bottom:56px}
 <div class="brand"><div class="logo" aria-hidden="true">ق</div><div><b>لوحة التحكّم</b><small>رموز الدخول والمفاتيح</small></div></div>
 <nav class="nav" aria-label="أقسام اللوحة">
 <button type="button" data-t="users" aria-current="page">{{ic('users')}}<span>المستخدمون</span></button>
-<button type="button" data-t="keys">{{ic('key')}}<span>المفاتيح</span>{% if nokey %}<i class="dot" title="لا يوجد مفتاح للكاتب الحالي"></i>{% endif %}</button>
+<button type="button" data-t="keys">{{ic('key')}}<span>المفاتيح</span><i class="dot" data-d="keys" title="لا يوجد مفتاح للكاتب الحالي" hidden></i></button>
 <button type="button" data-t="notices">{{ic('bell')}}<span>التنبيهات</span></button>
-<button type="button" data-t="chat">{{ic('chat')}}<span>الدردشة</span>{% if not chat.on %}<i class="dot" title="الدردشة متوقفة"></i>{% endif %}</button>
-<button type="button" data-t="support">{{ic('msg')}}<span>الرسائل</span>{% if unread %}<i class="cnt" title="{{unread}} رسالة جديدة">{{unread}}</i>{% endif %}</button>
-<button type="button" data-t="failures">{{ic('alert')}}<span>الأعطال</span>{% if failures_new %}<i class="cnt" title="{{failures_new}} عطل جديد">{{failures_new}}</i>{% endif %}</button>
-<button type="button" data-t="script">{{ic('code')}}<span>السكربت</span>{% if script_can_publish %}<i class="dot" title="تحديث جاهز للنشر"></i>{% endif %}</button>
-<button type="button" data-t="link">{{ic('link')}}<span>الربط</span>{% if not backup_when %}<i class="dot" title="لم تُنزَّل نسخة احتياطية بعد"></i>{% endif %}</button>
+<button type="button" data-t="chat">{{ic('chat')}}<span>الدردشة</span><i class="dot" data-d="chat" title="الدردشة متوقفة" hidden></i></button>
+<button type="button" data-t="support">{{ic('msg')}}<span>الرسائل</span><i class="cnt" data-c="support" hidden></i></button>
+<button type="button" data-t="failures">{{ic('alert')}}<span>الأعطال</span><i class="cnt" data-c="failures" hidden></i></button>
+<button type="button" data-t="script">{{ic('code')}}<span>السكربت</span><i class="dot" data-d="script" title="تحديث جاهز للنشر" hidden></i></button>
+<button type="button" data-t="link">{{ic('link')}}<span>الربط</span><i class="dot" data-d="link" title="لم تُنزَّل نسخة احتياطية بعد" hidden></i></button>
 </nav>
 <div class="acts"><button class="ib th" id="th" type="button" aria-label="تبديل المظهر"><span class="m">{{ic('moon')}}</span><span class="s">{{ic('sun')}}</span></button>
-<form method="post" action="/{{admin}}/logout"><button class="ib" aria-label="تسجيل الخروج" title="تسجيل الخروج">{{ic('out')}}</button></form></div>
+<form method="post" action="/{{admin}}/logout" data-full><button class="ib" aria-label="تسجيل الخروج" title="تسجيل الخروج">{{ic('out')}}</button></form></div>
 </div></header>
 
 <main class="wrap">
-<section class="panel on" id="p-users">
-{% if flash %}<div class="note fl-{{flash.kind}}" role="status">{{ic('alert' if flash.kind != 'ok' else 'check')}}<p>{{flash.text}}</p></div>{% endif %}
-{% if nokey and codes %}<div class="note" role="status">{{ic('alert')}}<p>لا يوجد مفتاح للكاتب الحالي، فلن تُكتب أي تعليقات. <button type="button" data-t="keys">أضف المفتاح</button></p></div>{% endif %}
+{% if flash %}<div class="note fl-{{flash.kind}}" id="say" role="status">{{ic('alert' if flash.kind != 'ok' else 'check')}}<p>{{flash.text}}</p></div>{% endif %}
+{% for name in tabs %}<section class="panel{{ ' on' if name == top.tab else '' }}" id="p-{{name}}" data-b="{{name}}">{% if name == top.tab %}{{ section|safe }}{% endif %}</section>
+{% endfor %}</main>
+
+<dialog id="sheet" class="sheet" aria-labelledby="sh-name"><div class="grab"></div>
+<div class="shh"><div class="av" id="sh-av" aria-hidden="true"></div><div><h3 id="sh-name"></h3><bdi id="sh-code"></bdi></div><button type="button" class="ib" data-close aria-label="إغلاق">{{ic('x')}}</button></div>
+<div class="shl">
+<button type="button" id="sh-copy" data-copy="" data-close>{{ic('copy')}}نسخ الرمز</button>
+<button type="button" id="sh-share" data-share="" data-close>{{ic('share')}}مشاركة الرمز</button>
+<button type="button" id="sh-rename">{{ic('edit')}}تعديل الاسم</button>
+<form id="sh-release" method="post" action="/{{admin}}/code/release" data-want="u:*,sum" data-title="تحرير الأجهزة؟" data-confirm="يخرج الرمز من كل جوال دخل به، ويدخل صاحبه من جديد على الجوال الذي يريده." data-yes="تحرير الأجهزة" data-toast="تم تحرير الأجهزة"><input type="hidden" name="id"><button>{{ic('phone')}}<span>تحرير الأجهزة<small>يخرج من كل جوالاته، ليدخل من جديد على ما يريد</small></span></button></form>
+<form id="sh-pay" method="post" action="/{{admin}}/code/pay" data-want="u:*,sum" data-toast="تم تغيير نوع الدفع"><input type="hidden" name="id"><input type="hidden" name="pay" value="prepaid"><button>{{ic('key')}}<span id="sh-pay-t">تحويل إلى دفع مسبق</span></button></form>
+<button type="button" id="sh-bal">{{ic('plus')}}<span>إضافة رصيد<small>تجريبي أو شحن، ويُخصم حسب أسعار الخدمات</small></span></button>
+<button type="button" id="sh-free">{{ic('gift')}}<span>خدمات مجانية<small id="sh-free-t">اختر ما يكون مجانيًا لهذا المستخدم وحده</small></span></button>
+<button type="button" id="sh-own">{{ic('sliders')}}<span>سعر خاص<small id="sh-own-t">سعر لهذا المستخدم وحده بدل السعر العام</small></span></button>
+<a id="sh-an" href="/{{admin}}/analytics">{{ic('chart')}}<span>التحليلات<small>نشاطه ودخله بالرسوم البيانية</small></span></a>
+<button type="button" id="sh-pw">{{ic('lock')}}<span>تعيين كلمة سر جديدة<small>لصاحب حساب نسي كلمة سره</small></span></button>
+<form id="sh-reset" method="post" action="/{{admin}}/code/reset-cost" data-want="u:*,sum" data-title="تصفير التكلفة؟" data-confirm="سيُصفَّر عدّاد التعليقات والتكلفة لهذا المستخدم فقط، ويبقى محسوبًا في «منذ البداية» أعلى الصفحة." data-yes="تصفير التكلفة" data-kind="danger" data-toast="تم تصفير التكلفة"><input type="hidden" name="id"><button>{{ic('reset')}}تصفير التكلفة</button></form>
+<hr>
+<form class="del" method="post" action="/{{admin}}/code/delete" data-want="sum" data-gone="u" data-title="حذف المستخدم؟" data-confirm="يُحذف رمزه نهائيًا وتُفقد إحصائياته، ولا يمكن التراجع." data-yes="حذف المستخدم" data-kind="danger" data-toast="تم حذف المستخدم"><input type="hidden" name="id"><button>{{ic('trash')}}حذف المستخدم</button></form>
+</div></dialog>
+
+<dialog id="nu" class="ask" aria-labelledby="nu-t"><form class="dg" method="post" action="/{{admin}}/code/new" data-want="new,sum"><h3 id="nu-t">إضافة مستخدم</h3><p class="mut">يُنشأ له رمز دخول فريد تعطيه إيّاه.</p>
+<label class="l" for="nu-l">اسم المستخدم <small>(اختياري)</small></label><input id="nu-l" name="label" maxlength="40" placeholder="مثال: أحمد" autocomplete="off" enterkeyhint="done">
+<div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button class="btn">إضافة المستخدم</button></div></form></dialog>
+
+<dialog id="mv" class="ask" aria-labelledby="mv-t"><form class="dg" method="post" action="/{{admin}}/move" data-want="link" data-long>
+<h3 id="mv-t">ربط التطبيقات بهذا الخادم</h3>
+<p class="mut">تنتقل كل التطبيقات إلى هذا الخادم. تأكّد من عنوانه: هو ما تكتبه في المتصفح لتفتح هذه اللوحة.</p>
+<label class="l" for="mv-host">عنوان هذا الخادم</label><input id="mv-host" name="host" dir="ltr" value="{{this_host}}" data-keep required autocomplete="off" autocapitalize="off" spellcheck="false">
+<label class="l" for="mv-pw">كلمة مرور لوحة التحكّم <small>(نفس كلمة مرور الخادم القديم)</small></label>
+<div class="pw"><input id="mv-pw" type="password" name="password" required autocomplete="current-password"><button type="button" class="eye" data-eye aria-label="إظهار كلمة المرور" aria-pressed="false">{{ic('eye')}}</button></div>
+<label class="ckl"><input type="checkbox" name="confirm" value="1" required> أؤكد نقل كل التطبيقات إلى هذا الخادم</label>
+<div class="da"><button class="btn" type="submit">{{ic('link')}}ربط</button><button class="btn ghost" type="button" data-close>إلغاء</button></div>
+</form></dialog>
+<dialog id="bal" class="ask" aria-labelledby="bal-t"><form class="dg" method="post" action="/{{admin}}/code/balance" data-want="u:*,sum" data-toast="تم تحديث الرصيد"><input type="hidden" name="id"><h3 id="bal-t">إضافة رصيد</h3><p class="mut" id="bal-now"></p>
+<label class="l" for="bal-a">المبلغ بالدولار <small>(بإشارة سالب للخصم)</small></label><input id="bal-a" class="fs" name="amount" dir="ltr" inputmode="decimal" autocomplete="off" placeholder="2.00" required>
+<label class="l" for="bal-n">الوصف <small>(اختياري)</small></label><input id="bal-n" class="fs" name="note" maxlength="60" autocomplete="off" placeholder="رصيد تجريبي">
+<div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button class="btn">إضافة</button></div></form></dialog>
+<dialog id="fre" class="ask" aria-labelledby="fre-t"><form class="dg" method="post" action="/{{admin}}/code/free" data-want="u:*,sum" data-toast="تم حفظ الخدمات المجانية"><input type="hidden" name="id"><h3 id="fre-t">خدمات مجانية</h3><p class="mut" id="fre-for"></p>
+<div class="frg">{% for k in ['repost', 'like', 'bookmark', 'comment'] %}<label class="opt"><input type="checkbox" name="{{k}}" value="1"><span><b>{{svc[k]}}</b><small data-gp="{{k}}"></small></span><span class="ck">{{ic('check')}}</span></label>{% endfor %}</div>
+<p class="mut frh">لا يُخصم ثمنها من رصيده ولا تُحسب في تكلفته، وتبدأ مهمة بها وحدها ولو كان رصيده صفرًا. ما حُسب قبل ذلك يبقى كما هو.</p>
+<div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button class="btn">حفظ</button></div></form></dialog>
+<dialog id="own" class="ask" aria-labelledby="own-t"><form class="dg" method="post" action="/{{admin}}/code/prices" data-want="u:*,sum" data-toast="تم حفظ السعر الخاص"><input type="hidden" name="id"><h3 id="own-t">سعر خاص</h3><p class="mut" id="own-for"></p>
+<div class="prg owg">{% for k in ['comment', 'like', 'repost', 'bookmark'] %}<label class="prf"><span>{{svc[k]}} <small class="owa">العام <bdi dir="ltr" data-gpv="{{k}}"></bdi></small></span><input class="fs" name="{{k}}" dir="ltr" inputmode="decimal" autocomplete="off"></label>{% endfor %}</div>
+<p class="mut frh">اتركه فارغًا ليدفع السعر العام، و0 يجعلها مجانية له. يبقى سعره هذا ولو غيّرت السعر العام، ويُطبَّق من الآن؛ ما حُسب قبله يبقى كما هو.</p>
+<div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button class="btn">حفظ</button></div></form></dialog>
+<dialog id="pwd" class="ask" aria-labelledby="pwd-t"><form class="dg" method="post" action="/{{admin}}/code/password" data-want="u:*" data-toast="تم تعيين كلمة السر"><input type="hidden" name="id"><h3 id="pwd-t">كلمة سر جديدة</h3><p class="mut" id="pwd-for"></p>
+<label class="l" for="pwd-p">كلمة السر الجديدة <small>(6 أحرف على الأقل)</small></label><input id="pwd-p" class="fs" name="password" dir="ltr" minlength="6" maxlength="128" autocomplete="new-password" required>
+<div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button class="btn">حفظ</button></div></form></dialog>
+<dialog id="rn" class="ask" aria-labelledby="rn-t"><form class="dg" method="post" action="/{{admin}}/code/rename" data-want="u:*" data-toast="تم حفظ الاسم"><input type="hidden" name="id"><h3 id="rn-t">تعديل الاسم</h3><p class="mut">الاسم يظهر لك وحدك في هذه اللوحة، والرمز لا يتغيّر.</p>
+<label class="l" for="rn-l">اسم المستخدم</label><input id="rn-l" name="label" maxlength="40" autocomplete="off" enterkeyhint="done">
+<div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button class="btn">حفظ الاسم</button></div></form></dialog>
+
+<dialog id="rd" class="sheet" aria-labelledby="rd-h"><div class="grab"></div><div class="dg"><h3 id="rd-h">الرمز جاهز</h3><p class="mut" id="rd-t">أعطِ هذا الرمز للمستخدم ليفتح به التطبيق. يرتبط الرمز بأول جوال يُدخَل فيه.</p>
+<bdi class="big" id="rd-code"></bdi>
+<div class="da"><button type="button" class="btn ghost" id="rd-share" data-share="" data-close>{{ic('share')}}مشاركة</button><button type="button" class="btn" id="rd-copy" data-copy="" data-close>{{ic('copy')}}نسخ الرمز</button></div></div></dialog>
+
+<dialog id="cf" class="sheet" aria-labelledby="cft"><div class="grab"></div><div class="dg"><h3 id="cft"></h3><p class="mut" id="cfm"></p><div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button type="button" class="btn" id="cfok">تأكيد</button></div></div></dialog>
+<div class="toasts" aria-live="polite"></div>
+
+<script>
+(function(){
+var D=document,R=D.documentElement,P='/{{admin}}',T={{ top|tojson }},
+$=function(s,r){return(r||D).querySelector(s)},
+$$=function(s,r){return[].slice.call((r||D).querySelectorAll(s))},
+NOW=Date.now();
+function lget(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function lset(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+function sget(k){try{return sessionStorage.getItem(k)}catch(e){return null}}
+function sset(k,v){try{v==null?sessionStorage.removeItem(k):sessionStorage.setItem(k,v)}catch(e){}}
+/* a value left for the very next page load only (it is dropped if that load comes late) */
+function leave(k,v){sset(k,Date.now()+'|'+v)}
+function take(k){var v=sget(k);if(v==null)return null;sset(k);var at=v.indexOf('|');return NOW-(+v.slice(0,at))<15000?v.slice(at+1):null}
+/* a word for the owner: it goes by itself; a warning, or what went wrong, stays longer (or until it is tapped) */
+function toast(m,kind){var t=D.createElement('div'),end=function(){t.classList.add('out');setTimeout(function(){t.remove()},300)};
+t.className='toast'+(kind?' '+kind:'');t.textContent=m;$('.toasts').appendChild(t);if(kind)t.onclick=end;setTimeout(end,kind?12000:Math.max(2400,m.length*60))}
+
+/* ---- the panel's answers ----
+   The page comes with its frame and the open section; the other sections follow once it shows. A change is sent by
+   itself, and what comes back is the pieces of the page that changed. */
+var T0=T.v,asked=0,used=Date.now(),waiting=0,slow1,slow2,pill=$('.ldpill');
+/* the loading bar, for what takes a while (and its words, for what takes longer) */
+function wait(d){waiting+=d;clearTimeout(slow1);clearTimeout(slow2);if(waiting>0){slow1=setTimeout(function(){R.classList.add('loading')},180);slow2=setTimeout(function(){R.classList.add('slow')},1100)}
+else{waiting=0;R.classList.remove('loading');R.classList.remove('slow');pill.textContent='جارٍ التنفيذ…'}}
+/* one request. A change whose answer was lost on the way is sent again with the same number: the server does it once */
+function ask(url,o){o=o||{};return new Promise(function(done,fail){
+var no=++asked,left=o.big?1:3,once=o.body?Date.now().toString(36)+Math.random().toString(36).slice(2,12):'';
+(function go(){var x=new XMLHttpRequest();left--;x.open(o.body?'POST':'GET',P+url);x.setRequestHeader('X-Panel','1');
+if(once)x.setRequestHeader('X-Once',once);if(o.want!=null)x.setRequestHeader('X-Want',o.want);if(!o.big)x.timeout=25000;
+if(o.up&&x.upload)x.upload.onprogress=function(e){if(e.lengthComputable)o.up(e.loaded/e.total)};
+x.onload=function(){used=Date.now();if(x.status===401||(x.status===200&&/html/.test(x.getResponseHeader('Content-Type')||''))){location.reload();return}
+var j=null;try{j=JSON.parse(x.responseText)}catch(e){}
+if(j&&typeof j==='object'){j.no=no;done(j)}else if(left>0&&x.status>=500)setTimeout(go,700);else fail(x.status)};
+x.onerror=x.ontimeout=function(){if(left>0)setTimeout(go,left>1?350:1500);else fail(0)};x.send(o.body||null)})()})}
+/* a connection to the server that waited long is closed; one is opened as the owner reaches for something, before the tap that needs it */
+function warm(){if(Date.now()-used>60000){used=Date.now();var x=new XMLHttpRequest();x.open('GET',P+'/parts');x.setRequestHeader('X-Panel','1');x.send()}}
+
+/* the pieces of the page, by name: what to do when one comes, when each came, and what was taken away meanwhile */
+var BOOT={},got={},dead={},of={},changes=0,here='',chatAll=false,
+LIST={notices:'.nl>li',chat:'.cl>li',support:'.msg',failures:'.msg'};
+/* whether an answer is the newest for this piece (one that was asked for before what is here, and comes late, is not) */
+function newest(n,no){if(of[n]>no)return false;of[n]=no;return true}
+function box(n){return $('[data-b="'+n+'"]')}
+/* where a thing is in its piece, to find it again in the new one */
+function mark(i){if(i.id)return i.id;var f=i.form;
+if(f&&i.name)return f.getAttribute('action')+'|'+(($('input[name=id]',f)||{}).value||'')+'|'+i.name+'|'+(/^(radio|checkbox)$/.test(i.type)?i.value:'');
+var a=i.closest('[id]');return(a?a.id:'')+'|'+$$(i.tagName,a||D).indexOf(i)}
+function marks(s,b){var m={};$$(s,b).forEach(function(i){m[mark(i)]=i});return m}
+/* whether something was written or chosen in a field */
+function typed(i){if(i.type==='hidden')return false;if(i.type==='file')return i.files.length>0;if(/^(radio|checkbox)$/.test(i.type))return i.checked!==i.defaultChecked;
+if(i.tagName==='SELECT')return i.selectedIndex!==Math.max(0,[].findIndex.call(i.options,function(o){return o.defaultSelected}));return i.value!==i.defaultValue}
+/* what is being written in a piece goes on in the one that takes its place (all but what is in the form just sent) */
+function held(a,from){var act=D.activeElement;return $$('input,textarea,select',a).filter(function(i){return !(from&&i.form===from)&&(i===act||typed(i))}).map(function(i){return{k:mark(i),i:i,act:i===act}})}
+function hand(list,b){if(!list.length)return;var m=marks('input,textarea,select',b);list.forEach(function(h){var i=m[h.k];if(i&&i!==h.i&&i.type===h.i.type)i.parentNode.replaceChild(h.i,i)})}
+function focus(list,b){list.forEach(function(h){if(h.act&&b.contains(h.i))h.i.focus({preventScroll:true})})}
+/* the rows at the top of the screen (and how tall each row is), and back to where they were on it once the list is there anew */
+function rowsOf(b){return $$('.u,.msg,.nl>li',b)}
+function nameOf(x){return x.dataset.id||x.id}
+function spot(b){var l=window.pageYOffset>0?rowsOf(b):[],s=l.length&&getComputedStyle(l[0]),was={h:{},top:[]};
+if(!s||!l[0].offsetParent)return null;was.pad=parseFloat(s.paddingTop)+parseFloat(s.paddingBottom)+parseFloat(s.borderTopWidth)+parseFloat(s.borderBottomWidth);
+l.forEach(function(x){var r=x.getBoundingClientRect(),k=nameOf(x);was.h[k]=r.height;if(r.height&&r.bottom>70&&was.top.length<4)was.top.push({k:k,y:r.top})});return was}
+function unspot(was,b){if(!was)return;var l=rowsOf(b),at={};l.forEach(function(x){var k=nameOf(x),h=was.h[k];at[k]=x;if(h)x.style.containIntrinsicSize='auto '+(h-was.pad)+'px'});
+for(var i=0;i<was.top.length;i++){var x=at[was.top[i].k];if(x){window.scrollBy(0,x.getBoundingClientRect().top-was.top[i].y);return}}}
+/* a new piece in place of the old: what was open in it stays open, and what was being written stays */
+function put(n,html,from){var b=box(n);if(!b)return;got[n]=Date.now();if(b._h===html)return;
+var open=$$('details',b).filter(function(d){return d.open}).map(mark),kept=held(b,from),top=spot(b),
+cards=$$('.u.open',b).map(function(u){return u.dataset.id});
+b._h=html;b.innerHTML=html;
+if(open.length){var ds=marks('details',b);open.forEach(function(k){if(ds[k])ds[k].open=true})}
+hand(kept,b);focus(kept,b);
+Object.keys(dead).forEach(function(k){var x=D.getElementById(k);if(x&&b.contains(x))x.remove()});
+if(BOOT[n])BOOT[n](b);
+cards.forEach(function(id){var u=row(id);if(u)setOpen(u,true)});unspot(top,b)}
+/* a row, a message or a failure as it is now, in place of what it was: what was open in it stays open, a log already here stays */
+function renew(a,html,from){var t=D.createElement('div');t.innerHTML=html;var n=t.firstElementChild,was=$$('details',a),kept=held(a,from),at=$$('button,.who',a).indexOf(D.activeElement);
+$$('details',n).forEach(function(d,i){var o=was[i];if(!o||!o.open||o.className!==d.className||(from&&o.contains(from)))return;if(o.classList.contains('rp')||(o.dataset.src&&o.dataset.done))d.parentNode.replaceChild(o,d);else d.open=true});
+hand(kept,n);
+return {is:n,now:function(){focus(kept,n);if(at>=0&&$$('button,.who',n)[at])$$('button,.who',n)[at].focus({preventScroll:true})}}}
+/* what came with an answer: the numbers on the top bar, and the pieces (of another version of the page: it is loaded again) */
+function apply(j,from){if(j.reload||(j.top&&j.top.v!==T0)){location.reload();return}
+if(j.top&&newest('top',j.no))tops(j.top);var p=j.pieces||{};Object.keys(p).forEach(function(n){if(!newest(n,j.no))return;
+var a=/^[mf]:/.test(n)?D.getElementById(n.charAt(0)+n.slice(2)):box(n.split(':')[0]);
+if(pending&&a&&a.contains(pending))hold[n]=p[n];else place(n,p[n],from)})}
+function place(n,v,from){var id=n.slice(2);
+if(n==='bodies'){bodies=v;got.bodies=Date.now();$$('.u.open').forEach(function(u){fill(u,true)})}
+else if(n==='new')fresh(v);
+else if(n.slice(0,2)==='u:')card(id,v);
+else if(/^[mf]:/.test(n)){var a=D.getElementById(n.charAt(0)+id);if(a&&v&&!dead[a.id]){var r=renew(a,v,from);a.parentNode.replaceChild(r.is,a);r.now()}}
+else put(n.split(':')[0],v,from)}
+/* pieces asked for by themselves. What was asked for before a change and comes after it is not of now: asked for again */
+var asking={};
+function load(names,quiet){names=names.map(function(n){return n==='chat'&&chatAll?'chat:all':n});var key=names.join(','),was=changes;
+if(asking[key])return asking[key];if(!quiet)wait(1);
+return asking[key]=ask('/parts?want='+encodeURIComponent(key)).then(function(j){delete asking[key];if(!quiet)wait(-1);
+if(!j.ok)throw 500;if(was!==changes)return names.some(function(n){return !got[n.split(':')[0]]})?load(names,true):0;apply(j)},
+function(x){delete asking[key];if(!quiet)wait(-1);throw x})}
+/* a section just opened: loaded if it is not here yet, looked at again if it is not of now (age: in seconds) */
+function need(n,age){var b=box(n);if(!b)return;
+if(!got[n]){if(!b.firstElementChild)b.innerHTML='<div class="sk"></div><div class="sk"></div><div class="sk"></div>';
+load([n]).then(function(){if(!got[n])throw 0}).catch(function(){if(got[n])return;b.innerHTML='<div class="empty" style="margin-top:16px"><h3>تعذّر التحميل</h3><p>تحقّق من الإنترنت ثم أعد المحاولة.</p><button class="btn" type="button" data-again="'+n+'">إعادة المحاولة</button></div>'})}
+else if(Date.now()-got[n]>age*1000&&!(b.contains(D.activeElement)&&/^(INPUT|TEXTAREA|SELECT)$/.test(D.activeElement.tagName)))load(n==='users'?(rows.length?['sum','rows','bodies']:['users','bodies']):[n],true).catch(function(){})}
+D.addEventListener('click',function(e){var b=e.target.closest('[data-again]');if(b){var x=box(b.dataset.again);x.innerHTML='';need(b.dataset.again,0)}
+if(e.target.closest('[data-older]')){chatAll=true;e.target.closest('[data-older]').classList.add('busy');load(['chat']).catch(function(){toast('تعذّر التحميل. تحقّق من الإنترنت.','bad')})}});
+/* the sections not opened yet, one request after the other, so a tap on them finds them here */
+function rest(){var steps=[['users'],['bodies','settings'],['keys','notices','script','link'],['support','failures'],['chat']];
+(function next(){var s=steps.shift();if(!s)return;s=s.filter(function(n){return !got[n]&&(n!=='settings'||box(n))&&!asking[n]});
+if(!s.length)next();else load(s,true).then(next,function(){})})()}
+
+/* sections */
+var TABS=['users','keys','notices','chat','support','failures','script','link'];
+function quiet(){var s=$('#say');if(s)s.remove()}
+function tab(n,byUser,age){if(TABS.indexOf(n)<0)n='users';here=n;if(byUser)quiet();
+$$('.panel').forEach(function(p){p.classList.toggle('on',p.id==='p-'+n)});
+$$('.nav button').forEach(function(b){if(b.dataset.t===n)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+var nv=$('.nav'),cr=$('.nav [aria-current]').getBoundingClientRect();if(nv.scrollWidth>nv.clientWidth)nv.scrollBy(cr.left+cr.width/2-innerWidth/2,0);
+if(byUser&&location.hash&&location.hash!=='#'+n)history.replaceState(null,'',P);lset('tab',n);D.cookie='pt='+n+';path='+P+';max-age=31536000;SameSite=Strict;Secure';if(byUser)window.scrollTo(0,0);need(n,age)}
+D.addEventListener('click',function(e){var b=e.target.closest('[data-t]');if(b)tab(b.dataset.t,true,15)});
+addEventListener('hashchange',function(){tab((location.hash||'').slice(1),true,2)});
+var away=0;D.addEventListener('visibilitychange',function(){if(D.hidden)away=Date.now();else if(away&&Date.now()-away>30000)need(here,20)});
+
+/* light / dark */
+var tc=$('meta[name=theme-color]');
+function paint(){tc.content=R.dataset.theme==='dark'?'#111b1a':'#ffffff'}
+paint();
+$('#th').onclick=function(){R.dataset.theme=R.dataset.theme==='dark'?'light':'dark';lset('th',R.dataset.theme);paint()};
+if(!navigator.share)R.classList.add('noshare');
+
+/* the numbers and dots of the top bar, and the general prices the dialogs show */
+function tops(t){T=t;Object.keys(t.counts).forEach(function(k){var c=$('.cnt[data-c='+k+']');c.hidden=!t.counts[k];c.textContent=t.counts[k];c.title=t.counts[k]+' جديد'});
+Object.keys(t.dots).forEach(function(k){$('.dot[data-d='+k+']').hidden=!t.dots[k]});
+$$('[data-if]').forEach(function(b){b.hidden=!t.counts[b.dataset.if]});var k=$('#nokey');if(k)k.hidden=!t.dots.keys;
+$$('[data-gp]').forEach(function(s){var v=t.prices[s.dataset.gp];s.textContent=v>0?'سعرها للباقين \u2066$'+v+'\u2069':'مجانية للجميع الآن'});
+$$('[data-gpv]').forEach(function(s){s.textContent='$'+t.prices[s.dataset.gpv]})}
+
+/* search, filter and sort of the users */
+var rows=[],bodies={},low=0,q,so,fl=sget('fl')||'all',cur=null;
+function row(id){for(var i=0;i<rows.length;i++)if(rows[i].dataset.id===id)return rows[i];return null}
+var ORDER={
+'new':function(a,b){return a._i-b._i},
+seen:function(a,b){return b.dataset.seen-a.dataset.seen||a._i-b._i},
+top:function(a,b){return b.dataset.n-a.dataset.n||a._i-b._i},
+acts:function(a,b){return b.dataset.x-a.dataset.x||a._i-b._i},
+name:function(a,b){return a.dataset.name.localeCompare(b.dataset.name,'ar')||a._i-b._i}};
+function filter(){if(!q)return;var s=q.value.trim().toLowerCase(),n=0;
+rows.forEach(function(u){var ok=(fl==='all'||u.dataset.s===fl)&&(!s||u.dataset.q.indexOf(s)>-1);u.hidden=!ok;if(ok)n++});
+$('#nomatch').hidden=n>0||!rows.length;$('#qx').hidden=!s;var idle=$('#idle');if(idle){var shown=rows.filter(function(u){return u._home.id==='list-idle'&&!u.hidden}).length;idle.hidden=!shown;$('#idle-n').textContent=shown;if(s&&shown)idle.open=true}
+$$('#flt button').forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.f===fl))});sset('fl',fl)}
+function sort(){if(!so)return;if(!ORDER[so.value])so.value='new';
+$('#sol').textContent=so.options[so.selectedIndex].dataset.s;
+rows.slice().sort(ORDER[so.value]).forEach(function(u){u._home.appendChild(u)});sset('so',so.value)}
+BOOT.rows=function(){rows=$$('.u');low=0;rows.forEach(function(u,i){u._i=i;u._home=u.parentNode});if(cur)cur=row(cur.dataset.id)||cur;
+if(so&&so.value!=='new')sort();filter()};
+BOOT.users=function(){q=$('#q');so=$('#so');got.sum=got.rows=got.users;delete got.settings;
+if(q){so.value=sget('so')||'new';if(!ORDER[so.value])so.value='new';$('#sol').textContent=so.options[so.selectedIndex].dataset.s;
+q.oninput=filter;so.onchange=sort;
+$('#qx').onclick=function(){q.value='';filter();q.focus()};
+$('#clr').onclick=function(){q.value='';fl='all';filter()};
+$$('#flt button').forEach(function(b){b.onclick=function(){fl=b.dataset.f;filter()}})}
+BOOT.sum();BOOT.rows();var k=$('#nokey');if(k)k.hidden=!T.dots.keys};
+/* «دخل اليوم»: from this phone's own midnight (the server keeps quarter hours of the last two days) */
+BOOT.sum=function(){var b=$('#inc-today');if(!b)return;try{var slots=JSON.parse(b.dataset.slots||'{}'),m=new Date();m.setHours(0,0,0,0);
+var from=Math.floor(m.getTime()/1000/900),sum=0;Object.keys(slots).forEach(function(k){if(+k>=from)sum+=+slots[k]||0});
+b.textContent='$'+(Math.round(sum*100)/100).toFixed(2)}catch(e){}};
+
+/* a user's row: a tap on the name opens the rest under it (another tap closes it). The rest comes after the page, for
+   all the users at once; one opened before that is asked for alone */
+function setOpen(u,on){u.classList.toggle('open',on);var w=$('.who',u);if(w)w.setAttribute('aria-expanded',String(on));if(on)fill(u)}
+function fill(u,again){var b=$('.ub',u),id=u.dataset.id;
+if(bodies[id]!=null){if(b._h!==bodies[id]&&(again||!b._h)){var open=$$('details',b).map(function(d){return d.open});b.innerHTML=b._h=bodies[id];$$('details',b).forEach(function(d,i){if(open[i])d.open=true})}return}
+b.innerHTML='<p class="wait">جارٍ التحميل…</p>';load(['u:'+id],true).then(function(){if(bodies[id]==null)throw 0}).catch(function(){b.innerHTML='<p class="wait">تعذّر التحميل. أغلقه وافتحه للمحاولة مرة أخرى.</p>'})}
+function card(id,v){var u=row(id);if(!v){delete bodies[id];if(u)drop(u);return}
+var had=bodies[id];bodies[id]=v.body;if(!u)return;
+var r=renew(u,v.head),n=r.is,home=$(v.idle?'#list-idle':'#list')||u._home,on=u.classList.contains('open'),
+open=$$('.ub details',u).map(function(d){return d.open});
+n._i=u._i;n._home=home;rows[rows.indexOf(u)]=n;if(cur===u)cur=n;
+if(home===u._home)u.parentNode.replaceChild(n,u);else{u.remove();home.insertBefore(n,home.firstChild)}
+if(on){setOpen(n,true);$$('.ub details',n).forEach(function(d,i){if(open[i])d.open=true})}
+r.now();filter()}
+function drop(u){rows=rows.filter(function(x){return x!==u});u.remove();filter()}
+/* a user just added: the new row, and its code ready to copy or share */
+function fresh(v){var home=$('#list');bodies[v.id]=v.body;
+if(!row(v.id)&&home){var t=D.createElement('div');t.innerHTML=v.head;var n=t.firstElementChild;n._i=--low;n._home=home;rows.unshift(n);home.insertBefore(n,home.firstChild)}
+if(q){q.value='';fl='all';so.value='new';sort();filter()}
+var rd=$('#rd');$('#rd-code').textContent=v.code;$('#rd-copy').dataset.copy=v.code;$('#rd-share').dataset.share='رمز الدخول: '+v.code;
+$('#rd-t').textContent=v.name?'أعطِ هذا الرمز لـ«'+v.name+'» ليفتح به التطبيق. يرتبط الرمز بأول جوال يُدخَل فيه.':'أعطِ هذا الرمز للمستخدم ليفتح به التطبيق. يرتبط الرمز بأول جوال يُدخَل فيه.';
+rd.showModal()}
+D.addEventListener('click',function(e){var w=e.target.closest('.u .who');if(w){var u=w.closest('.u');setOpen(u,!u.classList.contains('open'))}});
+D.addEventListener('keydown',function(e){var w=e.target.closest&&e.target.closest('.u .who');if(w&&(e.key==='Enter'||e.key===' ')){e.preventDefault();w.click()}});
+
+/* copy and share */
+function copy(v,el){
+function ok(){toast('تم النسخ');if(el&&el.classList.contains('code')){var us=$('use',el),h=us.getAttribute('href');el.classList.add('ok');us.setAttribute('href','#i-check');setTimeout(function(){el.classList.remove('ok');us.setAttribute('href',h)},1300)}}
+function old(){var a=D.createElement('textarea');a.value=v;a.style.cssText='position:fixed;top:0;opacity:0';($('dialog[open]')||D.body).appendChild(a);a.select();var done=false;try{done=D.execCommand('copy')}catch(x){}a.remove();done?ok():toast('تعذّر النسخ. انسخه يدويًا.')}
+if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(v).then(ok,old);else old()}
+
+/* the options sheet of one user */
+var sheet=$('#sheet');
+function openSheet(u){warm();cur=u;var d=u.dataset,av=$('.av',u),sa=$('#sh-av');
+$('#sh-name').textContent=d.name||'بدون اسم';$('#sh-code').textContent=d.code;
+sa.textContent=av.textContent;sa.style.setProperty('--h',av.style.getPropertyValue('--h'));
+$$('input[name=id]',sheet).forEach(function(i){i.value=d.id});
+$('#sh-copy').dataset.copy=d.code;$('#sh-share').dataset.share='رمز الدخول: '+d.code;
+$('#sh-release').hidden=!d.bound;$('#sh-reset').hidden=!+d.n;
+var pre=d.pay==='prepaid';$('input[name=pay]',$('#sh-pay')).value=pre?'later':'prepaid';
+$('#sh-pay-t').innerHTML=pre?'تحويل إلى «آجل»<small>تُحسب التكلفة ويدفعها لاحقًا، ولا يُخصم من الرصيد</small>':'تحويل إلى «دفع مسبق»<small>لا تبدأ مهمة بخدمات مدفوعة بلا رصيد (الرصيد ⁦'+(d.bal||'$0.00')+'⁩)</small>';
+$('#sh-pw').hidden=!d.acct;$('#sh-an').href=P+'/analytics?user='+encodeURIComponent(d.id);
+$('#sh-free-t').textContent=d.free?'مجاني له الآن: '+d.free.split(',').map(function(k){return SV[k]||k}).join('، '):'اختر ما يكون مجانيًا لهذا المستخدم وحده';
+var own=ownOf(u);$('#sh-own-t').textContent=Object.keys(own).length?'سعره الآن: '+Object.keys(own).map(function(k){return (SV[k]||k)+' \u2066$'+own[k]+'\u2069'}).join('، '):'سعر لهذا المستخدم وحده بدل السعر العام';
+sheet.showModal()}
+var SV={repost:'الرتويت',like:'الإعجاب',bookmark:'المرجعية',comment:'التعليق'};
+$('#sh-free').onclick=function(){sheet.close();var g=$('#fre'),on=(cur.dataset.free||'').split(',');$('input[name=id]',g).value=cur.dataset.id;
+$$('input[type=checkbox]',g).forEach(function(i){i.checked=on.indexOf(i.name)>=0});
+$('#fre-for').textContent='لـ '+(cur.dataset.name||'هذا المستخدم')+' وحده، مهما كانت «أسعار الخدمات». اختر ما يكون مجانيًا له:';show(g)};
+function ownOf(u){var o={};(u.dataset.own||'').split(',').forEach(function(p){p=p.split(':');if(p[1])o[p[0]]=p[1]});return o}
+$('#sh-own').onclick=function(){sheet.close();var g=$('#own'),own=ownOf(cur),free=(cur.dataset.free||'').split(',');$('input[name=id]',g).value=cur.dataset.id;
+$$('input.fs',g).forEach(function(i){i.value=own[i.name]||'';i.placeholder=free.indexOf(i.name)>=0?'مجانية له':'السعر العام'});
+$('#own-for').textContent='لـ '+(cur.dataset.name||'هذا المستخدم')+' وحده، بدل «أسعار الخدمات»:';show(g)};
+$('#sh-bal').onclick=function(){sheet.close();var g=$('#bal');$('input[name=id]',g).value=cur.dataset.id;
+$('#bal-now').textContent=(cur.dataset.name||'المستخدم')+' · الرصيد الآن ⁦'+(cur.dataset.bal||'$0.00')+'⁩'+(cur.dataset.pay==='prepaid'?'':' (هذا المستخدم «آجل»؛ حوّله إلى «مسبق» ليُستخدم رصيده)');
+var a=$('#bal-a');a.value='';$('#bal-n').value='';show(g);a.focus()};
+$('#sh-pw').onclick=function(){sheet.close();var g=$('#pwd');$('input[name=id]',g).value=cur.dataset.id;
+$('#pwd-for').textContent='لحساب '+cur.dataset.acct+'. أعطه كلمة السر الجديدة بعد الحفظ.';var i=$('#pwd-p');i.value='';show(g);i.focus()};
+$('#sh-rename').onclick=function(){sheet.close();var d=$('#rn'),i=$('#rn-l');$('input[name=id]',d).value=cur.dataset.id;i.value=cur.dataset.name;show(d);i.focus();i.select()};
+/* a dialog, without what went wrong in it before */
+function show(d){warm();$$('.err',d).forEach(function(x){x.remove()});d.showModal()}
+
+D.addEventListener('click',function(e){var t=e.target,el;
+if((el=t.closest('[data-more]'))){openSheet(el.closest('.u'));return}
+if((el=t.closest('[data-open]'))){var d=$('#'+el.dataset.open),i=$('input:not([type=hidden])',d);show(d);if(i){if(!i.hasAttribute('data-keep'))i.value='';i.focus()}return}
+if((el=t.closest('[data-eye]'))){var p=$('input',el.parentNode),see=p.type==='password';p.type=see?'text':'password';el.setAttribute('aria-pressed',String(see));return}
+if((el=t.closest('[data-copy]')))copy(el.dataset.copy,el);
+if((el=t.closest('[data-share]'))&&navigator.share)navigator.share({text:el.dataset.share}).catch(function(){});
+if((el=t.closest('[data-close]'))){el=el.closest('dialog');if(el)el.close()}
+else if(t.tagName==='DIALOG')t.close()});
+
+/* details that load when opened (a report's log, a message's log): the page itself stays light */
+function lazy(d,then){var b=$('.lz',d);if(d.dataset.done){if(then)then(d._data);return}
+if(b&&!b.firstChild){var w=D.createElement('p');w.className='wait';w.textContent='جارٍ التحميل…';b.appendChild(w)}
+fetch(d.dataset.src,{credentials:'same-origin',cache:'no-store'}).then(function(r){used=Date.now();if(r.status===401){location.reload();throw 0}return r.json()}).then(function(j){
+d.dataset.done='1';d._data=j;if(b){b.textContent='';
+function part(title,text){if(!text)return;var h=D.createElement('h4');h.textContent=title;var p=D.createElement('pre');p.className='lg';p.textContent=text;b.appendChild(h);b.appendChild(p)}
+if(j.failed&&j.failed.length){var h=D.createElement('h4');h.textContent='الإجراءات الفاشلة ('+j.failed.length+')';var u=D.createElement('ul');u.className='fl';
+j.failed.forEach(function(x){var li=D.createElement('li');li.dir='auto';li.textContent=x;u.appendChild(li)});b.appendChild(h);b.appendChild(u)}
+part('الخطأ',j.trace);part('السجل',j.log);part('سجل النقر',j.clicks);if(!b.firstChild)b.textContent='لا يوجد سجل.'}
+if(then)then(j)}).catch(function(x){if(x!==0&&b)b.textContent='تعذّر التحميل. أغلقه وافتحه للمحاولة مرة أخرى.'})}
+
+/* «سجل الرصيد» on a user's card: loaded when opened (newest first), «المزيد» for older ones */
+var LW={like:'إعجاب',repost:'إعادة نشر',bookmark:'مرجعية',comment:'تعليق',topup:'شحن رصيد',add:'إضافة رصيد',fix:'خصم',gift:'رصيد تجريبي'};
+function usdText(v){v=Math.round(Number(v||0)*10000)/10000;var a=Math.abs(v),t=Math.abs(a*100-Math.round(a*100))<1e-6?a.toFixed(2):a.toFixed(4).replace(/0+$/,'');return '⁦'+(v<0?'−$':'$')+t+'⁩'}
+function whenText(at){var d=new Date(at*1000),n=new Date(),y=new Date(),p=function(x){return (x<10?'0':'')+x},t=p(d.getHours())+':'+p(d.getMinutes());y.setDate(n.getDate()-1);
+if(d.toDateString()===n.toDateString())return 'اليوم '+t;if(d.toDateString()===y.toDateString())return 'أمس '+t;
+return d.getDate()+'/'+(d.getMonth()+1)+(d.getFullYear()!==n.getFullYear()?'/'+d.getFullYear():'')+' '+t}
+function ledRow(e){var li=D.createElement('li'),k=e.kind==='service'?e.action:e.kind,b=D.createElement('b'),am=D.createElement('span'),s=D.createElement('small');
+b.textContent=(LW[k]||k)+(e.count>1?' ×'+e.count:'');am.className='lam '+(e.amount>0?'lin':'lout');am.dir='ltr';am.textContent=(e.amount>0?'+':'')+usdText(e.amount);
+function part(t,el){var x=el||D.createElement('span');if(!el)x.textContent=t;s.appendChild(x)}
+part(whenText(e.at));if(e.account){var a=D.createElement('bdi');a.dir='ltr';a.textContent='@'+e.account;part('',a)}
+if(e.url){var l=D.createElement('a');l.href=e.url;l.target='_blank';l.rel='noopener';l.textContent='التغريدة ↗';part('',l)}
+if(e.note)part(e.note);if(e.after!=null)part('الرصيد بعدها '+usdText(e.after));else if(e.pay==='later')part('آجل');
+li.appendChild(b);li.appendChild(am);li.appendChild(s);if(e.comment){var q=D.createElement('q');q.dir='auto';q.textContent=e.comment;li.appendChild(q)}return li}
+function ledLoad(d,more){if(!d||d._busy)return;var u=$('.lel',d),m=$('[data-ledmore]',d),w=$('.lew',d);d._busy=1;m.classList.add('busy');
+fetch(d.dataset.led+(more&&d._next?'?before='+encodeURIComponent(d._next):''),{credentials:'same-origin',cache:'no-store'}).then(function(r){used=Date.now();if(r.status===401){location.reload();throw 0}return r.json()}).then(function(j){
+if(!more)u.textContent='';(j.items||[]).forEach(function(e){u.appendChild(ledRow(e))});d._next=j.next||'';d.dataset.done='1';m.hidden=!j.more;
+w.hidden=!!u.firstChild&&(j.more||!j.older);w.textContent=u.firstChild?'هذه أحدث 3000 حركة. الأقدم محفوظ كله في «تنزيل السجل كاملًا».':'لا حركات في الرصيد بعد.'}).catch(function(x){if(x!==0){w.hidden=false;w.textContent='تعذّر التحميل. أغلقه وافتحه للمحاولة مرة أخرى.'}}).then(function(){d._busy=0;m.classList.remove('busy')})}
+D.addEventListener('click',function(e){var b=e.target.closest('[data-ledmore]');if(b)ledLoad(b.closest('details'),true)});
+D.addEventListener('click',function(e){var b=e.target.closest('[data-fcopy]');if(!b)return;
+var d=b.closest('article').querySelector('details[data-src]');if(!d)return;b.classList.add('busy');
+lazy(d,function(j){b.classList.remove('busy');copy([j.title,j.message,(j.failed||[]).join('\n'),j.trace,j.log].filter(Boolean).join('\n\n'))})});
+D.addEventListener('toggle',function(e){var d=e.target;if(!d.open||!d.dataset)return;
+if(d.dataset.src&&!d.dataset.done)lazy(d);if(d.dataset.led&&!d.dataset.done)ledLoad(d,false);if(d.id==='setg')need('settings',30)},true);
+
+/* what the server gives as files: the browser downloads them; «تطبيق المالك» saves them in «التنزيلات» */
+function save(url,name){return fetch(url,{credentials:'same-origin'}).then(function(r){used=Date.now();if(!r.ok||/text\/html/.test(r.headers.get('Content-Type')||''))throw 0;return r.blob()}).then(function(b){return new Promise(function(done,fail){
+var rd=new FileReader();rd.onload=function(){OwnerApp.saveFile(name,String(rd.result).split(',')[1]||'')?done():fail(1)};rd.onerror=function(){fail(1)};rd.readAsDataURL(b)})})}
+if(window.OwnerApp)D.addEventListener('click',function(e){var a=e.target.closest('a[data-file]');if(!a)return;e.preventDefault();if(a.classList.contains('busy'))return;a.classList.add('busy');
+save(a.href,a.dataset.file).then(function(){toast('حُفظ الملف في «التنزيلات»')},function(x){toast(x===1?'تعذّر حفظ الملف':'تعذّر تنزيل الملف','bad')}).then(function(){a.classList.remove('busy')})});
+/* a backup is ready on the server: a big one is saved by «تطبيق المالك» in parts, all of them needed to restore it */
+function backup(j){if(!window.OwnerApp){location.href=j.url;toast('جُهّزت النسخة ('+j.size+')، ويبدأ تنزيلها الآن');return Promise.resolve()}
+var n=0,all=j.names.length;return(function next(){if(n>=all){toast(all>1?'حُفظت النسخة في «التنزيلات» في '+all+' ملفات: احتفظ بها كلها معًا':'حُفظت النسخة في «التنزيلات»');return}
+pill.textContent='حفظ النسخة… '+(all>1?(n+1)+' من '+all:'');n++;return save(j.url+'?part='+n,j.names[n-1]).then(next)})()}
+
+/* every change is a form; risky ones ask first. A form that takes the whole page elsewhere is sent by the browser.
+   While its question is open (pending), what comes in the place of the form waits (hold): another would take its place,
+   with what was chosen or written in it. After «إلغاء» it is put; after a yes it is of before, so it is asked for again */
+var cf=$('#cf'),pending=null,hold={};
+function busy(f,on){var go=$('button:not([type=button])',f);if(go&&!$('.sw',f))go.classList.toggle('busy',on);if(go)go.disabled=on&&!go.classList.contains('sw')}
+function start(f,again){var o=f.closest('dialog.sheet');if(o&&o.open)o.close();if(!f.hasAttribute('data-full'))return send(f,again||[]);if(f._sent)return;f._sent=1;
+if($$('input[type=file]',f).some(typed))pill.textContent='جارٍ الرفع والتنفيذ…';var go=$('button:not([type=button])',f);if(go)go.classList.add('busy');R.classList.add('loading');R.classList.add('slow');f.submit()}
+$('#cfok').onclick=function(){var f=pending,again=Object.keys(hold).map(function(n){return /^[mf]:/.test(n)?f.closest('[data-b]').dataset.b:n.split(':')[0]});
+pending=null;hold={};cf.close();if(f)start(f,again)};
+cf.addEventListener('close',function(){if(cf.open)return;pending=null;var h=hold;hold={};Object.keys(h).forEach(function(n){place(n,h[n])})});
+D.addEventListener('submit',function(e){var f=e.target;e.preventDefault();
+if(f.dataset.confirm){var o=f.closest('dialog'),b=$('#cfok');if(o)o.close();pending=f;warm();
+$('#cft').textContent=f.dataset.title||'تأكيد الإجراء';$('#cfm').textContent=f.dataset.confirm;
+b.textContent=f.dataset.yes||'تأكيد';b.classList.toggle('danger',f.dataset.kind==='danger');cf.showModal();return}
+start(f)});
+D.addEventListener('change',function(e){var f=e.target.form;if(f&&f.hasAttribute('data-auto'))start(f)});
+/* after things were deleted from a list: none is left, or older ones take their place (a little after the last of several) */
+var later={};
+function after(sec){var n=sec.dataset.b,none=!$(LIST[n],sec);clearTimeout(later[n]);
+if(none||$('.shown',sec))later[n]=setTimeout(function(){load([n],true).catch(function(){})},none?0:1200)}
+/* sends a change: what it takes away goes at once, a switch turns at once, and both come back if the server did not do it */
+function send(f,again){if(f._sent)return;f._sent=1;changes++;quiet();
+var act=(f.getAttribute('action')||'').slice(P.length),id=($('input[name=id]',f)||{}).value||'',sec=f.closest('[data-b]'),dlg=f.closest('dialog.ask'),art=f.closest('[data-u]'),
+gone=f.dataset.gone,want=f.dataset.want!=null?f.dataset.want:(sec?sec.dataset.b:''),files=f.enctype==='multipart/form-data',body=new FormData(f),items=[],sw=$('.sw',f);
+if(!files)body=new URLSearchParams(body);
+if(gone){items=gone==='u'?[row(id)]:gone==='all'?$$(LIST[sec.dataset.b],sec):[f.closest(gone)];items=items.filter(Boolean);
+if(gone==='u'&&rows.length<2)want='users'}
+if(act==='/code/new'&&!rows.length)want='users,bodies,new';
+want=want.replace(/\*/g,id).replace(/@/g,art?art.dataset.u:'').split(',').map(function(n){return n==='chat'&&chatAll?'chat:all':n}).join(',');
+items.forEach(function(x){if(x.id)dead[x.id]=1;x.classList.add('gone');setTimeout(function(){if(x.classList.contains('gone'))x.hidden=true},170)});
+if(sw){sw.classList.toggle('on');sw.setAttribute('aria-checked',String(sw.classList.contains('on')))}else if(!items.length)busy(f,true);
+if(dlg)$$('.err',dlg).forEach(function(x){x.remove()});wait(1);
+/* (its list came anew meanwhile: whether with the change or without it is not known, so it is asked for again) */
+function moved(){var m=sec&&items.some(function(x){return !D.contains(x)});if(m)again.push(sec.dataset.b);return m}
+function back(){moved();if(f.hasAttribute('data-auto'))f.reset();items.forEach(function(x){if(x.id)delete dead[x.id];x.classList.remove('gone');x.hidden=false});if(gone==='u')filter();
+if(sw){sw.classList.toggle('on');sw.setAttribute('aria-checked',String(sw.classList.contains('on')))}}
+function wrong(m){if(dlg&&dlg.open){var p=D.createElement('p');p.className='err';p.setAttribute('role','alert');p.textContent=m;var da=$('.da',dlg);da.parentNode.insertBefore(p,da)}else toast(m,'bad')}
+ask(act,{body:body,want:want,big:files||f.hasAttribute('data-long'),up:files?function(p){pill.textContent=p<1?'جارٍ الرفع… '+Math.round(p*100)+'%':'وصل الملف، جارٍ الفحص…'}:null}).then(function(j){
+changes++;if(!j.ok)back();else if(dlg){dlg.close();f.reset()}
+if(j.ok&&gone==='u'){var u=row(id);if(u)drop(u)}
+else if(j.ok&&gone){if(!moved())$$('[data-count]',sec).forEach(function(c){c.textContent=Math.max(0,c.textContent-items.length)});items.forEach(function(x){x.remove()})}
+if(j.reload||(j.top&&j.top.v!==T0)){if(j.say||f.dataset.toast)leave('toast',j.say?j.say.text:f.dataset.toast);location.reload();return}
+/* (who a user is shows in the other sections too: they are looked at again when opened) */
+if(/^\/(code|topup)\//.test(act))['settings','notices','chat','support','failures','script'].forEach(function(n){if(got[n]&&n!==here)got[n]=1});
+apply(j,j.ok?f:null);if(j.ok&&gone&&gone!=='u'&&!again.length)after(sec);
+if(j.url&&j.names)return backup(j).then(function(){f.reset();load(['link'],true).catch(function(){})},function(x){toast(x===1?'تعذّر حفظ النسخة في «التنزيلات»: تأكد من المساحة':'تعذّر تنزيل النسخة','bad')});
+if(!j.ok)wrong((j.say||{}).text||'لم يتم. أعد المحاولة.');else if(j.say)toast(j.say.text,j.say.kind==='ok'?'':j.say.kind);else if(f.dataset.toast)toast(f.dataset.toast);
+}).catch(function(x){changes++;back();wrong(x===0?'تعذّر الوصول إلى الخادم، وقد لا يكون التغيير تم. تحقّق من الإنترنت ثم حدّث الصفحة.':'لم يتم: تعذّر على الخادم تنفيذه ('+x+').')}).then(function(){f._sent=0;busy(f,false);wait(-1);if(again.length)load(again.filter(function(n,i){return again.indexOf(n)===i}),true).catch(function(){})})}
+
+/* «برومبت التعليقات»: tried before it is saved */
+BOOT.settings=function(){var f=$('#pr-form'),go=$('#pr-go'),out=$('#pr-out');if(!f||!go)return;
+function say(text,bad,note,tweet){out.hidden=false;out.className='prt-o'+(bad?' bad':'');out.textContent='';
+if(tweet){var t=D.createElement('span');t.className='prt-t';t.textContent=(tweet.by?'\u2066@'+tweet.by+'\u2069: ':'')+(tweet.text||'')+(tweet.picture?' (مع صورتها)':'');out.appendChild(t)}
+out.appendChild(D.createTextNode(text));if(note){var s=D.createElement('small');s.textContent=note;out.appendChild(s)}}
+go.onclick=function(){var tw=$('#pr-tweet').value.trim();if(!tw){say('الصق رابط تغريدة أو نصها أولًا.',true);return}
+var d=new FormData(f);d.append('tweet',tw);d.append('voice',$('#pr-voice').value);go.disabled=true;say('يكتب تعليقًا…');
+fetch(P+'/prompt/try',{method:'POST',body:d,credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){
+if(j.ok){say(j.comment,false,'\u2066'+j.chars+' / '+j.limit+'\u2069 حرف',j.tweet)}else{say(j.error||'تعذّرت التجربة.',true)}}).catch(function(){say('تعذّر الاتصال بالخادم.',true)}).then(function(){go.disabled=false})}};
+/* publishing a version of the script or the app: the question says to whom */
+BOOT.script=function(){[['form.pub',function(v,au){return 'سيصل الإصدار '+v+' إلى كل المستخدمين، '+(au?'ويُثبَّت عندهم تلقائيًا دون زر «تحديث» (بعد انتهاء مهامهم الجارية)':'فيظهر لهم زر «تحديث» في التطبيق')+'. تأكد أنك جرّبت الملف.'},
+function(v,n,au){return 'سيصل الإصدار '+v+' إلى '+n+' مستخدم فقط، '+(au?'ويُثبَّت عندهم تلقائيًا دون زر «تحديث» (بعد انتهاء مهامهم الجارية)':'ويظهر لهم زر «تحديث»')+'. الباقون يبقون على الإصدار الحالي.'}],
+['form.apub',function(v){return 'يصل الإصدار '+v+' من التطبيق إلى كل المستخدمين، فيظهر زر «تنزيل التطبيق» لكل من نسخته أقدم.'},
+function(v,n){return 'يصل الإصدار '+v+' من التطبيق إلى '+n+' مستخدم فقط، ويظهر لهم زر «تنزيل التطبيق». الباقون يبقون على نسختهم.'}]].forEach(function(k){
+var f=$(k[0]);if(!f)return;function sync(){var some=$('input[name=target][value=some]',f).checked,n=$$('input[name=codes]:checked',f).length,au=($('input[name=auto]',f)||{}).checked;
+f.dataset.confirm=some?(n?k[2](f.dataset.v,n,au):'لم تختر أي مستخدم. اختر من القائمة من يصله الإصدار التجريبي.'):k[1](f.dataset.v,au);f.dataset.yes=some?'نشر تجريبي':'نشر'}
+f.addEventListener('change',sync);sync()})};
+
+/* the page as it came: the section in it, then the one to show, then the others */
+addEventListener('pageshow',function(e){if(e.persisted){R.classList.remove('loading');R.classList.remove('slow');$$('.busy').forEach(function(b){b.classList.remove('busy');b.disabled=false});$$('form').forEach(function(f){f._sent=0})}});
+tops(T);TABS.forEach(function(n){var b=box(n);if(b&&b.firstElementChild){got[n]=NOW;if(BOOT[n])BOOT[n](b)}});
+tab((location.hash||'').slice(1)||lget('tab')||T.tab,false,60);
+var note=take('toast');if(note&&!$('#say.fl-bad'))toast(note);
+setTimeout(rest,D.readyState==='complete'?200:500);
+})();
+</script>
+</body></html>
+"""
+
+# What the pieces are made with: an amount, an icon, a user's row and the rest of its card, a message, a failure.
+PANEL_MACROS = r"""{% macro usd(v) %}{% set r = (v or 0)|float|round(4) %}{% set a = r|abs %}{{ '−' if r < 0 else '' }}${{ '%.2f'|format(a) if (a * 100 - (a * 100)|round)|abs < 0.000001 else ('%.4f'|format(a)).rstrip('0') }}{% endmacro %}{% macro ic(n) %}<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-{{n}}"/></svg>{% endmacro %}
+{% macro uhead(c) %}{% set hue = (c.id[:2]|int(0,16)) * 360 // 256 %}
+<article class="u{{ '' if c.active else ' off' }}" data-id="{{c.id}}" data-s="{{ 'on' if c.active else 'off' }}" data-name="{{c.label}}" data-code="{{c.code}}" data-bound="{{ '1' if c.device_count else '' }}" data-pay="{{c.pay}}" data-bal="{{ usd(c.balance) }}" data-free="{{ c.free|join(',') }}" data-own="{% for k, v in c.own.items() %}{{k}}:{{ '%g'|format(v) }}{% if not loop.last %},{% endif %}{% endfor %}" data-acct="{{c.account_user}}" data-n="{{c.usage.total}}" data-x="{{ c.acts.repost + c.acts.like + c.acts.bookmark }}" data-seen="{{c.active_at}}" data-q="{{ (c.label ~ ' ' ~ c.code ~ ' ' ~ c.code|replace('-','') ~ ' ' ~ c.usage.accounts|map(attribute='name')|join(' '))|lower }}">
+<div class="who" role="button" tabindex="0" aria-expanded="false"><div class="av" style="--h:{{hue}}" aria-hidden="true">{{ (c.label or '؟')[:1] }}</div>
+<div class="nm"><h3>{{ c.label or 'بدون اسم' }}{% if c.account_user %}<span class="tg">حساب</span>{% endif %}{% if c.pay == 'prepaid' %}<span class="tg pp">مسبق</span>{% endif %}</h3><p><span class="st" title="{{ 'يعمل' if c.active else 'موقوف' }}">{{ 'يعمل' if c.active else 'موقوف' }}</span><span class="ls" title="آخر نشاط">{{ic('clock')}}{{ c.active_text }}</span>{% if c.pay == 'prepaid' %}<span class="sb pp{{ ' low' if c.balance < 0.05 else '' }}">رصيد <b dir="ltr">{{ usd(c.balance) }}</b></span>{% elif c.usage.cost %}<span class="sb">آجل <b dir="ltr">${{ '%.2f'|format(c.usage.cost) }}</b></span>{% endif %}</p></div>{{ic('chev')}}</div>
+<button type="button" class="ib ibm" data-more aria-label="خيارات {{ c.label or 'المستخدم' }}">{{ic('more')}}</button>
+<form method="post" action="/{{admin}}/code/toggle" data-want="u:*,sum" data-toast="{{ 'تم إيقاف الرمز' if c.active else 'تم تشغيل الرمز' }}"><input type="hidden" name="id" value="{{c.id}}"><button class="sw{{ ' on' if c.active else '' }}" role="switch" aria-checked="{{ 'true' if c.active else 'false' }}" aria-label="رمز {{ c.label or 'بدون اسم' }} يعمل"><i></i></button></form>
+<div class="ub"></div></article>{% endmacro %}
+{% macro ubody(c) %}<div class="cr"><button type="button" class="code" data-copy="{{c.code}}" aria-label="نسخ الرمز {{c.code}}"><bdi>{{c.code}}</bdi>{{ic('copy')}}</button></div>
+{% set facts %}{% if c.pay == 'prepaid' %}<span class="bal{{ ' low' if c.balance < 0.05 else '' }}" title="الرصيد المسبق">رصيد <b dir="ltr">{{ usd(c.balance) }}</b></span>{% endif %}{% if c.free %}<span class="fre" title="خدمات مجانية لهذا المستخدم">مجاني <b>{% for k in c.free %}{{ svc[k] }}{% if not loop.last %} · {% endif %}{% endfor %}</b></span>{% endif %}{% if c.own %}<span class="fre" title="سعر خاص لهذا المستخدم بدل السعر العام">سعر خاص <b>{% for k, v in c.own.items() %}{{ svc[k] }} <bdi dir="ltr">${{ '%g'|format(v) }}</bdi>{% if not loop.last %} · {% endif %}{% endfor %}</b></span>{% endif %}<span><b>{{ '{:,}'.format(c.usage.total) }}</b> تعليق</span><span title="التكلفة التقديرية"><b>${{ '%.2f'|format(c.usage.cost) }}</b></span><span class="dev{{ ' on' if c.device_count else '' }}">{{ic('phone')}}{{c.devices_text}}</span>{% endset %}
+{% if c.usage.accounts %}<details class="acc"><summary class="facts" title="التعليقات حسب حساب X">{{facts}}{{ic('chev')}}</summary>
+<p class="alh">حسابات X ({{c.usage.accounts|length}})</p><ul class="al">
+{% for a in c.usage.accounts %}<li><b><bdi>{{ ('@' ~ a.name) if a.name else ('#' ~ a.id[:8]) }}</bdi></b><span>{{ '{:,}'.format(a.n) }} تعليق</span><span>${{ '%.2f'|format(a.cost) }}</span><div class="pg"><i style="width:{{ ((a.n * 100 / c.usage.total)|round|int) if c.usage.total else 0 }}%"></i></div></li>{% endfor %}
+</ul></details>{% else %}<div class="facts">{{facts}}</div>{% endif %}
+<details class="led" data-led="/{{admin}}/ledger/{{c.id}}"><summary>سجل الرصيد</summary><ul class="lel"></ul><p class="lew mut" hidden></p><div class="lea"><button type="button" class="btn sm ghost" data-ledmore hidden>المزيد</button><a class="btn sm ghost" href="/{{admin}}/ledger-csv/{{c.id}}" data-file="ledger-{{c.id}}.csv">تنزيل السجل كاملًا</a></div></details>
+{% if c.acts.at %}<div class="ax" role="group" aria-label="التنفيذ في تطبيق {{ c.label or 'المستخدم' }}">
+<div><b>{{ '{:,}'.format(c.acts.repost) }}</b><span>الرتويت</span></div>
+<div><b>{{ '{:,}'.format(c.acts.like) }}</b><span>الإعجاب</span></div>
+<div><b>{{ '{:,}'.format(c.acts.bookmark) }}</b><span>المرجعية</span></div></div>
+<details class="acc axd"><summary class="axs"><span>حسابات <bdi>X</bdi> ({{c.acts.accounts|length}}) · آخر تنفيذ {{c.acts_text}}</span>{{ic('chev')}}</summary>
+{% if c.acts.accounts %}<ul class="axl">
+{% for a in c.acts.accounts %}<li><b><bdi>{{ ('@' ~ a.name) if a.name else 'حساب بلا اسم' }}</bdi></b><span><b>{{ '{:,}'.format(a.repost) }}</b> رتويت</span><span><b>{{ '{:,}'.format(a.like) }}</b> إعجاب</span><span><b>{{ '{:,}'.format(a.bookmark) }}</b> مرجعية</span></li>{% endfor %}
+</ul>{% else %}<p class="mut axe">لا يوجد حساب X في تطبيقه الآن.</p>{% endif %}</details>
+{% else %}<p class="axn">لم يرسل تطبيقه أرقام التنفيذ بعد.</p>{% endif %}{% endmacro %}
+{% macro mesg(m) %}{% set hue = ((m.code_id or '00')[:2]|int(0,16)) * 360 // 256 %}
+<article class="msg{{ '' if m.read else ' new' }}" id="m{{m.id}}" data-u="{{m.code_id}}">
+<div class="mh"><div class="av" style="--h:{{hue}}" aria-hidden="true">{{ (m.who or '؟')[:1] }}</div>
+<div class="nm"><h3>{{m.who}}{% if m.kind == 'topup' %} <span class="nw tp">طلب شحن رصيد</span>{% endif %}{% if not m.read %} <span class="nw">جديدة</span>{% endif %}</h3><p>{% if m.code %}<bdi>{{m.code}}</bdi> · {% endif %}{{m.ago}} · <span dir="ltr">{{m.when}}</span></p></div></div>
+{% if m.text %}<p class="mt">{{m.text}}</p>{% endif %}
+{% if m.topup %}<form method="post" action="/{{admin}}/topup/confirm" data-want="m:*,u:@,sum" class="tpc" data-title="تأكيد الشحن؟" data-confirm="هل تأكدت في تطبيق Binance من وصول التحويل؟ يُضاف المبلغ إلى رصيد {{m.who}} ويصله إشعار." data-yes="تأكيد وشحن" data-toast="تم الشحن"><input type="hidden" name="id" value="{{m.id}}"><label class="tpl">المبلغ $<input class="fs tpa" name="amount" dir="ltr" inputmode="decimal" autocomplete="off" value="{{ '%g'|format(m.topup.amount) }}"></label><button class="btn sm">{{ic('check')}}تأكيد وشحن</button></form>
+{% elif m.handled %}<p class="tph">✓ شُحن {{ usd(m.handled.amount) }}{{ ' تلقائيًا' if m.handled.auto else '' }} · <span dir="ltr">{{m.handled_when}}</span></p>{% endif %}
+{% if m.files %}<div class="mf">{% for f in m.files %}{% set url = '/' ~ admin ~ '/support/' ~ m.id ~ '/' ~ loop.index0 %}{% if (f.type or '').startswith('image/') %}<a class="mi" href="{{url}}" target="_blank" rel="noopener" aria-label="فتح الصورة {{loop.index}}"><img src="{{url}}" alt="صورة {{loop.index}} من المستخدم" loading="lazy"></a>{% else %}<video class="mv" src="{{url}}" controls preload="none" playsinline aria-label="فيديو {{loop.index}} من المستخدم"></video>{% endif %}{% endfor %}</div>{% endif %}
+{% if m.meta and (m.meta.version or m.meta.device or m.meta.has_log or m.meta.log) %}<details class="acc mm{{ ' lazy' if m.meta.has_log else '' }}"{% if m.meta.has_log %} data-src="/{{admin}}/support/{{m.id}}/log"{% endif %}><summary class="axs"><span>معلومات الجهاز والسجل</span>{{ic('chev')}}</summary>
+<dl class="md">{% if m.meta.version %}<div><dt>الإصدار</dt><dd dir="ltr">{{m.meta.version}}</dd></div>{% endif %}{% if m.meta.device %}<div><dt>الجهاز</dt><dd dir="ltr">{{m.meta.device}}</dd></div>{% endif %}{% if m.meta.accounts %}<div><dt>حسابات X</dt><dd dir="ltr">{{m.meta.accounts}}</dd></div>{% endif %}</dl>
+{% if m.meta.has_log %}<div class="lz"></div>{% elif m.meta.log %}<pre class="lg">{{m.meta.log}}</pre>{% endif %}</details>{% endif %}
+{% for r in m.replies %}<div class="mr"><b>ردّك</b> <span class="mut" dir="ltr">{{r.when}}</span><p>{{r.text}}</p></div>{% endfor %}
+<div class="ma">
+{% if m.exists %}<details class="rp"><summary class="btn sm">{{ic('edit')}}ردّ</summary><form method="post" action="/{{admin}}/support/reply" data-want="m:*" data-toast="تم إرسال الرد"><input type="hidden" name="id" value="{{m.id}}"><textarea class="ta" name="text" rows="3" maxlength="1000" required placeholder="اكتب ردّك… يصل إلى تطبيقه في قائمة التنبيهات"></textarea><button class="btn wide" style="margin-top:10px">إرسال الرد</button></form></details>{% endif %}
+<form method="post" action="/{{admin}}/support/read" data-want="m:*"><input type="hidden" name="id" value="{{m.id}}"><button class="btn ghost sm">{{ 'تعليم كغير مقروءة' if m.read else 'تعليم كمقروءة' }}</button></form>
+<form method="post" action="/{{admin}}/support/delete" data-want="" data-gone=".msg" data-title="حذف الرسالة؟" data-confirm="تُحذف الرسالة ومرفقاتها نهائيًا." data-yes="حذف" data-kind="danger" data-toast="تم حذف الرسالة"><input type="hidden" name="id" value="{{m.id}}"><button class="ib" aria-label="حذف الرسالة">{{ic('trash')}}</button></form>
+</div></article>{% endmacro %}
+{% macro fail(f) %}{% set hue = ((f.code_id or '00')[:2]|int(0,16)) * 360 // 256 %}
+<article class="msg fa{{ '' if f.read else ' new' }}" id="f{{f.id}}">
+<div class="mh"><div class="av" style="--h:{{hue}}" aria-hidden="true">{{ (f.who or '؟')[:1] }}</div>
+<div class="nm"><h3>{{f.who}}{% if f.account %} · <bdi dir="ltr">@{{f.account}}</bdi>{% endif %}{% if not f.read %} <span class="nw">جديد</span>{% endif %}</h3><p>{{f.ago}} · <span dir="ltr">{{f.when}}</span>{% if f.version %} · الإصدار {{f.version}}{% endif %}</p></div></div>
+<p class="ft"><span class="fk k-{{ 'urgent' if f.kind != 'actions' else 'warn' }}">{{ {'task': 'فشلت مهمة', 'actions': 'إجراءات فاشلة', 'error': 'خطأ في السكربت'}.get(f.kind, 'عطل') }}</span> {{f.title}}</p>
+{% if f.task %}<p class="mut fs2">المهمة: {{f.task}}</p>{% endif %}
+{% if f.message %}<p class="mt fm">{{f.message}}</p>{% endif %}
+{% if f.summary %}<div class="fsum">{% if f.summary.requested is defined %}<span>المطلوب <b>{{f.summary.requested}}</b></span>{% endif %}{% if f.summary.done is defined %}<span>المنفَّذ <b>{{f.summary.done}}</b></span>{% endif %}{% if f.summary.failed is defined %}<span class="bad">الفاشل <b>{{f.summary.failed}}</b></span>{% endif %}</div>{% endif %}
+{% if f.failed_head %}<ul class="fl">{% for line in f.failed_head %}<li dir="auto">{{line}}</li>{% endfor %}{% if f.failed_count > f.failed_head|length %}<li class="more">و{{ f.failed_count - f.failed_head|length }} أخرى في «التفاصيل والسجل»</li>{% endif %}</ul>{% endif %}
+{% if f.has_details %}<details class="acc mm lazy" data-src="/{{admin}}/failures/{{f.id}}"><summary class="axs"><span>التفاصيل والسجل</span>{{ic('chev')}}</summary><div class="lz"></div></details>{% endif %}
+{% if f.device %}<p class="mut fs2" dir="ltr">{{f.device}}</p>{% endif %}
+<div class="ma"><button type="button" class="btn ghost sm" data-fcopy="/{{admin}}/failures/{{f.id}}">{{ic('copy')}}نسخ</button>
+<form method="post" action="/{{admin}}/failures/read" data-want="f:*"><input type="hidden" name="id" value="{{f.id}}"><button class="btn ghost sm">{{ 'تعليم كغير مقروء' if f.read else 'تعليم كمقروء' }}</button></form>
+<form method="post" action="/{{admin}}/failures/delete" data-want="" data-gone=".msg" data-toast="حُذف العطل"><input type="hidden" name="id" value="{{f.id}}"><button class="ib" aria-label="حذف العطل">{{ic('trash')}}</button></form></div>
+</article>{% endmacro %}
+"""
+
+PANEL_USERS = r"""{% if codes %}<div class="note" id="nokey" role="status"{% if not nokey %} hidden{% endif %}>{{ic('alert')}}<p>لا يوجد مفتاح للكاتب الحالي، فلن تُكتب أي تعليقات. <button type="button" data-t="keys">أضف المفتاح</button></p></div>{% endif %}
 {% if codes %}
-<section class="hero" aria-label="ملخّص المستخدمين">
+<div data-b="sum">{{ sum|safe }}</div>
+<a class="card prc grl" href="/{{admin}}/groups"><span class="prc-h">{{ic('msg')}}<b>رسائل القروبات</b></span><span class="prc-s">{% if not grp.on %}<span>الحفظ متوقف</span>{% endif %}{% if grp.groups %}<span>{{grp.groups}}</span><span>{{grp.messages}}</span><span>آخرها {{grp.when}}</span>{% elif grp.on %}<span>لا رسائل محفوظة بعد</span>{% endif %}</span>{{ic('chev')}}</a>
+<details class="card prc setg" id="setg"><summary><span class="prc-h">{{ic('sliders')}}<b>الإعدادات</b></span><span class="prc-s"><span>الأسعار</span><span>الدفع</span><span>سرعة التنفيذ</span><span>الأجهزة</span><span>البرومبت</span></span>{{ic('chev')}}</summary>
+<div class="setb" data-b="settings"></div></details>
+<div class="tb">
+<label class="search">{{ic('search')}}<input id="q" type="search" placeholder="ابحث بالاسم أو الرمز" aria-label="ابحث بالاسم أو الرمز" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button type="button" class="qx" id="qx" aria-label="مسح البحث" hidden>{{ic('x')}}</button></label>
+<button class="btn add" type="button" data-open="nu" aria-label="إضافة مستخدم">{{ic('plus')}}<span>إضافة<span class="wd"> مستخدم</span></span></button>
+</div>
+<div class="fr">
+<div class="seg" id="flt" role="group" aria-label="تصفية حسب الحالة"><button type="button" data-f="all" aria-pressed="true">الكل</button><button type="button" data-f="on" aria-pressed="false">يعمل</button><button type="button" data-f="off" aria-pressed="false">موقوف</button></div>
+<label class="sort">{{ic('sort')}}<span id="sol">الأحدث</span><select id="so" aria-label="ترتيب المستخدمين"><option value="new" data-s="الأحدث">الأحدث إضافةً</option><option value="seen" data-s="آخر نشاط">آخر نشاط</option><option value="top" data-s="الأكثر تعليقًا">الأكثر تعليقًا</option><option value="acts" data-s="الأكثر تنفيذًا">الأكثر تنفيذًا</option><option value="name" data-s="الاسم">الاسم</option></select></label>
+</div>
+{% endif %}
+<div data-b="rows">{{ rows|safe }}</div>
+{% if not codes %}<div class="empty" style="margin-top:16px"><h3>لا يوجد مستخدمون بعد</h3><p>أضف مستخدمًا ليُنشأ له رمز دخول يفتح به التطبيق.</p><button class="btn" type="button" data-open="nu">{{ic('plus')}}إضافة مستخدم</button></div>{% endif %}
+<div class="empty" id="nomatch" hidden><h3>لا نتائج</h3><p>جرّب اسمًا أو رمزًا آخر، أو غيّر التصفية.</p><button class="btn ghost" type="button" id="clr">عرض كل المستخدمين</button></div>"""
+
+PANEL_SUM = r"""<section class="hero" aria-label="ملخّص المستخدمين">
 <div>
 <div class="ht"><div class="tot"><b>{{stats.users}}</b><span>مستخدم</span></div>
 <div class="hta"><a class="hb hch" id="ch-open" href="/{{admin}}/analytics" aria-label="الرسم البياني والتحليلات">{{ic('chart')}}<span class="hbt">الرسم البياني</span></a>
-{% if stats.comments %}<form method="post" action="/{{admin}}/reset-cost-all" data-title="تصفير كل التكاليف؟" data-confirm="سيُصفَّر عدّاد التعليقات والتكلفة لكل المستخدمين، ويبقى محسوبًا في «منذ البداية» أعلى الصفحة." data-yes="تصفير التكاليف" data-kind="danger" data-toast="تم تصفير كل التكاليف"><button class="hb" aria-label="تصفير التكاليف">{{ic('reset')}}<span class="hbt">تصفير التكاليف</span></button></form>{% endif %}</div></div>
+{% if stats.comments %}<form method="post" action="/{{admin}}/reset-cost-all" data-want="sum,rows,bodies" data-title="تصفير كل التكاليف؟" data-confirm="سيُصفَّر عدّاد التعليقات والتكلفة لكل المستخدمين، ويبقى محسوبًا في «منذ البداية» أعلى الصفحة." data-yes="تصفير التكاليف" data-kind="danger" data-toast="تم تصفير كل التكاليف"><button class="hb" aria-label="تصفير التكاليف">{{ic('reset')}}<span class="hbt">تصفير التكاليف</span></button></form>{% endif %}</div></div>
 <div class="ratio" aria-hidden="true"><i style="width:{{ stats.active * 100 / stats.users }}%"></i></div>
 <div class="rl"><span><b>{{stats.active}}</b> يعمل</span><span><b>{{stats.users - stats.active}}</b> موقوف</span></div>
 <div class="hm"><div><span>أرصدة المسبق</span><b dir="ltr">{{ usd(stats.balance) }}</b><small>{% if stats.debt < 0 %}بالسالب <bdi dir="ltr">{{ usd(stats.debt) }}</bdi>{% else %}عند {{stats.prepaid_n}} مستخدم{% endif %}</small></div>
@@ -4615,11 +5498,9 @@ main{padding-bottom:56px}
 <div><dt>الإعجاب</dt><dd>{{ '{:,}'.format(stats.like) }}</dd></div>
 <div><dt>المرجعية</dt><dd>{{ '{:,}'.format(stats.bookmark) }}</dd></div>
 </dl>
-</section>
-{% set pn = {'comment': 'تعليق', 'like': 'إعجاب', 'repost': 'إعادة نشر', 'bookmark': 'مرجعية'} %}
-<a class="card prc grl" href="/{{admin}}/groups"><span class="prc-h">{{ic('msg')}}<b>رسائل القروبات</b></span><span class="prc-s">{% if not grp.on %}<span>الحفظ متوقف</span>{% endif %}{% if grp.groups %}<span>{{grp.groups}}</span><span>{{grp.messages}}</span><span>آخرها {{grp.when}}</span>{% elif grp.on %}<span>لا رسائل محفوظة بعد</span>{% endif %}</span>{{ic('chev')}}</a>
-<details class="card prc setg" id="setg"><summary><span class="prc-h">{{ic('sliders')}}<b>الإعدادات</b></span><span class="prc-s"><span>الأسعار</span><span>الدفع</span><span>سرعة التنفيذ</span><span>الأجهزة</span><span>البرومبت</span></span>{{ic('chev')}}</summary>
-<div class="setb">
+</section>"""
+
+PANEL_SETTINGS = r"""{% set pn = {'comment': 'تعليق', 'like': 'إعجاب', 'repost': 'إعادة نشر', 'bookmark': 'مرجعية'} %}
 <details class="card prc" id="pz-card"><summary><span class="prc-h">{{ic('key')}}<b>أسعار الخدمات</b></span><span class="prc-s">{% for k in ['comment', 'like', 'repost', 'bookmark'] %}<span>{{pn[k]}} <bdi dir="ltr">${{ '%g'|format(prices[k]) }}</bdi></span>{% endfor %}<span>حساب جديد <bdi dir="ltr">${{ '%g'|format(welcome) }}</bdi></span></span>{{ic('chev')}}</summary>
 <form method="post" action="/{{admin}}/prices" data-toast="تم حفظ الأسعار"><p class="mut">سعر كل خدمة ناجحة بالدولار، و0 للمجانية. «آجل»: تُجمع التكلفة. «مسبق»: تُخصم من الرصيد، ولا تبدأ مهمة إن لم يكفِ لأرخص خدماتها؛ والمهمة التي بدأت تكمل إلى آخرها ولو نفد الرصيد في نصها (يصير بالسالب، وتسدّه الشحنة التالية). السعر الجديد يُطبَّق من الآن، وما حُسب قبله يبقى. ولتجعل خدمة مجانية لمستخدم بعينه: خياراته ← «خدمات مجانية»، ولسعر غير هذا لمستخدم بعينه: خياراته ← «سعر خاص».</p>
 <div class="prg">{% for k in ['comment', 'like', 'repost', 'bookmark'] %}<label class="prf"><span>{{pn[k]}}</span><input class="fs" name="{{k}}" dir="ltr" inputmode="decimal" autocomplete="off" value="{{ '%g'|format(prices[k]) }}"></label>{% endfor %}</div>
@@ -4639,7 +5520,7 @@ main{padding-bottom:56px}
 <input class="fs" name="api_secret" type="password" dir="ltr" autocomplete="new-password" spellcheck="false" placeholder="{{ 'محفوظ: اتركه فارغًا ليبقى' if pay.has_key else 'Secret Key' }}">
 <p class="mut" style="margin-top:8px">أنشئ المفتاح من Binance ← API Management بصلاحية «Enable Reading» فقط، بلا تداول ولا سحب، ويُفضَّل تقييده بعنوان IP هذا الخادم. يبقى على هذا الخادم ولا يظهر في اللوحة.</p>
 <button class="btn wide" style="margin-top:14px">حفظ</button></form>
-{% if pay.has_key %}<div class="row" style="display:flex;gap:8px;margin-top:10px"><form method="post" action="/{{admin}}/binance/test" style="flex:1"><button class="btn ghost wide">اختبار الاتصال</button></form>
+{% if pay.has_key %}<div class="row" style="display:flex;gap:8px;margin-top:10px"><form method="post" action="/{{admin}}/binance/test" data-long style="flex:1"><button class="btn ghost wide">اختبار الاتصال</button></form>
 <form method="post" action="/{{admin}}/binance/forget" style="flex:1" data-title="حذف مفتاح Binance؟" data-confirm="يتوقف التحقق التلقائي، وتصلك طلبات الشحن في «رسائل العملاء»." data-yes="حذف" data-kind="danger" data-toast="حُذف المفتاح"><button class="btn ghost wide">حذف المفتاح</button></form></div>{% endif %}</details>
 <details class="card prc" id="pc-card"><summary><span class="prc-h">{{ic('sort')}}<b>سرعة التنفيذ</b></span><span class="prc-s"><span>كتابة التعليق <bdi dir="ltr">{{ '%g'|format(pace.typing[0]) }}–{{ '%g'|format(pace.typing[1]) }}</bdi> ث</span><span>بين الأزرار <bdi dir="ltr">{{ '%g'|format(pace.gap[0]) }}–{{ '%g'|format(pace.gap[1]) }}</bdi> ث</span><span>بعد التحميل <bdi dir="ltr">{{ '%g'|format(pace.settle[0]) }}–{{ '%g'|format(pace.settle[1]) }}</bdi> ث</span>{% if pace.in_page_on %}<span>فتح سريع <bdi dir="ltr">{{ pace.in_page[0] }}–{{ pace.in_page[1] }}</bdi> تغريدات{{ '، عبر الرئيسية' if pace.via_home else '' }}</span>{% else %}<span>فتح سريع: متوقف</span>{% endif %}</span>{{ic('chev')}}</summary>
 <form method="post" action="/{{admin}}/pace" data-toast="تم حفظ سرعة التنفيذ"><p class="mut">بالثواني، ويختار التطبيق كل مرة رقمًا عشوائيًا بين «من» و«إلى». تُطبَّق على كل المستخدمين من مهمتهم التالية.</p>
@@ -4656,7 +5537,7 @@ main{padding-bottom:56px}
 <div class="prg"><label class="prf"><span>من</span><input class="fs" name="in_page_from" dir="ltr" inputmode="numeric" autocomplete="off" value="{{ pace.in_page[0] }}"></label><label class="prf"><span>إلى</span><input class="fs" name="in_page_to" dir="ltr" inputmode="numeric" autocomplete="off" value="{{ pace.in_page[1] }}"></label></div>
 <button class="btn wide" style="margin-top:14px">حفظ سرعة التنفيذ</button></form></details>
 <details class="card prc" id="dv-card"><summary><span class="prc-h">{{ic('phone')}}<b>الأجهزة</b></span><span class="prc-s"><span>{{ 'جهاز واحد لكل مستخدم' if one_device else 'عدة أجهزة لكل مستخدم' }}</span><span>الأجوال المسجّلة: <bdi dir="ltr">{{stats.bound}}</bdi></span></span>{{ic('chev')}}</summary>
-<form method="post" action="/{{admin}}/devices" data-toast="تم الحفظ"><p class="mut">على كم جوال يعمل رمز المستخدم أو حسابه. الرصيد والتعليقات والأرقام واحدة له على كل جوالاته.</p>
+<form method="post" action="/{{admin}}/devices" data-want="settings,sum,rows,bodies" data-toast="تم الحفظ"><p class="mut">على كم جوال يعمل رمز المستخدم أو حسابه. الرصيد والتعليقات والأرقام واحدة له على كل جوالاته.</p>
 <div class="eng">
 <label class="opt"><input type="radio" name="one_device" value="0"{% if not one_device %} checked{% endif %}><span class="pi">{{ic('users')}}</span><span><b>عدة أجهزة</b><small>يدخل برمزه أو حسابه من أي جوال، وتعمل كلها معًا</small></span><span class="ck">{{ic('check')}}</span></label>
 <label class="opt"><input type="radio" name="one_device" value="1"{% if one_device %} checked{% endif %}><span class="pi">{{ic('lock')}}</span><span><b>جهاز واحد</b><small>يعمل على أول جوال دخل به فقط، حتى «تحرير الأجهزة»؛ وأجواله الأخرى تخرج</small></span><span class="ck">{{ic('check')}}</span></label>
@@ -4680,75 +5561,27 @@ main{padding-bottom:56px}
 <p id="pr-out" class="prt-o" aria-live="polite" hidden></p>
 <p class="mut prh">يكتب تعليقًا واحدًا بما هو مكتوب أعلاه ولو لم تحفظه، بمفتاحك الحالي، ولا يُحسب على أي مستخدم. ومن الرابط يقرأ التغريدة كما يقرأها التطبيق: نصها، والتغريدة التي تقتبسها، وصورتها إن كان نصها قصيرًا.</p></div>
 {% if prompt.custom %}<form method="post" action="/{{admin}}/prompt/reset" data-title="استعادة البرومبت الافتراضي؟" data-confirm="تُمسح تعديلاتك على التعليمات والزوايا والأساليب والطول، ويعود كل شيء كما كان في البداية." data-yes="استعادة الافتراضي" data-kind="danger" data-toast="عاد البرومبت الافتراضي"><button class="btn ghost wide" style="margin:0 0 16px">استعادة الافتراضي</button></form>{% endif %}
-<script>(function(){var f=document.getElementById('pr-form'),go=document.getElementById('pr-go'),out=document.getElementById('pr-out');if(!f||!go)return;
-function show(text,bad,note,tweet){out.hidden=false;out.className='prt-o'+(bad?' bad':'');out.textContent='';
-if(tweet){var t=document.createElement('span');t.className='prt-t';t.textContent=(tweet.by?'\u2066@'+tweet.by+'\u2069: ':'')+(tweet.text||'')+(tweet.picture?' (مع صورتها)':'');out.appendChild(t)}
-out.appendChild(document.createTextNode(text));if(note){var s=document.createElement('small');s.textContent=note;out.appendChild(s)}}
-go.addEventListener('click',function(){var tw=document.getElementById('pr-tweet').value.trim();if(!tw){show('الصق رابط تغريدة أو نصها أولًا.',true);return}
-var d=new FormData(f);d.append('tweet',tw);d.append('voice',document.getElementById('pr-voice').value);go.disabled=true;show('يكتب تعليقًا…');
-fetch('/{{admin}}/prompt/try',{method:'POST',body:d,credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){
-if(j.ok){show(j.comment,false,'\u2066'+j.chars+' / '+j.limit+'\u2069 حرف',j.tweet)}else{show(j.error||'تعذّرت التجربة.',true)}}).catch(function(){show('تعذّر الاتصال بالخادم.',true)}).then(function(){go.disabled=false})})})();</script>
-</details>
-</div></details>
-<div class="tb">
-<label class="search">{{ic('search')}}<input id="q" type="search" placeholder="ابحث بالاسم أو الرمز" aria-label="ابحث بالاسم أو الرمز" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button type="button" class="qx" id="qx" aria-label="مسح البحث" hidden>{{ic('x')}}</button></label>
-<button class="btn add" type="button" data-open="nu" aria-label="إضافة مستخدم">{{ic('plus')}}<span>إضافة<span class="wd"> مستخدم</span></span></button>
-</div>
-<div class="fr">
-<div class="seg" id="flt" role="group" aria-label="تصفية حسب الحالة"><button type="button" data-f="all" aria-pressed="true">الكل</button><button type="button" data-f="on" aria-pressed="false">يعمل</button><button type="button" data-f="off" aria-pressed="false">موقوف</button></div>
-<label class="sort">{{ic('sort')}}<span id="sol">الأحدث</span><select id="so" aria-label="ترتيب المستخدمين"><option value="new" data-s="الأحدث">الأحدث إضافةً</option><option value="seen" data-s="آخر نشاط">آخر نشاط</option><option value="top" data-s="الأكثر تعليقًا">الأكثر تعليقًا</option><option value="acts" data-s="الأكثر تنفيذًا">الأكثر تنفيذًا</option><option value="name" data-s="الاسم">الاسم</option></select></label>
-</div>
-{% endif %}
+</details>"""
 
-{% macro ucard(c) %}{% set hue = (c.id[:2]|int(0,16)) * 360 // 256 %}
-<article class="u{{ '' if c.active else ' off' }}" data-id="{{c.id}}" data-s="{{ 'on' if c.active else 'off' }}" data-name="{{c.label}}" data-code="{{c.code}}" data-bound="{{ '1' if c.device_count else '' }}" data-pay="{{c.pay}}" data-bal="{{ usd(c.balance) }}" data-free="{{ c.free|join(',') }}" data-own="{% for k, v in c.own.items() %}{{k}}:{{ '%g'|format(v) }}{% if not loop.last %},{% endif %}{% endfor %}" data-acct="{{c.account_user}}" data-n="{{c.usage.total}}" data-x="{{ c.acts.repost + c.acts.like + c.acts.bookmark }}" data-seen="{{c.active_at}}" data-q="{{ (c.label ~ ' ' ~ c.code ~ ' ' ~ c.code|replace('-','') ~ ' ' ~ c.usage.accounts|map(attribute='name')|join(' '))|lower }}">
-<div class="who" role="button" tabindex="0" aria-expanded="false"><div class="av" style="--h:{{hue}}" aria-hidden="true">{{ (c.label or '؟')[:1] }}</div>
-<div class="nm"><h3>{{ c.label or 'بدون اسم' }}{% if c.account_user %}<span class="tg">حساب</span>{% endif %}{% if c.pay == 'prepaid' %}<span class="tg pp">مسبق</span>{% endif %}</h3><p><span class="st" title="{{ 'يعمل' if c.active else 'موقوف' }}">{{ 'يعمل' if c.active else 'موقوف' }}</span><span class="ls" title="آخر نشاط">{{ic('clock')}}{{ c.active_text }}</span>{% if c.pay == 'prepaid' %}<span class="sb pp{{ ' low' if c.balance < 0.05 else '' }}">رصيد <b dir="ltr">{{ usd(c.balance) }}</b></span>{% elif c.usage.cost %}<span class="sb">آجل <b dir="ltr">${{ '%.2f'|format(c.usage.cost) }}</b></span>{% endif %}</p></div>{{ic('chev')}}</div>
-<button type="button" class="ib ibm" data-more aria-label="خيارات {{ c.label or 'المستخدم' }}">{{ic('more')}}</button>
-<form method="post" action="/{{admin}}/code/toggle" data-toast="{{ 'تم إيقاف الرمز' if c.active else 'تم تشغيل الرمز' }}"><input type="hidden" name="id" value="{{c.id}}"><button class="sw{{ ' on' if c.active else '' }}" role="switch" aria-checked="{{ 'true' if c.active else 'false' }}" aria-label="رمز {{ c.label or 'بدون اسم' }} يعمل"><i></i></button></form>
-<div class="ub">
-<div class="cr"><button type="button" class="code" data-copy="{{c.code}}" aria-label="نسخ الرمز {{c.code}}"><bdi>{{c.code}}</bdi>{{ic('copy')}}</button></div>
-{% set facts %}{% if c.pay == 'prepaid' %}<span class="bal{{ ' low' if c.balance < 0.05 else '' }}" title="الرصيد المسبق">رصيد <b dir="ltr">{{ usd(c.balance) }}</b></span>{% endif %}{% if c.free %}<span class="fre" title="خدمات مجانية لهذا المستخدم">مجاني <b>{% for k in c.free %}{{ svc[k] }}{% if not loop.last %} · {% endif %}{% endfor %}</b></span>{% endif %}{% if c.own %}<span class="fre" title="سعر خاص لهذا المستخدم بدل السعر العام">سعر خاص <b>{% for k, v in c.own.items() %}{{ svc[k] }} <bdi dir="ltr">${{ '%g'|format(v) }}</bdi>{% if not loop.last %} · {% endif %}{% endfor %}</b></span>{% endif %}<span><b>{{ '{:,}'.format(c.usage.total) }}</b> تعليق</span><span title="التكلفة التقديرية"><b>${{ '%.2f'|format(c.usage.cost) }}</b></span><span class="dev{{ ' on' if c.device_count else '' }}">{{ic('phone')}}{{c.devices_text}}</span>{% endset %}
-{% if c.usage.accounts %}<details class="acc"><summary class="facts" title="التعليقات حسب حساب X">{{facts}}{{ic('chev')}}</summary>
-<p class="alh">حسابات X ({{c.usage.accounts|length}})</p><ul class="al">
-{% for a in c.usage.accounts %}<li><b><bdi>{{ ('@' ~ a.name) if a.name else ('#' ~ a.id[:8]) }}</bdi></b><span>{{ '{:,}'.format(a.n) }} تعليق</span><span>${{ '%.2f'|format(a.cost) }}</span><div class="pg"><i style="width:{{ ((a.n * 100 / c.usage.total)|round|int) if c.usage.total else 0 }}%"></i></div></li>{% endfor %}
-</ul></details>{% else %}<div class="facts">{{facts}}</div>{% endif %}
-<details class="led" data-led="/{{admin}}/ledger/{{c.id}}"><summary>سجل الرصيد</summary><ul class="lel"></ul><p class="lew mut" hidden></p><div class="lea"><button type="button" class="btn sm ghost" data-ledmore hidden>المزيد</button><a class="btn sm ghost" href="/{{admin}}/ledger-csv/{{c.id}}" data-file="ledger-{{c.id}}.csv">تنزيل السجل كاملًا</a></div></details>
-{% if c.acts.at %}<div class="ax" role="group" aria-label="التنفيذ في تطبيق {{ c.label or 'المستخدم' }}">
-<div><b>{{ '{:,}'.format(c.acts.repost) }}</b><span>الرتويت</span></div>
-<div><b>{{ '{:,}'.format(c.acts.like) }}</b><span>الإعجاب</span></div>
-<div><b>{{ '{:,}'.format(c.acts.bookmark) }}</b><span>المرجعية</span></div></div>
-<details class="acc axd"><summary class="axs"><span>حسابات <bdi>X</bdi> ({{c.acts.accounts|length}}) · آخر تنفيذ {{c.acts_text}}</span>{{ic('chev')}}</summary>
-{% if c.acts.accounts %}<ul class="axl">
-{% for a in c.acts.accounts %}<li><b><bdi>{{ ('@' ~ a.name) if a.name else 'حساب بلا اسم' }}</bdi></b><span><b>{{ '{:,}'.format(a.repost) }}</b> رتويت</span><span><b>{{ '{:,}'.format(a.like) }}</b> إعجاب</span><span><b>{{ '{:,}'.format(a.bookmark) }}</b> مرجعية</span></li>{% endfor %}
-</ul>{% else %}<p class="mut axe">لا يوجد حساب X في تطبيقه الآن.</p>{% endif %}</details>
-{% else %}<p class="axn">لم يرسل تطبيقه أرقام التنفيذ بعد.</p>{% endif %}
-</div>
-</article>
-{% endmacro %}
-<div class="list" id="list">
-{% for c in codes if not c.idle %}{{ ucard(c) }}{% endfor %}
+PANEL_ROWS = r"""<div class="list" id="list">
+{% for c in codes if not c.idle %}{{ uhead(c) }}{% endfor %}
 </div>
 {% if stats.idle %}<details class="card prc idle" id="idle"><summary><span class="prc-h">{{ic('clock')}}<b>غير نشطين</b><span class="tg" id="idle-n">{{stats.idle}}</span></span><span class="prc-s">لم يستخدموا التطبيق منذ يومين أو أكثر</span>{{ic('chev')}}</summary>
 <div class="list" id="list-idle">
-{% for c in codes if c.idle %}{{ ucard(c) }}{% endfor %}
-</div></details>{% endif %}
-{% if not codes %}<div class="empty" style="margin-top:16px"><h3>لا يوجد مستخدمون بعد</h3><p>أضف مستخدمًا ليُنشأ له رمز دخول يفتح به التطبيق.</p><button class="btn" type="button" data-open="nu">{{ic('plus')}}إضافة مستخدم</button></div>{% endif %}
-<div class="empty" id="nomatch" hidden><h3>لا نتائج</h3><p>جرّب اسمًا أو رمزًا آخر، أو غيّر التصفية.</p><button class="btn ghost" type="button" id="clr">عرض كل المستخدمين</button></div>
-</section>
+{% for c in codes if c.idle %}{{ uhead(c) }}{% endfor %}
+</div></details>{% endif %}"""
 
-<section class="panel" id="p-keys">
-<div class="card pad"><h2>الكاتب الحالي</h2><p class="mut">اختر المحرّك الذي يكتب التعليقات. يمكنك التبديل بينهما في أي لحظة.</p>
-<form class="eng" method="post" action="/{{admin}}/engine" data-toast="تم تغيير الكاتب">
-<label class="opt"><input type="radio" name="engine" value="gemini" {{ 'checked' if engine=='gemini' else '' }} onchange="this.form.requestSubmit()"><span class="pi" aria-hidden="true">G</span><span><b>Gemini</b><small>{{ 'المفتاح مضبوط' if gemini_set else 'لا يوجد مفتاح' }}</small></span><span class="ck">{{ic('check')}}</span></label>
-<label class="opt"><input type="radio" name="engine" value="claude" {{ 'checked' if engine=='claude' else '' }} onchange="this.form.requestSubmit()"><span class="pi" aria-hidden="true">C</span><span><b>Claude</b><small>{{ 'المفتاح مضبوط' if claude_set else 'لا يوجد مفتاح' }}</small></span><span class="ck">{{ic('check')}}</span></label>
-<noscript><button class="btn">تفعيل</button></noscript></form>
+PANEL_KEYS = r"""<div class="card pad"><h2>الكاتب الحالي</h2><p class="mut">اختر المحرّك الذي يكتب التعليقات. يمكنك التبديل بينهما في أي لحظة.</p>
+<form class="eng" method="post" action="/{{admin}}/engine" data-auto data-toast="تم تغيير الكاتب">
+<label class="opt"><input type="radio" name="engine" value="gemini" {{ 'checked' if engine=='gemini' else '' }}><span class="pi" aria-hidden="true">G</span><span><b>Gemini</b><small>{{ 'المفتاح مضبوط' if gemini_set else 'لا يوجد مفتاح' }}</small></span><span class="ck">{{ic('check')}}</span></label>
+<label class="opt"><input type="radio" name="engine" value="claude" {{ 'checked' if engine=='claude' else '' }}><span class="pi" aria-hidden="true">C</span><span><b>Claude</b><small>{{ 'المفتاح مضبوط' if claude_set else 'لا يوجد مفتاح' }}</small></span><span class="ck">{{ic('check')}}</span></label>
+</form>
 {% if nokey %}<div class="note" role="status">{{ic('alert')}}<p>الكاتب المختار بلا مفتاح، فلن تُكتب أي تعليقات. أضف مفتاحه في الأسفل أو اختر الكاتب الآخر.</p></div>{% endif %}
 <p style="margin:14px 2px 6px;font-weight:700;font-size:14px">اتصال Gemini</p>
-<form class="eng" method="post" action="/{{admin}}/gemini-provider" data-toast="تم تغيير اتصال Gemini">
-<label class="opt"><input type="radio" name="provider" value="google" {{ 'checked' if gemini_provider=='google' else '' }} onchange="this.form.requestSubmit()"><span class="pi" aria-hidden="true">G</span><span><b>مباشر Google</b><small>{{ 'المفتاح مضبوط' if google_set else 'لا يوجد مفتاح' }}</small></span><span class="ck">{{ic('check')}}</span></label>
-<label class="opt"><input type="radio" name="provider" value="openrouter" {{ 'checked' if gemini_provider=='openrouter' else '' }} onchange="this.form.requestSubmit()"><span class="pi" aria-hidden="true">R</span><span><b>عبر OpenRouter</b><small>{{ 'المفتاح مضبوط' if openrouter_set else 'لا يوجد مفتاح' }}</small></span><span class="ck">{{ic('check')}}</span></label>
-<noscript><button class="btn">تطبيق</button></noscript></form>
+<form class="eng" method="post" action="/{{admin}}/gemini-provider" data-auto data-toast="تم تغيير اتصال Gemini">
+<label class="opt"><input type="radio" name="provider" value="google" {{ 'checked' if gemini_provider=='google' else '' }}><span class="pi" aria-hidden="true">G</span><span><b>مباشر Google</b><small>{{ 'المفتاح مضبوط' if google_set else 'لا يوجد مفتاح' }}</small></span><span class="ck">{{ic('check')}}</span></label>
+<label class="opt"><input type="radio" name="provider" value="openrouter" {{ 'checked' if gemini_provider=='openrouter' else '' }}><span class="pi" aria-hidden="true">R</span><span><b>عبر OpenRouter</b><small>{{ 'المفتاح مضبوط' if openrouter_set else 'لا يوجد مفتاح' }}</small></span><span class="ck">{{ic('check')}}</span></label>
+</form>
 {% if engine=='gemini' and gemini_provider=='openrouter' and not openrouter_set %}<div class="note" role="status">{{ic('alert')}}<p>اخترت «عبر OpenRouter» دون مفتاح OpenRouter. أضف المفتاح في الأسفل.</p></div>{% endif %}
 </div>
 <div class="g2">
@@ -4768,11 +5601,9 @@ if(j.ok){show(j.comment,false,'\u2066'+j.chars+' / '+j.limit+'\u2069 حرف',j.t
 <label class="l" for="m-openrouter">نموذج Gemini على OpenRouter</label><input id="m-openrouter" name="model" dir="ltr" value="{{openrouter_model}}" placeholder="{{openrouter_default}}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
 <p class="hint">{{ic('lock')}}<span>عند اختيار «عبر OpenRouter» تُكتب تعليقات Gemini بهذا المفتاح وهذا النموذج. يُحفظ مختومًا على الخادم ولا يُرسل إلى الأجهزة.</span></p>
 <button class="btn wide">حفظ الإعدادات</button></form>
-</div>
-</section>
+</div>"""
 
-<section class="panel" id="p-notices">
-<form class="card pad" method="post" action="/{{admin}}/notice/new" data-toast="تم إرسال التنبيه">
+PANEL_NOTICES = r"""<form class="card pad" method="post" action="/{{admin}}/notice/new" data-toast="تم إرسال التنبيه">
 <h2>إرسال تنبيه أو تعليمات</h2><p class="mut">تصل الرسالة إلى التطبيق خلال دقيقة تقريبًا، فتفتح قائمة التنبيهات داخله وحدها، ويظهر إشعار على الجوال إن كان التطبيق في الخلفية.</p>
 <label class="l" for="n-text">الرسالة</label>
 <textarea id="n-text" class="ta" name="text" rows="4" maxlength="1000" required placeholder="اكتب التنبيه أو التعليمات…"></textarea>
@@ -4783,29 +5614,27 @@ if(j.ok){show(j.comment,false,'\u2066'+j.chars+' / '+j.limit+'\u2069 حرف',j.t
 <button class="btn wide" style="margin-top:18px">{{ic('bell')}}إرسال</button>
 </form>
 <div class="card pad"><h2>المرسَلة</h2>
-{% if notices %}<ul class="nl">{% for n in notices %}<li>
+{% if notices %}<ul class="nl">{% for n in notices %}<li id="n{{n.id}}">
 <div class="nh"><span class="nb k-{{n.kind}}">{{n.kind_name}}</span><span class="mut">إلى {{n.to}} · {{n.ago}}</span>
-<form method="post" action="/{{admin}}/notice/delete" data-title="حذف التنبيه؟" data-confirm="يُحذف من الخادم فلا يصل إلى من لم يستلمه بعد. ما وصل إلى الأجهزة يبقى في قوائمها." data-yes="حذف" data-kind="danger" data-toast="تم حذف التنبيه"><input type="hidden" name="id" value="{{n.id}}"><button class="ib" aria-label="حذف التنبيه">{{ic('trash')}}</button></form></div>
+<form method="post" action="/{{admin}}/notice/delete" data-want="" data-gone="li" data-title="حذف التنبيه؟" data-confirm="يُحذف من الخادم فلا يصل إلى من لم يستلمه بعد. ما وصل إلى الأجهزة يبقى في قوائمها." data-yes="حذف" data-kind="danger" data-toast="تم حذف التنبيه"><input type="hidden" name="id" value="{{n.id}}"><button class="ib" aria-label="حذف التنبيه">{{ic('trash')}}</button></form></div>
 <p class="nx">{{n.text}}</p><p class="mut nr">{{n.reach}}</p></li>{% endfor %}</ul>
 {% else %}<p class="mut" style="margin-top:8px">لم ترسل أي تنبيه بعد.</p>{% endif %}
-</div>
-</section>
+</div>"""
 
-<section class="panel" id="p-chat">
-<div class="card pad"><div class="sh"><h2>الدردشة</h2>
+PANEL_CHAT = r"""<div class="card pad"><div class="sh"><h2>الدردشة</h2>
 <form method="post" action="/{{admin}}/chat/switch" data-toast="{{ 'أُوقفت الدردشة' if chat.on else 'شُغّلت الدردشة' }}"><input type="hidden" name="on" value="{{ '0' if chat.on else '1' }}"><button class="sw{{ ' on' if chat.on else '' }}" role="switch" aria-checked="{{ 'true' if chat.on else 'false' }}" aria-label="الدردشة تعمل"><i></i></button></form></div>
 <p class="mut">دردشة جماعية بين كل المستخدمين داخل التطبيق: تظهر كل رسالة باسم كاتبها، وتُحذف بعد ٢٤ ساعة. {{ 'تعمل الآن.' if chat.on else 'متوقفة الآن، وزرّها مخفي في التطبيقات.' }}</p>
-<p class="cs"><span><b>{{chat.count}}</b> رسالة</span><span><b>{{chat.writers}}</b> مستخدم كتب</span><span>خلال آخر ٢٤ ساعة</span></p>
+<p class="cs"><span><b data-count>{{chat.count}}</b> رسالة</span><span><b>{{chat.writers}}</b> مستخدم كتب</span><span>خلال آخر ٢٤ ساعة</span></p>
 </div>
 <form class="card pad" method="post" action="/{{admin}}/chat/send" data-toast="تم الإرسال">
 <h2>اكتب في الدردشة</h2><p class="mut">تظهر رسالتك للجميع باسم «الإدارة» مع علامة مميزة.</p>
 <textarea class="ta" name="text" rows="3" maxlength="500" required placeholder="اكتب رسالة…"></textarea>
 <button class="btn wide" style="margin-top:12px">{{ic('chat')}}إرسال</button>
 </form>
-<div class="card pad"><div class="sh"><h2>الرسائل</h2>{% if chat.msgs %}<form method="post" action="/{{admin}}/chat/delete" data-title="حذف كل الرسائل؟" data-confirm="تُحذف كل رسائل الدردشة من الخادم ومن تطبيقات المستخدمين." data-yes="حذف الكل" data-kind="danger" data-toast="حُذفت كل الرسائل"><input type="hidden" name="id" value="0"><button class="btn ghost sm">حذف الكل</button></form>{% endif %}</div>
-{% if chat.msgs %}<ul class="nl cl">{% for m in chat.msgs %}<li{{ ' class=ad' if m.admin else '' }}>
+<div class="card pad"><div class="sh"><h2>الرسائل</h2>{% if chat.msgs %}<form method="post" action="/{{admin}}/chat/delete" data-gone="all" data-title="حذف كل الرسائل؟" data-confirm="تُحذف كل رسائل الدردشة من الخادم ومن تطبيقات المستخدمين." data-yes="حذف الكل" data-kind="danger" data-toast="حُذفت كل الرسائل"><input type="hidden" name="id" value="0"><button class="btn ghost sm">حذف الكل</button></form>{% endif %}</div>
+{% if chat.msgs %}<ul class="nl cl">{% for m in chat.msgs %}<li id="c{{m.id}}"{{ ' class=ad' if m.admin else '' }}>
 <div class="nh"><b><bdi>{{m.name}}</bdi></b>{% if m.admin %}<span class="nb">رسالتك</span>{% elif m.who and m.who|lower != m.name|lower %}<span class="mut"><bdi>{{m.who}}</bdi></span>{% endif %}{% if m.muted %}<span class="nb k-urgent">ممنوع</span>{% endif %}<span class="mut">{{m.ago}}</span>
-<form method="post" action="/{{admin}}/chat/delete" data-title="حذف الرسالة؟" data-confirm="تُحذف من الدردشة عند الجميع." data-yes="حذف" data-kind="danger" data-toast="تم حذف الرسالة"><input type="hidden" name="id" value="{{m.id}}"><button class="ib" aria-label="حذف الرسالة">{{ic('trash')}}</button></form></div>
+<form method="post" action="/{{admin}}/chat/delete" data-want="" data-gone="li" data-title="حذف الرسالة؟" data-confirm="تُحذف من الدردشة عند الجميع." data-yes="حذف" data-kind="danger" data-toast="تم حذف الرسالة"><input type="hidden" name="id" value="{{m.id}}"><button class="ib" aria-label="حذف الرسالة">{{ic('trash')}}</button></form></div>
 {% if m.re %}<p class="cq">{% if m.re.gone %}ردًّا على رسالة محذوفة{% else %}ردًّا على <b><bdi>{{m.re.name}}</bdi></b>: <bdi>{{m.re.text}}</bdi>{% endif %}</p>{% endif %}
 <p class="nx" dir="auto">{{m.text}}</p>
 {% if m.seen %}<details class="cv"><summary>{{ic('eye')}}شاهدها {{m.seen|length}}</summary><p>{% for n in m.seen[:60] %}<bdi>{{n}}</bdi>{% if not loop.last %}، {% endif %}{% endfor %}{% if m.seen|length > 60 %} و{{m.seen|length - 60}} غيرهم{% endif %}</p></details>{% endif %}
@@ -4813,62 +5642,25 @@ if(j.ok){show(j.comment,false,'\u2066'+j.chars+' / '+j.limit+'\u2069 حرف',j.t
 {% else %}<form method="post" action="/{{admin}}/chat/mute" data-title="منع «{{m.name}}» من الكتابة؟" data-confirm="لن يستطيع الكتابة في الدردشة حتى تلغي المنع، وتُحذف رسائله منها الآن." data-yes="منع" data-kind="danger" data-toast="تم المنع"><input type="hidden" name="uid" value="{{m.uid}}"><input type="hidden" name="on" value="1"><input type="hidden" name="wipe" value="1"><button class="btn ghost sm">منع من الكتابة</button></form>{% endif %}
 {% if m.chosen %}<form method="post" action="/{{admin}}/chat/rename" data-title="تغيير اسم «{{m.name}}»؟" data-confirm="يُطلب منه اختيار اسم جديد قبل أن يكتب مرة أخرى. رسائله السابقة تبقى باسمها القديم." data-yes="تغيير" data-toast="سيختار اسمًا جديدًا"><input type="hidden" name="uid" value="{{m.uid}}"><button class="btn ghost sm">تغيير اسمه</button></form>{% endif %}</div>{% endif %}
 </li>{% endfor %}</ul>
+{% if chat.older %}<button type="button" class="btn ghost wide" data-older style="margin-top:12px">عرض الأقدم ({{chat.older}})</button>{% endif %}
 {% else %}<p class="mut" style="margin-top:8px">لا رسائل خلال آخر ٢٤ ساعة.</p>{% endif %}
 </div>
 {% if chat.muted %}<div class="card pad"><h2>الممنوعون من الكتابة</h2><ul class="nl">{% for u in chat.muted %}<li><div class="nh"><b><bdi>{{u.name or 'بدون اسم'}}</bdi></b>{% if u.who and u.who|lower != (u.name or '')|lower %}<span class="mut"><bdi>{{u.who}}</bdi></span>{% endif %}
-<form method="post" action="/{{admin}}/chat/mute" data-toast="أُلغي المنع"><input type="hidden" name="uid" value="{{u.uid}}"><input type="hidden" name="on" value="0"><button class="btn ghost sm">إلغاء المنع</button></form></div></li>{% endfor %}</ul></div>{% endif %}
-</section>
+<form method="post" action="/{{admin}}/chat/mute" data-toast="أُلغي المنع"><input type="hidden" name="uid" value="{{u.uid}}"><input type="hidden" name="on" value="0"><button class="btn ghost sm">إلغاء المنع</button></form></div></li>{% endfor %}</ul></div>{% endif %}"""
 
-<section class="panel" id="p-support">
-<div class="card pad"><div class="sh"><h2>رسائل العملاء</h2>{% if unread %}<form method="post" action="/{{admin}}/support/read" data-toast="تم تعليم الكل كمقروء"><input type="hidden" name="id" value="0"><button class="btn ghost sm">تعليم الكل كمقروء</button></form>{% endif %}</div>
+PANEL_SUPPORT = r"""<div class="card pad"><div class="sh"><h2>رسائل العملاء</h2><form method="post" action="/{{admin}}/support/read" data-if="support"{% if not unread %} hidden{% endif %} data-toast="تم تعليم الكل كمقروء"><input type="hidden" name="id" value="0"><button class="btn ghost sm">تعليم الكل كمقروء</button></form></div>
 <p class="mut">تصل من زر «مساعدة» في تطبيق كل مستخدم: وصف المشكلة، والصور أو الفيديو، ومعلومات الجهاز وآخر سطور السجل. ردّك يصل إلى تطبيقه في قائمة التنبيهات.</p></div>
-{% if messages %}<div class="ml">{% for m in messages %}{% set hue = ((m.code_id or '00')[:2]|int(0,16)) * 360 // 256 %}
-<article class="msg{{ '' if m.read else ' new' }}" id="m{{m.id}}">
-<div class="mh"><div class="av" style="--h:{{hue}}" aria-hidden="true">{{ (m.who or '؟')[:1] }}</div>
-<div class="nm"><h3>{{m.who}}{% if m.kind == 'topup' %} <span class="nw tp">طلب شحن رصيد</span>{% endif %}{% if not m.read %} <span class="nw">جديدة</span>{% endif %}</h3><p>{% if m.code %}<bdi>{{m.code}}</bdi> · {% endif %}{{m.ago}} · <span dir="ltr">{{m.when}}</span></p></div></div>
-{% if m.text %}<p class="mt">{{m.text}}</p>{% endif %}
-{% if m.topup %}<form method="post" action="/{{admin}}/topup/confirm" class="tpc" data-title="تأكيد الشحن؟" data-confirm="هل تأكدت في تطبيق Binance من وصول التحويل؟ يُضاف المبلغ إلى رصيد {{m.who}} ويصله إشعار." data-yes="تأكيد وشحن" data-toast="تم الشحن"><input type="hidden" name="id" value="{{m.id}}"><label class="tpl">المبلغ $<input class="fs tpa" name="amount" dir="ltr" inputmode="decimal" autocomplete="off" value="{{ '%g'|format(m.topup.amount) }}"></label><button class="btn sm">{{ic('check')}}تأكيد وشحن</button></form>
-{% elif m.handled %}<p class="tph">✓ شُحن {{ usd(m.handled.amount) }}{{ ' تلقائيًا' if m.handled.auto else '' }} · <span dir="ltr">{{m.handled_when}}</span></p>{% endif %}
-{% if m.files %}<div class="mf">{% for f in m.files %}{% set url = '/' ~ admin ~ '/support/' ~ m.id ~ '/' ~ loop.index0 %}{% if (f.type or '').startswith('image/') %}<a class="mi" href="{{url}}" target="_blank" rel="noopener" aria-label="فتح الصورة {{loop.index}}"><img src="{{url}}" alt="صورة {{loop.index}} من المستخدم" loading="lazy"></a>{% else %}<video class="mv" src="{{url}}" controls preload="none" playsinline aria-label="فيديو {{loop.index}} من المستخدم"></video>{% endif %}{% endfor %}</div>{% endif %}
-{% if m.meta and (m.meta.version or m.meta.device or m.meta.has_log or m.meta.log) %}<details class="acc mm{{ ' lazy' if m.meta.has_log else '' }}"{% if m.meta.has_log %} data-src="/{{admin}}/support/{{m.id}}/log"{% endif %}><summary class="axs"><span>معلومات الجهاز والسجل</span>{{ic('chev')}}</summary>
-<dl class="md">{% if m.meta.version %}<div><dt>الإصدار</dt><dd dir="ltr">{{m.meta.version}}</dd></div>{% endif %}{% if m.meta.device %}<div><dt>الجهاز</dt><dd dir="ltr">{{m.meta.device}}</dd></div>{% endif %}{% if m.meta.accounts %}<div><dt>حسابات X</dt><dd dir="ltr">{{m.meta.accounts}}</dd></div>{% endif %}</dl>
-{% if m.meta.has_log %}<div class="lz"></div>{% elif m.meta.log %}<pre class="lg">{{m.meta.log}}</pre>{% endif %}</details>{% endif %}
-{% for r in m.replies %}<div class="mr"><b>ردّك</b> <span class="mut" dir="ltr">{{r.when}}</span><p>{{r.text}}</p></div>{% endfor %}
-<div class="ma">
-{% if m.exists %}<details class="rp"><summary class="btn sm">{{ic('edit')}}ردّ</summary><form method="post" action="/{{admin}}/support/reply" data-toast="تم إرسال الرد"><input type="hidden" name="id" value="{{m.id}}"><textarea class="ta" name="text" rows="3" maxlength="1000" required placeholder="اكتب ردّك… يصل إلى تطبيقه في قائمة التنبيهات"></textarea><button class="btn wide" style="margin-top:10px">إرسال الرد</button></form></details>{% endif %}
-<form method="post" action="/{{admin}}/support/read"><input type="hidden" name="id" value="{{m.id}}"><button class="btn ghost sm">{{ 'تعليم كغير مقروءة' if m.read else 'تعليم كمقروءة' }}</button></form>
-<form method="post" action="/{{admin}}/support/delete" data-title="حذف الرسالة؟" data-confirm="تُحذف الرسالة ومرفقاتها نهائيًا." data-yes="حذف" data-kind="danger" data-toast="تم حذف الرسالة"><input type="hidden" name="id" value="{{m.id}}"><button class="ib" aria-label="حذف الرسالة">{{ic('trash')}}</button></form>
-</div></article>{% endfor %}</div>
+{% if messages %}<div class="ml">{% for m in messages %}{{ mesg(m) }}{% endfor %}</div>
 {% if messages_total > messages|length %}<p class="mut shown">تُعرض أحدث {{messages|length}} من {{messages_total}}. احذف القديمة لتظهر.</p>{% endif %}
-{% else %}<div class="empty" style="margin-top:16px"><h3>لا توجد رسائل بعد</h3><p>تظهر هنا رسائل المستخدمين من زر «مساعدة» في التطبيق.</p></div>{% endif %}
-</section>
+{% else %}<div class="empty" style="margin-top:16px"><h3>لا توجد رسائل بعد</h3><p>تظهر هنا رسائل المستخدمين من زر «مساعدة» في التطبيق.</p></div>{% endif %}"""
 
-<section class="panel" id="p-failures">
-<div class="card pad"><div class="sh"><h2>الأعطال</h2>{% if failures %}<div class="fa-all">{% if failures_new %}<form method="post" action="/{{admin}}/failures/read" data-toast="تم تعليم الكل كمقروء"><input type="hidden" name="id" value="0"><button class="btn ghost sm">تعليم الكل كمقروء</button></form>{% endif %}<form method="post" action="/{{admin}}/failures/delete" data-title="حذف كل الأعطال؟" data-confirm="تُحذف كل تقارير الأعطال نهائيًا." data-yes="حذف الكل" data-kind="danger" data-toast="حُذفت كل الأعطال"><input type="hidden" name="id" value="0"><button class="btn ghost sm">حذف الكل</button></form></div>{% endif %}</div>
+PANEL_FAILURES = r"""<div class="card pad"><div class="sh"><h2>الأعطال</h2>{% if failures %}<div class="fa-all"><form method="post" action="/{{admin}}/failures/read" data-if="failures"{% if not failures_new %} hidden{% endif %} data-toast="تم تعليم الكل كمقروء"><input type="hidden" name="id" value="0"><button class="btn ghost sm">تعليم الكل كمقروء</button></form><form method="post" action="/{{admin}}/failures/delete" data-gone="all" data-title="حذف كل الأعطال؟" data-confirm="تُحذف كل تقارير الأعطال نهائيًا." data-yes="حذف الكل" data-kind="danger" data-toast="حُذفت كل الأعطال"><input type="hidden" name="id" value="0"><button class="btn ghost sm">حذف الكل</button></form></div>{% endif %}</div>
 <p class="mut">يصل هنا تلقائيًا كل فشل في تطبيق أي مستخدم: مهمة توقفت بخطأ، أو اكتملت وفيها إجراءات فاشلة، أو خطأ في السكربت؛ ومعه سجل ذلك الحساب. لا يرى المستخدم شيئًا من ذلك.</p></div>
-{% if failures %}<div class="ml">{% for f in failures %}{% set hue = ((f.code_id or '00')[:2]|int(0,16)) * 360 // 256 %}
-<article class="msg fa{{ '' if f.read else ' new' }}" id="f{{f.id}}">
-<div class="mh"><div class="av" style="--h:{{hue}}" aria-hidden="true">{{ (f.who or '؟')[:1] }}</div>
-<div class="nm"><h3>{{f.who}}{% if f.account %} · <bdi dir="ltr">@{{f.account}}</bdi>{% endif %}{% if not f.read %} <span class="nw">جديد</span>{% endif %}</h3><p>{{f.ago}} · <span dir="ltr">{{f.when}}</span>{% if f.version %} · الإصدار {{f.version}}{% endif %}</p></div></div>
-<p class="ft"><span class="fk k-{{ 'urgent' if f.kind != 'actions' else 'warn' }}">{{ {'task': 'فشلت مهمة', 'actions': 'إجراءات فاشلة', 'error': 'خطأ في السكربت'}.get(f.kind, 'عطل') }}</span> {{f.title}}</p>
-{% if f.task %}<p class="mut fs2">المهمة: {{f.task}}</p>{% endif %}
-{% if f.message %}<p class="mt fm">{{f.message}}</p>{% endif %}
-{% if f.summary %}<div class="fsum">{% if f.summary.requested is defined %}<span>المطلوب <b>{{f.summary.requested}}</b></span>{% endif %}{% if f.summary.done is defined %}<span>المنفَّذ <b>{{f.summary.done}}</b></span>{% endif %}{% if f.summary.failed is defined %}<span class="bad">الفاشل <b>{{f.summary.failed}}</b></span>{% endif %}</div>{% endif %}
-{% if f.failed_head %}<ul class="fl">{% for line in f.failed_head %}<li dir="auto">{{line}}</li>{% endfor %}{% if f.failed_count > f.failed_head|length %}<li class="more">و{{ f.failed_count - f.failed_head|length }} أخرى في «التفاصيل والسجل»</li>{% endif %}</ul>{% endif %}
-{% if f.has_details %}<details class="acc mm lazy" data-src="/{{admin}}/failures/{{f.id}}"><summary class="axs"><span>التفاصيل والسجل</span>{{ic('chev')}}</summary><div class="lz"></div></details>{% endif %}
-
-{% if f.device %}<p class="mut fs2" dir="ltr">{{f.device}}</p>{% endif %}
-<div class="ma"><button type="button" class="btn ghost sm" data-fcopy="/{{admin}}/failures/{{f.id}}">{{ic('copy')}}نسخ</button>
-<form method="post" action="/{{admin}}/failures/read"><input type="hidden" name="id" value="{{f.id}}"><button class="btn ghost sm">{{ 'تعليم كغير مقروء' if f.read else 'تعليم كمقروء' }}</button></form>
-<form method="post" action="/{{admin}}/failures/delete" data-toast="حُذف العطل"><input type="hidden" name="id" value="{{f.id}}"><button class="ib" aria-label="حذف العطل">{{ic('trash')}}</button></form></div>
-</article>{% endfor %}</div>
+{% if failures %}<div class="ml">{% for f in failures %}{{ fail(f) }}{% endfor %}</div>
 {% if failures_total > failures|length %}<p class="mut shown">تُعرض أحدث {{failures|length}} من {{failures_total}}. احذف القديمة لتظهر.</p>{% endif %}
-{% else %}<div class="empty" style="margin-top:16px"><h3>لا توجد أعطال</h3><p>يظهر هنا كل فشل في تطبيقات المستخدمين، تلقائيًا ومعه السجل.</p></div>{% endif %}
-</section>
+{% else %}<div class="empty" style="margin-top:16px"><h3>لا توجد أعطال</h3><p>يظهر هنا كل فشل في تطبيقات المستخدمين، تلقائيًا ومعه السجل.</p></div>{% endif %}"""
 
-<section class="panel" id="p-script">
-{% if flash %}<div class="note fl-{{flash.kind}}" role="status">{{ic('alert' if flash.kind != 'ok' else 'check')}}<p>{{flash.text}}</p></div>{% endif %}
-<div class="card pad"><h2>سكربت التطبيق</h2>
+PANEL_SCRIPT = r"""<div class="card pad"><h2>سكربت التطبيق</h2>
 <p class="mut">هذا هو برنامج التطبيق. حدّثه من هنا: ارفع الملف المعدّل ثم اضغط «نشر التحديث»، فيظهر للمستخدمين زر «تحديث» داخل التطبيق، أو يُثبَّت عندهم وحده إن اخترت «تثبيت تلقائي» — دون بناء تطبيق جديد. رقم الإصدار تحدده هنا، ولا حاجة لتعديله داخل الملف.</p>
 <dl class="mvd">
 <div><dt>للجميع</dt><dd>{% if script_live.version %}الإصدار <b>{{script_live.version}}</b> · نُشر {{script_live_when}}{% if script_live.has_content %} · مع content.py{% endif %}{% if script_live.auto %} · <span class="b on">تثبيت تلقائي</span>{% endif %}{% else %}<span class="mut">لا يوجد سكربت منشور بعد. التطبيقات تعمل بالسكربت المدمج فيها.</span>{% endif %}</dd></div>
@@ -4877,7 +5669,7 @@ if(j.ok){show(j.comment,false,'\u2066'+j.chars+' / '+j.limit+'\u2069 حرف',j.t
 </dl>
 {% if script_live.version %}{% if script_live.auto %}<form method="post" action="/{{admin}}/script/auto" data-toast="أُوقف التثبيت التلقائي"><input type="hidden" name="which" value="live"><input type="hidden" name="auto" value="0"><button class="btn sm ghost sa">{{ic('reset')}}إيقاف التثبيت التلقائي للإصدار {{script_live.version}}</button></form>
 {% else %}<form method="post" action="/{{admin}}/script/auto" data-title="تثبيت تلقائي للإصدار {{script_live.version}}؟" data-confirm="يُثبَّت الإصدار {{script_live.version}} وحده عند كل مستخدم نسخته أقدم، دون زر «تحديث»، فور ألا تكون عنده مهمة جارية." data-yes="تثبيت تلقائي" data-toast="صار التثبيت تلقائيًا"><input type="hidden" name="which" value="live"><input type="hidden" name="auto" value="1"><button class="btn sm ghost sa">{{ic('reset')}}تثبيت الإصدار {{script_live.version}} تلقائيًا عند الجميع</button></form>
-{% endif %}{% endif %}<form method="post" action="/{{admin}}/script/upload" enctype="multipart/form-data" data-keep-busy>
+{% endif %}{% endif %}<form method="post" action="/{{admin}}/script/upload" enctype="multipart/form-data">
 <label class="l" for="sc-gg">ملف السكربت (script_original.py أو gg.py)</label>
 <input id="sc-gg" class="fs" type="file" name="gg" accept=".py,text/x-python,text/plain" required>
 <label class="l" for="sc-content">ملف content.py <small>(اختياري، إن تغيّر)</small></label>
@@ -4893,12 +5685,7 @@ if(j.ok){show(j.comment,false,'\u2066'+j.chars+' / '+j.limit+'\u2069 حرف',j.t
 </div>
 <div class="pk" role="group" aria-label="من يصله الإصدار التجريبي">{% for c in codes %}<label class="pkr{{ '' if c.active else ' off' }}"><input type="checkbox" name="codes" value="{{c.id}}"><span class="pkn">{{ c.label or 'بدون اسم' }}</span><span class="pkc">{{c.code}}</span></label>{% else %}<p class="pke">لا يوجد مستخدمون بعد.</p>{% endfor %}</div>
 <label class="opt au"><input type="checkbox" name="auto" value="1"><span class="pi">{{ic('reset')}}</span><span><b>تثبيت تلقائي</b><small>يُثبَّت عندهم وحده دون زر «تحديث»، فور ألا تكون عندهم مهمة جارية</small></span><span class="ck">{{ic('check')}}</span></label>
-<button class="btn wide" style="margin-top:12px">{{ic('check')}}نشر التحديث (الإصدار {{script_staged.version}})</button></form>
-<script>(function(){var f=document.querySelector('form.pub');if(!f)return;var v=f.dataset.v;
-function sync(){var some=f.querySelector('input[name=target][value=some]').checked,n=f.querySelectorAll('input[name=codes]:checked').length,au=f.querySelector('input[name=auto]').checked;
-f.dataset.confirm=some?(n?'سيصل الإصدار '+v+' إلى '+n+' مستخدم فقط، '+(au?'ويُثبَّت عندهم تلقائيًا دون زر «تحديث» (بعد انتهاء مهامهم الجارية)':'ويظهر لهم زر «تحديث»')+'. الباقون يبقون على الإصدار الحالي.':'لم تختر أي مستخدم. اختر من القائمة من يصله الإصدار التجريبي.'):'سيصل الإصدار '+v+' إلى كل المستخدمين، '+(au?'ويُثبَّت عندهم تلقائيًا دون زر «تحديث» (بعد انتهاء مهامهم الجارية)':'فيظهر لهم زر «تحديث» في التطبيق')+'. تأكد أنك جرّبت الملف.';
-f.dataset.yes=some?'نشر تجريبي':'نشر'}
-f.addEventListener('change',sync);sync()})();</script>{% endif %}
+<button class="btn wide" style="margin-top:12px">{{ic('check')}}نشر التحديث (الإصدار {{script_staged.version}})</button></form>{% endif %}
 {% if script_pilot.version %}<div class="pil">
 <p class="pil-h">{{ic('edit')}}<span>الإصدار التجريبي <b>{{script_pilot.version}}</b> يصل الآن إلى: {{ script_pilot_names|join('، ') if script_pilot_names else 'لا أحد (حُذف من اخترتهم)' }}</span></p>
 {% if not script_live.version %}<p class="pil-w">{{ic('alert')}}<span>لا يوجد إصدار منشور للجميع بعد، فالمستخدمون الجدد خارج التجربة لا يستطيعون تجهيز التطبيق. انشر للجميع حين تتأكد.</span></p>{% endif %}
@@ -4925,7 +5712,7 @@ f.addEventListener('change',sync);sync()})();</script>{% endif %}
 {% if ap %}<div><dt>تجريبي</dt><dd>الإصدار <b>{{ap.version}}</b> <span class="mut">(رقم {{ap.code}})</span> · عند {{ap.names|length}} مستخدم · نُشر {{ap.when}}</dd></div>{% endif %}
 {% if ast %}<div><dt>المرفوع</dt><dd>الإصدار <b>{{ast.version}}</b> <span class="mut">(رقم {{ast.code}})</span> · {{ast.size_text}} · <span class="b on">جاهز للنشر</span>{% if ast.package != app_package %} · <span class="b">حزمة أخرى: <bdi dir="ltr">{{ast.package}}</bdi></span>{% endif %}</dd></div>{% endif %}
 </dl>
-<form method="post" action="/{{admin}}/app/upload" enctype="multipart/form-data" data-keep-busy>
+<form method="post" action="/{{admin}}/app/upload" enctype="multipart/form-data">
 <label class="l" for="ap-file">ملف التطبيق <small>(‎.apk)</small></label>
 <input id="ap-file" class="fs" type="file" name="apk" accept=".apk,application/vnd.android.package-archive" required>
 <button class="btn wide ghost" style="margin-top:12px">{{ic('phone')}}رفع التطبيق</button></form>
@@ -4937,12 +5724,7 @@ f.addEventListener('change',sync);sync()})();</script>{% endif %}
 </div>
 <div class="pk" role="group" aria-label="من تصله النسخة التجريبية">{% for c in codes %}<label class="pkr{{ '' if c.active else ' off' }}"><input type="checkbox" name="codes" value="{{c.id}}"><span class="pkn">{{ c.label or 'بدون اسم' }}</span><span class="pkc">{{c.code}}</span></label>{% else %}<p class="pke">لا يوجد مستخدمون بعد.</p>{% endfor %}</div>
 <label class="ckl" style="margin-top:12px"><input type="checkbox" name="notify" value="1" checked> أرسل لهم تنبيهًا بالنسخة</label>
-<button class="btn wide" style="margin-top:12px">{{ic('check')}}نشر التطبيق (الإصدار {{ast.version}})</button></form>
-<script>(function(){var f=document.querySelector('form.apub');if(!f)return;var v=f.dataset.v;
-function sync(){var some=f.querySelector('input[name=target][value=some]').checked,n=f.querySelectorAll('input[name=codes]:checked').length;
-f.dataset.confirm=some?(n?'يصل الإصدار '+v+' من التطبيق إلى '+n+' مستخدم فقط، ويظهر لهم زر «تنزيل التطبيق». الباقون يبقون على نسختهم.':'لم تختر أي مستخدم. اختر من القائمة من تصله النسخة التجريبية.'):'يصل الإصدار '+v+' من التطبيق إلى كل المستخدمين، فيظهر زر «تنزيل التطبيق» لكل من نسخته أقدم.';
-f.dataset.yes=some?'نشر تجريبي':'نشر'}
-f.addEventListener('change',sync);sync()})();</script>{% endif %}
+<button class="btn wide" style="margin-top:12px">{{ic('check')}}نشر التطبيق (الإصدار {{ast.version}})</button></form>{% endif %}
 {% if ap %}<div class="pil">
 <p class="pil-h">{{ic('edit')}}<span>النسخة التجريبية <b>{{ap.version}}</b> من التطبيق تصل الآن إلى: {{ ap.names|join('، ') if ap.names else 'لا أحد (حُذف من اخترتهم)' }}</span></p>
 <div class="pil-a">
@@ -4964,23 +5746,20 @@ f.addEventListener('change',sync);sync()})();</script>{% endif %}
 <div class="card pad" id="srv-card"><h2>تحديث لوحة التحكم</h2>
 <p class="mut">بدل استبدال <bdi dir="ltr">control_server.py</bdi> في الاستضافة: اختر الملف الجديد أو الصق رابطه، واكتب كلمة مرور اللوحة. يُجرَّب أولًا على نسخة من بياناتك، ولا يُستبدل إلا إن فتحت لوحته؛ ثم يُعاد تشغيل الخادم به خلال ثوانٍ. ويبقى الحالي محفوظًا لـ«الرجوع للإصدار السابق».</p>
 <dl class="mvd"><div><dt>يعمل الآن</dt><dd>{% if srv.now %}<bdi dir="ltr">{{srv.now.sha}}</bdi> · {{srv.now.when_text}}{% else %}—{% endif %}</dd></div>{% if srv.prev %}<div><dt>السابق</dt><dd><bdi dir="ltr">{{srv.prev.sha}}</bdi> · {{srv.prev.when_text}}</dd></div>{% endif %}</dl>
-<form method="post" action="/{{admin}}/server/update" enctype="multipart/form-data" data-keep-busy data-title="تحديث لوحة التحكم؟" data-confirm="يُجرَّب الملف الجديد أولًا، ثم يُستبدل ويُعاد تشغيل الخادم: ثوانٍ قليلة لا تعمل فيها اللوحة والتطبيقات." data-yes="تحديث">
+<form method="post" action="/{{admin}}/server/update" enctype="multipart/form-data" data-full data-title="تحديث لوحة التحكم؟" data-confirm="يُجرَّب الملف الجديد أولًا، ثم يُستبدل ويُعاد تشغيل الخادم: ثوانٍ قليلة لا تعمل فيها اللوحة والتطبيقات." data-yes="تحديث">
 <label class="l" for="sv-file">الملف <small>(control_server.py)</small></label><input id="sv-file" class="fs" type="file" name="file">
 <label class="l" for="sv-url">أو رابطه <small>(https)</small></label><input id="sv-url" class="fs" name="url" dir="ltr" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://github.com/…/control_server.py">
 <label class="l" for="sv-pw">كلمة مرور لوحة التحكّم</label>
 <div class="pw"><input id="sv-pw" type="password" name="password" required autocomplete="current-password"><button type="button" class="eye" data-eye aria-label="إظهار كلمة المرور" aria-pressed="false">{{ic('eye')}}</button></div>
 <button class="btn wide" style="margin-top:14px">{{ic('reset')}}تجربة ثم تحديث</button></form>
 {% if srv.prev %}<details class="acc rs"><summary class="axs"><span>الرجوع للإصدار السابق</span>{{ic('chev')}}</summary>
-<form method="post" action="/{{admin}}/server/rollback" data-title="الرجوع للإصدار السابق؟" data-confirm="يُوضع الإصدار السابق مكان الحالي ويُعاد تشغيل الخادم." data-yes="الرجوع" data-kind="danger">
+<form method="post" action="/{{admin}}/server/rollback" data-full data-title="الرجوع للإصدار السابق؟" data-confirm="يُوضع الإصدار السابق مكان الحالي ويُعاد تشغيل الخادم." data-yes="الرجوع" data-kind="danger">
 <label class="l" for="sv-pw2">كلمة مرور لوحة التحكّم</label>
 <div class="pw"><input id="sv-pw2" type="password" name="password" required autocomplete="current-password"><button type="button" class="eye" data-eye aria-label="إظهار كلمة المرور" aria-pressed="false">{{ic('eye')}}</button></div>
 <button class="btn wide ghost" style="margin-top:12px">الرجوع للإصدار السابق</button></form></details>{% endif %}
-</div>
-</section>
+</div>"""
 
-<section class="panel" id="p-link">
-{% if flash %}<div class="note fl-{{flash.kind}}" role="status">{{ic('alert' if flash.kind != 'ok' else 'check')}}<p>{{flash.text}}</p></div>{% endif %}
-<div class="card pad"><h2>رابط التطبيق</h2><p class="mut">انسخه كاملًا وضعه في التطبيق عند إعداد الخادم.</p>
+PANEL_LINK = r"""<div class="card pad"><h2>رابط التطبيق</h2><p class="mut">انسخه كاملًا وضعه في التطبيق عند إعداد الخادم.</p>
 <code class="lk">{{app_link}}</code>
 <div class="da"><button type="button" class="btn" data-copy="{{app_link}}">{{ic('copy')}}نسخ الرابط</button><button type="button" class="btn ghost" data-share="{{app_link}}">{{ic('share')}}مشاركة</button></div>
 <ul class="notes"><li>{{ic('shield')}}<span>يحمل الرابط بصمة شهادة الخادم، فلا يقبل التطبيق أي خادم آخر.</span></li><li>{{ic('lock')}}<span>الرابط سرّي: شاركه فقط مع من تعطيه رمز دخول.</span></li></ul></div>
@@ -5003,275 +5782,20 @@ f.addEventListener('change',sync);sync()})();</script>{% endif %}
 <li>{{ic('alert')}}<span>من غير نسخة احتياطية: تنتقل التطبيقات، لكن رموز المستخدمين القديمة لا تعمل هنا، فيطلب التطبيق رمزًا جديدًا تنشئه لهم من «المستخدمون».</span></li></ul></div>
 
 <div class="card pad"><h2>النسخة الاحتياطية</h2>
-<p class="mut">ملف واحد فيه كل بيانات الخادم: المستخدمون ورموزهم، والمفاتيح، والإحصاءات، والتنبيهات، وأسرار الخادم وشهادته. مشفّر بكلمة مرور لوحة التحكّم. احفظه خارج هذا الخادم (جوالك أو بريدك)، ونزّل نسخة جديدة كلما أضفت مستخدمين.</p>
-<p class="bk{{ '' if backup_when else ' none' }}">{{ic('shield' if backup_when else 'alert')}}<span>{% if backup_when %}آخر نسخة نُزّلت {{backup_when}}.{% else %}لم تُنزَّل أي نسخة احتياطية بعد.{% endif %}</span></p>
-<form method="post" action="/{{admin}}/backup"><label class="l" for="bk-pw">كلمة مرور لوحة التحكّم</label>
+<p class="mut">ملف واحد فيه كل ما على هذا الخادم: المستخدمون وأرصدتهم وسجلهم كامل، والمفاتيح كلها (ومنها مفتاح Binance وسرّه)، والإعدادات والإحصاءات، والدردشة، ورسائل العملاء بصورها، والأعطال، ورسائل القروبات، والسكربت وملف التطبيق، وأسرار الخادم وشهادته. مشفّر بكلمة مرور لوحة التحكّم: لا يفتحه إلا من يعرفها، فلا تعطه أحدًا. احفظه خارج هذا الخادم (جوالك أو بريدك)، ونزّل نسخة جديدة كل فترة.</p>
+<p class="bk{{ '' if backup_when else ' none' }}">{{ic('shield' if backup_when else 'alert')}}<span>{% if backup_when %}آخر نسخة نُزّلت {{backup_when}}.{% else %}لم تُنزَّل أي نسخة احتياطية بعد.{% endif %} حجمها الآن نحو {{backup_size}}.</span></p>
+<form method="post" action="/{{admin}}/backup" data-long><label class="l" for="bk-pw">كلمة مرور لوحة التحكّم</label>
 <div class="pw"><input id="bk-pw" type="password" name="password" required autocomplete="current-password"><button type="button" class="eye" data-eye aria-label="إظهار كلمة المرور" aria-pressed="false">{{ic('eye')}}</button></div>
-<button class="btn wide">{{ic('shield')}}تنزيل نسخة احتياطية</button></form>
+{% if apk_size %}<input type="hidden" name="apk_asked" value="1"><label class="ckl"><input type="checkbox" name="apk" value="1" checked> مع ملف التطبيق (APK) <small>{{apk_size}}</small></label>
+{% endif %}<button class="btn wide" style="margin-top:14px">{{ic('shield')}}تنزيل نسخة احتياطية</button></form>
 <details class="acc rs"><summary class="axs"><span>استعادة نسخة احتياطية على هذا الخادم</span>{{ic('chev')}}</summary>
-<form method="post" action="/{{admin}}/restore" enctype="multipart/form-data" data-title="استعادة النسخة؟" data-confirm="تُستبدل كل بيانات هذا الخادم ببيانات النسخة (يُحفظ ما قبلها في مجلد before-restore)، ثم يُعاد تشغيله. يصير رابط لوحة المالك وكلمة مرورها كما في الخادم القديم." data-yes="استعادة" data-kind="danger">
-<label class="l" for="rs-file">ملف النسخة (.ggbak)</label><input id="rs-file" class="fs" type="file" name="file" accept=".ggbak,application/octet-stream" required>
+<form method="post" action="/{{admin}}/restore" enctype="multipart/form-data" data-full data-title="استعادة النسخة؟" data-confirm="تُستبدل كل بيانات هذا الخادم ببيانات النسخة (يُحفظ ما قبلها في مجلد before-restore)، ثم يُعاد تشغيله. يصير رابط لوحة المالك وكلمة مرورها كما في الخادم القديم." data-yes="استعادة" data-kind="danger">
+<label class="l" for="rs-file">ملف النسخة (.ggbak) <small>(إن حُفظت في عدة ملفات فاخترها كلها معًا)</small></label><input id="rs-file" class="fs" type="file" name="file" accept=".ggbak,application/octet-stream" multiple required>
 <label class="l" for="rs-pw">كلمة مرور النسخة (كلمة مرور الخادم القديم)</label>
 <div class="pw"><input id="rs-pw" type="password" name="password" required autocomplete="off"><button type="button" class="eye" data-eye aria-label="إظهار كلمة المرور" aria-pressed="false">{{ic('eye')}}</button></div>
 <label class="ckl"><input type="checkbox" name="confirm" value="1" required> أفهم أن بيانات هذا الخادم تُستبدل</label>
-<button class="btn wide danger">استعادة وإعادة التشغيل</button></form></details></div>
-</section>
-</main>
+<button class="btn wide danger">استعادة وإعادة التشغيل</button></form></details></div>"""
 
-<dialog id="sheet" class="sheet" aria-labelledby="sh-name"><div class="grab"></div>
-<div class="shh"><div class="av" id="sh-av" aria-hidden="true"></div><div><h3 id="sh-name"></h3><bdi id="sh-code"></bdi></div><button type="button" class="ib" data-close aria-label="إغلاق">{{ic('x')}}</button></div>
-<div class="shl">
-<button type="button" id="sh-copy" data-copy="" data-close>{{ic('copy')}}نسخ الرمز</button>
-<button type="button" id="sh-share" data-share="" data-close>{{ic('share')}}مشاركة الرمز</button>
-<button type="button" id="sh-rename">{{ic('edit')}}تعديل الاسم</button>
-<form id="sh-release" method="post" action="/{{admin}}/code/release" data-title="تحرير الأجهزة؟" data-confirm="يخرج الرمز من كل جوال دخل به، ويدخل صاحبه من جديد على الجوال الذي يريده." data-yes="تحرير الأجهزة" data-toast="تم تحرير الأجهزة"><input type="hidden" name="id"><button>{{ic('phone')}}<span>تحرير الأجهزة<small>يخرج من كل جوالاته، ليدخل من جديد على ما يريد</small></span></button></form>
-<form id="sh-pay" method="post" action="/{{admin}}/code/pay" data-toast="تم تغيير نوع الدفع"><input type="hidden" name="id"><input type="hidden" name="pay" value="prepaid"><button>{{ic('key')}}<span id="sh-pay-t">تحويل إلى دفع مسبق</span></button></form>
-<button type="button" id="sh-bal">{{ic('plus')}}<span>إضافة رصيد<small>تجريبي أو شحن، ويُخصم حسب أسعار الخدمات</small></span></button>
-<button type="button" id="sh-free">{{ic('gift')}}<span>خدمات مجانية<small id="sh-free-t">اختر ما يكون مجانيًا لهذا المستخدم وحده</small></span></button>
-<button type="button" id="sh-own">{{ic('sliders')}}<span>سعر خاص<small id="sh-own-t">سعر لهذا المستخدم وحده بدل السعر العام</small></span></button>
-<a id="sh-an" href="/{{admin}}/analytics">{{ic('chart')}}<span>التحليلات<small>نشاطه ودخله بالرسوم البيانية</small></span></a>
-<button type="button" id="sh-pw">{{ic('lock')}}<span>تعيين كلمة سر جديدة<small>لصاحب حساب نسي كلمة سره</small></span></button>
-<form id="sh-reset" method="post" action="/{{admin}}/code/reset-cost" data-title="تصفير التكلفة؟" data-confirm="سيُصفَّر عدّاد التعليقات والتكلفة لهذا المستخدم فقط، ويبقى محسوبًا في «منذ البداية» أعلى الصفحة." data-yes="تصفير التكلفة" data-kind="danger" data-toast="تم تصفير التكلفة"><input type="hidden" name="id"><button>{{ic('reset')}}تصفير التكلفة</button></form>
-<hr>
-<form class="del" method="post" action="/{{admin}}/code/delete" data-title="حذف المستخدم؟" data-confirm="يُحذف رمزه نهائيًا وتُفقد إحصائياته، ولا يمكن التراجع." data-yes="حذف المستخدم" data-kind="danger" data-toast="تم حذف المستخدم"><input type="hidden" name="id"><button>{{ic('trash')}}حذف المستخدم</button></form>
-</div></dialog>
-
-<dialog id="nu" class="ask" aria-labelledby="nu-t"><form class="dg" method="post" action="/{{admin}}/code/new" data-fresh><h3 id="nu-t">إضافة مستخدم</h3><p class="mut">يُنشأ له رمز دخول فريد تعطيه إيّاه.</p>
-<label class="l" for="nu-l">اسم المستخدم <small>(اختياري)</small></label><input id="nu-l" name="label" maxlength="40" placeholder="مثال: أحمد" autocomplete="off" enterkeyhint="done">
-<div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button class="btn">إضافة المستخدم</button></div></form></dialog>
-
-<dialog id="mv" class="ask" aria-labelledby="mv-t"><form class="dg" method="post" action="/{{admin}}/move">
-<h3 id="mv-t">ربط التطبيقات بهذا الخادم</h3>
-<p class="mut">تنتقل كل التطبيقات إلى هذا الخادم. تأكّد من عنوانه: هو ما تكتبه في المتصفح لتفتح هذه اللوحة.</p>
-<label class="l" for="mv-host">عنوان هذا الخادم</label><input id="mv-host" name="host" dir="ltr" value="{{this_host}}" data-keep required autocomplete="off" autocapitalize="off" spellcheck="false">
-<label class="l" for="mv-pw">كلمة مرور لوحة التحكّم <small>(نفس كلمة مرور الخادم القديم)</small></label>
-<div class="pw"><input id="mv-pw" type="password" name="password" required autocomplete="current-password"><button type="button" class="eye" data-eye aria-label="إظهار كلمة المرور" aria-pressed="false">{{ic('eye')}}</button></div>
-<label class="ckl"><input type="checkbox" name="confirm" value="1" required> أؤكد نقل كل التطبيقات إلى هذا الخادم</label>
-<div class="da"><button class="btn" type="submit">{{ic('link')}}ربط</button><button class="btn ghost" type="button" data-close>إلغاء</button></div>
-</form></dialog>
-<dialog id="bal" class="ask" aria-labelledby="bal-t"><form class="dg" method="post" action="/{{admin}}/code/balance" data-toast="تم تحديث الرصيد"><input type="hidden" name="id"><h3 id="bal-t">إضافة رصيد</h3><p class="mut" id="bal-now"></p>
-<label class="l" for="bal-a">المبلغ بالدولار <small>(بإشارة سالب للخصم)</small></label><input id="bal-a" class="fs" name="amount" dir="ltr" inputmode="decimal" autocomplete="off" placeholder="2.00" required>
-<label class="l" for="bal-n">الوصف <small>(اختياري)</small></label><input id="bal-n" class="fs" name="note" maxlength="60" autocomplete="off" placeholder="رصيد تجريبي">
-<div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button class="btn">إضافة</button></div></form></dialog>
-<dialog id="fre" class="ask" aria-labelledby="fre-t"><form class="dg" method="post" action="/{{admin}}/code/free" data-toast="تم حفظ الخدمات المجانية"><input type="hidden" name="id"><h3 id="fre-t">خدمات مجانية</h3><p class="mut" id="fre-for"></p>
-<div class="frg">{% for k in ['repost', 'like', 'bookmark', 'comment'] %}<label class="opt"><input type="checkbox" name="{{k}}" value="1"><span><b>{{svc[k]}}</b><small>{% if prices[k] > 0 %}سعرها للباقين <bdi dir="ltr">${{ '%g'|format(prices[k]) }}</bdi>{% else %}مجانية للجميع الآن{% endif %}</small></span><span class="ck">{{ic('check')}}</span></label>{% endfor %}</div>
-<p class="mut frh">لا يُخصم ثمنها من رصيده ولا تُحسب في تكلفته، وتبدأ مهمة بها وحدها ولو كان رصيده صفرًا. ما حُسب قبل ذلك يبقى كما هو.</p>
-<div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button class="btn">حفظ</button></div></form></dialog>
-<dialog id="own" class="ask" aria-labelledby="own-t"><form class="dg" method="post" action="/{{admin}}/code/prices" data-toast="تم حفظ السعر الخاص"><input type="hidden" name="id"><h3 id="own-t">سعر خاص</h3><p class="mut" id="own-for"></p>
-<div class="prg owg">{% for k in ['comment', 'like', 'repost', 'bookmark'] %}<label class="prf"><span>{{svc[k]}} <small class="owa">العام <bdi dir="ltr">${{ '%g'|format(prices[k]) }}</bdi></small></span><input class="fs" name="{{k}}" dir="ltr" inputmode="decimal" autocomplete="off"></label>{% endfor %}</div>
-<p class="mut frh">اتركه فارغًا ليدفع السعر العام، و0 يجعلها مجانية له. يبقى سعره هذا ولو غيّرت السعر العام، ويُطبَّق من الآن؛ ما حُسب قبله يبقى كما هو.</p>
-<div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button class="btn">حفظ</button></div></form></dialog>
-<dialog id="pwd" class="ask" aria-labelledby="pwd-t"><form class="dg" method="post" action="/{{admin}}/code/password" data-toast="تم تعيين كلمة السر"><input type="hidden" name="id"><h3 id="pwd-t">كلمة سر جديدة</h3><p class="mut" id="pwd-for"></p>
-<label class="l" for="pwd-p">كلمة السر الجديدة <small>(6 أحرف على الأقل)</small></label><input id="pwd-p" class="fs" name="password" dir="ltr" minlength="6" maxlength="128" autocomplete="new-password" required>
-<div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button class="btn">حفظ</button></div></form></dialog>
-<dialog id="rn" class="ask" aria-labelledby="rn-t"><form class="dg" method="post" action="/{{admin}}/code/rename" data-toast="تم حفظ الاسم"><input type="hidden" name="id"><h3 id="rn-t">تعديل الاسم</h3><p class="mut">الاسم يظهر لك وحدك في هذه اللوحة، والرمز لا يتغيّر.</p>
-<label class="l" for="rn-l">اسم المستخدم</label><input id="rn-l" name="label" maxlength="40" autocomplete="off" enterkeyhint="done">
-<div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button class="btn">حفظ الاسم</button></div></form></dialog>
-
-<dialog id="rd" class="sheet" aria-labelledby="rd-h"><div class="grab"></div><div class="dg"><h3 id="rd-h">الرمز جاهز</h3><p class="mut" id="rd-t">أعطِ هذا الرمز للمستخدم ليفتح به التطبيق. يرتبط الرمز بأول جوال يُدخَل فيه.</p>
-<bdi class="big" id="rd-code"></bdi>
-<div class="da"><button type="button" class="btn ghost" id="rd-share" data-share="" data-close>{{ic('share')}}مشاركة</button><button type="button" class="btn" id="rd-copy" data-copy="" data-close>{{ic('copy')}}نسخ الرمز</button></div></div></dialog>
-
-<dialog id="cf" class="sheet" aria-labelledby="cft"><div class="grab"></div><div class="dg"><h3 id="cft"></h3><p class="mut" id="cfm"></p><div class="da"><button type="button" class="btn ghost" data-close>إلغاء</button><button type="button" class="btn" id="cfok">تأكيد</button></div></div></dialog>
-<div class="toasts" aria-live="polite"></div>
-
-<script>
-(function(){
-var D=document,R=D.documentElement,
-$=function(s,r){return(r||D).querySelector(s)},
-$$=function(s,r){return[].slice.call((r||D).querySelectorAll(s))},
-NOW=Date.now();
-function lget(k){try{return localStorage.getItem(k)}catch(e){return null}}
-function lset(k,v){try{localStorage.setItem(k,v)}catch(e){}}
-function sget(k){try{return sessionStorage.getItem(k)}catch(e){return null}}
-function sset(k,v){try{v==null?sessionStorage.removeItem(k):sessionStorage.setItem(k,v)}catch(e){}}
-/* a value left for the very next page load only (it is dropped if that load comes late) */
-function leave(k,v){sset(k,Date.now()+'|'+v)}
-function take(k){var v=sget(k);if(v==null)return null;sset(k);var at=v.indexOf('|');return NOW-(+v.slice(0,at))<15000?v.slice(at+1):null}
-function toast(m){var t=D.createElement('div');t.className='toast';t.textContent=m;$('.toasts').appendChild(t);setTimeout(function(){t.classList.add('out');setTimeout(function(){t.remove()},300)},2400)}
-
-/* sections */
-var TABS=['users','keys','notices','chat','support','failures','script','link'];
-function tab(n,byUser){if(TABS.indexOf(n)<0)n='users';
-$$('.panel').forEach(function(p){p.classList.toggle('on',p.id==='p-'+n)});
-$$('.nav button').forEach(function(b){if(b.dataset.t===n)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
-var nv=$('.nav'),cr=$('.nav [aria-current]').getBoundingClientRect();if(nv.scrollWidth>nv.clientWidth)nv.scrollBy(cr.left+cr.width/2-innerWidth/2,0);
-lset('tab',n);if(byUser)window.scrollTo(0,0)}
-$$('[data-t]').forEach(function(b){b.addEventListener('click',function(){tab(b.dataset.t,true)})});
-tab((location.hash||'').slice(1)||lget('tab'));
-addEventListener('hashchange',function(){tab((location.hash||'').slice(1),true)});
-
-/* light / dark */
-var tc=$('meta[name=theme-color]');
-function paint(){tc.content=R.dataset.theme==='dark'?'#111b1a':'#ffffff'}
-paint();
-$('#th').onclick=function(){R.dataset.theme=R.dataset.theme==='dark'?'light':'dark';lset('th',R.dataset.theme);paint()};
-
-/* search, filter and sort of the users */
-var list=$('#list'),rows=$$('.u'),q=$('#q'),so=$('#so'),nomatch=$('#nomatch'),fl=sget('fl')||'all';
-rows.forEach(function(u,i){u._i=i;u._home=u.parentNode});
-var ORDER={
-'new':function(a,b){return a._i-b._i},
-seen:function(a,b){return b.dataset.seen-a.dataset.seen||a._i-b._i},
-top:function(a,b){return b.dataset.n-a.dataset.n||a._i-b._i},
-acts:function(a,b){return b.dataset.x-a.dataset.x||a._i-b._i},
-name:function(a,b){return a.dataset.name.localeCompare(b.dataset.name,'ar')||a._i-b._i}};
-function filter(){if(!q)return;var s=q.value.trim().toLowerCase(),n=0;
-rows.forEach(function(u){var ok=(fl==='all'||u.dataset.s===fl)&&(!s||u.dataset.q.indexOf(s)>-1);u.hidden=!ok;if(ok)n++});
-nomatch.hidden=n>0;$('#qx').hidden=!s;var idle=$('#idle');if(idle){var shown=rows.filter(function(u){return u._home.id==='list-idle'&&!u.hidden}).length;idle.hidden=!shown;$('#idle-n').textContent=shown;if(s&&shown)idle.open=true}
-$$('#flt button').forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.f===fl))});sset('fl',fl)}
-function sort(){if(!so)return;if(!ORDER[so.value])so.value='new';
-$('#sol').textContent=so.options[so.selectedIndex].dataset.s;
-rows.slice().sort(ORDER[so.value]).forEach(function(u){u._home.appendChild(u)});sset('so',so.value)}
-if(q){
-q.value=take('q')||'';so.value=sget('so')||'new';
-q.oninput=filter;so.onchange=sort;
-$('#qx').onclick=function(){q.value='';filter();q.focus()};
-$('#clr').onclick=function(){q.value='';fl='all';filter()};
-$$('#flt button').forEach(function(b){b.onclick=function(){fl=b.dataset.f;filter()}});
-}
-
-/* a user just added: show the new code, ready to copy or share */
-var added=take('new');
-if(added!=null&&rows.length===+added+1){var nu=rows[0],rd=$('#rd'),nc=nu.dataset.code;
-if(q){q.value='';fl='all';so.value='new'}
-$('#rd-code').textContent=nc;$('#rd-copy').dataset.copy=nc;$('#rd-share').dataset.share='رمز الدخول: '+nc;
-if(nu.dataset.name)$('#rd-t').textContent='أعطِ هذا الرمز لـ«'+nu.dataset.name+'» ليفتح به التطبيق. يرتبط الرمز بأول جوال يُدخَل فيه.';
-rd.showModal()}
-sort();filter();
-(take('open')||'').split(',').forEach(function(id){var u=id&&$('.u[data-id="'+id+'"]');if(u)setOpen(u,true)});
-(take('setg')||'').split(',').forEach(function(id){var d=id&&D.getElementById(id);if(d)d.open=true});
-var y=take('y');if(y)window.scrollTo(0,+y);
-var note=take('toast');if(note&&!$('.note.fl-bad[role=status]'))toast(note);
-
-/* copy and share */
-function copy(v,el){
-function ok(){toast('تم النسخ');if(el&&el.classList.contains('code')){var us=$('use',el),h=us.getAttribute('href');el.classList.add('ok');us.setAttribute('href','#i-check');setTimeout(function(){el.classList.remove('ok');us.setAttribute('href',h)},1300)}}
-function old(){var a=D.createElement('textarea');a.value=v;a.style.cssText='position:fixed;top:0;opacity:0';($('dialog[open]')||D.body).appendChild(a);a.select();var done=false;try{done=D.execCommand('copy')}catch(x){}a.remove();done?ok():toast('تعذّر النسخ. انسخه يدويًا.')}
-if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(v).then(ok,old);else old()}
-if(!navigator.share)$$('[data-share]').forEach(function(b){b.hidden=true});
-
-/* «دخل اليوم»: from this phone's own midnight (the server keeps quarter hours of the last two days) */
-(function(){var b=D.getElementById('inc-today');if(!b)return;try{var slots=JSON.parse(b.dataset.slots||'{}'),m=new Date();m.setHours(0,0,0,0);
-var from=Math.floor(m.getTime()/1000/900),sum=0;Object.keys(slots).forEach(function(k){if(+k>=from)sum+=+slots[k]||0});
-b.textContent='$'+(Math.round(sum*100)/100).toFixed(2)}catch(e){}})();
-
-/* a user's row: a tap on the name opens the rest under it (another tap closes it) */
-function setOpen(u,on){u.classList.toggle('open',on);var w=$('.who',u);if(w)w.setAttribute('aria-expanded',String(on))}
-D.addEventListener('click',function(e){var w=e.target.closest('.u .who');if(w){var u=w.closest('.u');setOpen(u,!u.classList.contains('open'))}});
-D.addEventListener('keydown',function(e){var w=e.target.closest&&e.target.closest('.u .who');if(w&&(e.key==='Enter'||e.key===' ')){e.preventDefault();w.click()}});
-
-/* the options sheet of one user */
-var sheet=$('#sheet'),cur=null;
-function openSheet(u){cur=u;var d=u.dataset,av=$('.av',u),sa=$('#sh-av');
-$('#sh-name').textContent=d.name||'بدون اسم';$('#sh-code').textContent=d.code;
-sa.textContent=av.textContent;sa.style.setProperty('--h',av.style.getPropertyValue('--h'));
-$$('input[name=id]',sheet).forEach(function(i){i.value=d.id});
-$('#sh-copy').dataset.copy=d.code;$('#sh-share').dataset.share='رمز الدخول: '+d.code;
-$('#sh-release').hidden=!d.bound;$('#sh-reset').hidden=!+d.n;
-var pre=d.pay==='prepaid';$('input[name=pay]',$('#sh-pay')).value=pre?'later':'prepaid';
-$('#sh-pay-t').innerHTML=pre?'تحويل إلى «آجل»<small>تُحسب التكلفة ويدفعها لاحقًا، ولا يُخصم من الرصيد</small>':'تحويل إلى «دفع مسبق»<small>لا تبدأ مهمة بخدمات مدفوعة بلا رصيد (الرصيد ⁦'+(d.bal||'$0.00')+'⁩)</small>';
-$('#sh-pw').hidden=!d.acct;$('#sh-an').href='/{{admin}}/analytics?user='+encodeURIComponent(d.id);
-$('#sh-free-t').textContent=d.free?'مجاني له الآن: '+d.free.split(',').map(function(k){return SV[k]||k}).join('، '):'اختر ما يكون مجانيًا لهذا المستخدم وحده';
-var own=ownOf(u);$('#sh-own-t').textContent=Object.keys(own).length?'سعره الآن: '+Object.keys(own).map(function(k){return (SV[k]||k)+' \u2066$'+own[k]+'\u2069'}).join('، '):'سعر لهذا المستخدم وحده بدل السعر العام';
-sheet.showModal()}
-var SV={repost:'الرتويت',like:'الإعجاب',bookmark:'المرجعية',comment:'التعليق'};
-$('#sh-free').onclick=function(){sheet.close();var g=$('#fre'),on=(cur.dataset.free||'').split(',');$('input[name=id]',g).value=cur.dataset.id;
-$$('input[type=checkbox]',g).forEach(function(i){i.checked=on.indexOf(i.name)>=0});
-$('#fre-for').textContent='لـ '+(cur.dataset.name||'هذا المستخدم')+' وحده، مهما كانت «أسعار الخدمات». اختر ما يكون مجانيًا له:';g.showModal()};
-function ownOf(u){var o={};(u.dataset.own||'').split(',').forEach(function(p){p=p.split(':');if(p[1])o[p[0]]=p[1]});return o}
-$('#sh-own').onclick=function(){sheet.close();var g=$('#own'),own=ownOf(cur),free=(cur.dataset.free||'').split(',');$('input[name=id]',g).value=cur.dataset.id;
-$$('input.fs',g).forEach(function(i){i.value=own[i.name]||'';i.placeholder=free.indexOf(i.name)>=0?'مجانية له':'السعر العام'});
-$('#own-for').textContent='لـ '+(cur.dataset.name||'هذا المستخدم')+' وحده، بدل «أسعار الخدمات»:';g.showModal()};
-$('#sh-bal').onclick=function(){sheet.close();var g=$('#bal');$('input[name=id]',g).value=cur.dataset.id;
-$('#bal-now').textContent=(cur.dataset.name||'المستخدم')+' · الرصيد الآن ⁦'+(cur.dataset.bal||'$0.00')+'⁩'+(cur.dataset.pay==='prepaid'?'':' (هذا المستخدم «آجل»؛ حوّله إلى «مسبق» ليُستخدم رصيده)');
-var a=$('#bal-a');a.value='';$('#bal-n').value='';g.showModal();a.focus()};
-$('#sh-pw').onclick=function(){sheet.close();var g=$('#pwd');$('input[name=id]',g).value=cur.dataset.id;
-$('#pwd-for').textContent='لحساب '+cur.dataset.acct+'. أعطه كلمة السر الجديدة بعد الحفظ.';var i=$('#pwd-p');i.value='';g.showModal();i.focus()};
-$('#sh-rename').onclick=function(){sheet.close();var d=$('#rn'),i=$('#rn-l');$('input[name=id]',d).value=cur.dataset.id;i.value=cur.dataset.name;d.showModal();i.focus();i.select()};
-
-D.addEventListener('click',function(e){var t=e.target,el;
-if((el=t.closest('[data-more]'))){openSheet(el.closest('.u'));return}
-if((el=t.closest('[data-open]'))){var d=$('#'+el.dataset.open),i=$('input:not([type=hidden])',d);d.showModal();if(i){if(!i.hasAttribute('data-keep'))i.value='';i.focus()}return}
-if((el=t.closest('[data-eye]'))){var p=$('input',el.parentNode),show=p.type==='password';p.type=show?'text':'password';el.setAttribute('aria-pressed',String(show));return}
-if((el=t.closest('[data-copy]')))copy(el.dataset.copy,el);
-if((el=t.closest('[data-share]'))&&navigator.share)navigator.share({text:el.dataset.share}).catch(function(){});
-if((el=t.closest('[data-close]'))){el=el.closest('dialog');if(el)el.close()}
-else if(t.tagName==='DIALOG')t.close()});
-
-/* the loading bar: shows from the moment a change is sent until the page comes back */
-function loading(f){R.classList.add('loading');var go=f&&$('button:not([type=button])',f);if(go&&!$('.sw',f))go.classList.add('busy')}
-addEventListener('pageshow',function(){R.classList.remove('loading');$$('.busy').forEach(function(b){b.classList.remove('busy')})});
-
-/* details that load when opened (a report's log, a message's log): the page itself stays light */
-function lazy(d,then){var box=$('.lz',d);if(d.dataset.done){if(then)then(d._data);return}
-if(box&&!box.firstChild){var w=D.createElement('p');w.className='wait';w.textContent='جارٍ التحميل…';box.appendChild(w)}
-fetch(d.dataset.src,{credentials:'same-origin',cache:'no-store'}).then(function(r){if(r.status===401){location.reload();throw 0}return r.json()}).then(function(j){
-d.dataset.done='1';d._data=j;if(box){box.textContent='';
-function part(title,text){if(!text)return;var h=D.createElement('h4');h.textContent=title;var p=D.createElement('pre');p.className='lg';p.textContent=text;box.appendChild(h);box.appendChild(p)}
-if(j.failed&&j.failed.length){var h=D.createElement('h4');h.textContent='الإجراءات الفاشلة ('+j.failed.length+')';var u=D.createElement('ul');u.className='fl';
-j.failed.forEach(function(x){var li=D.createElement('li');li.dir='auto';li.textContent=x;u.appendChild(li)});box.appendChild(h);box.appendChild(u)}
-part('الخطأ',j.trace);part('السجل',j.log);part('سجل النقر',j.clicks);if(!box.firstChild)box.textContent='لا يوجد سجل.'}
-if(then)then(j)}).catch(function(x){if(x!==0&&box)box.textContent='تعذّر التحميل. أغلقه وافتحه للمحاولة مرة أخرى.'})}
-D.addEventListener('toggle',function(e){var d=e.target;if(d.open&&d.dataset&&d.dataset.src&&!d.dataset.done)lazy(d)},true);
-
-/* «سجل الرصيد» on a user's card: loaded when opened (newest first), «المزيد» for older ones */
-var LW={like:'إعجاب',repost:'إعادة نشر',bookmark:'مرجعية',comment:'تعليق',topup:'شحن رصيد',add:'إضافة رصيد',fix:'خصم',gift:'رصيد تجريبي'};
-function usdText(v){v=Math.round(Number(v||0)*10000)/10000;var a=Math.abs(v),t=Math.abs(a*100-Math.round(a*100))<1e-6?a.toFixed(2):a.toFixed(4).replace(/0+$/,'');return '⁦'+(v<0?'−$':'$')+t+'⁩'}
-function whenText(at){var d=new Date(at*1000),n=new Date(),y=new Date(),p=function(x){return (x<10?'0':'')+x},t=p(d.getHours())+':'+p(d.getMinutes());y.setDate(n.getDate()-1);
-if(d.toDateString()===n.toDateString())return 'اليوم '+t;if(d.toDateString()===y.toDateString())return 'أمس '+t;
-return d.getDate()+'/'+(d.getMonth()+1)+(d.getFullYear()!==n.getFullYear()?'/'+d.getFullYear():'')+' '+t}
-function ledRow(e){var li=D.createElement('li'),k=e.kind==='service'?e.action:e.kind,b=D.createElement('b'),am=D.createElement('span'),s=D.createElement('small');
-b.textContent=(LW[k]||k)+(e.count>1?' ×'+e.count:'');am.className='lam '+(e.amount>0?'lin':'lout');am.dir='ltr';am.textContent=(e.amount>0?'+':'')+usdText(e.amount);
-function part(t,el){var x=el||D.createElement('span');if(!el)x.textContent=t;s.appendChild(x)}
-part(whenText(e.at));if(e.account){var a=D.createElement('bdi');a.dir='ltr';a.textContent='@'+e.account;part('',a)}
-if(e.url){var l=D.createElement('a');l.href=e.url;l.target='_blank';l.rel='noopener';l.textContent='التغريدة ↗';part('',l)}
-if(e.note)part(e.note);if(e.after!=null)part('الرصيد بعدها '+usdText(e.after));else if(e.pay==='later')part('آجل');
-li.appendChild(b);li.appendChild(am);li.appendChild(s);if(e.comment){var q=D.createElement('q');q.dir='auto';q.textContent=e.comment;li.appendChild(q)}return li}
-function ledLoad(d,more){if(!d||d._busy)return;var u=$('.lel',d),m=$('[data-ledmore]',d),w=$('.lew',d);d._busy=1;m.classList.add('busy');
-fetch(d.dataset.led+(more&&d._next?'?before='+encodeURIComponent(d._next):''),{credentials:'same-origin',cache:'no-store'}).then(function(r){if(r.status===401){location.reload();throw 0}return r.json()}).then(function(j){
-if(!more)u.textContent='';(j.items||[]).forEach(function(e){u.appendChild(ledRow(e))});d._next=j.next||'';d.dataset.done='1';m.hidden=!j.more;
-w.hidden=!!u.firstChild&&(j.more||!j.older);w.textContent=u.firstChild?'هذه أحدث 3000 حركة. الأقدم محفوظ كله في «تنزيل السجل كاملًا».':'لا حركات في الرصيد بعد.'}).catch(function(x){if(x!==0){w.hidden=false;w.textContent='تعذّر التحميل. أغلقه وافتحه للمحاولة مرة أخرى.'}}).then(function(){d._busy=0;m.classList.remove('busy')})}
-D.addEventListener('toggle',function(e){var d=e.target;if(d.open&&d.dataset&&d.dataset.led&&!d.dataset.done)ledLoad(d,false)},true);
-D.addEventListener('click',function(e){var b=e.target.closest('[data-ledmore]');if(b)ledLoad(b.closest('details'),true)});
-D.addEventListener('click',function(e){var b=e.target.closest('[data-fcopy]');if(!b)return;
-var d=b.closest('article').querySelector('details[data-src]');if(!d)return;b.classList.add('busy');
-lazy(d,function(j){b.classList.remove('busy');copy([j.title,j.message,(j.failed||[]).join('\n'),j.trace,j.log].filter(Boolean).join('\n\n'))})});
-
-/* in «تطبيق المالك»: the backup comes as a file the app saves in «التنزيلات» */
-if(window.OwnerApp)D.addEventListener('submit',function(e){var f=e.target;if(!/\/backup$/.test(f.getAttribute('action')||''))return;
-e.preventDefault();e.stopImmediatePropagation();loading(f);
-fetch(f.action,{method:'POST',body:new FormData(f),credentials:'same-origin'}).then(function(r){var cd=r.headers.get('Content-Disposition')||'';
-if(cd.indexOf('attachment')<0){location.reload();throw 0}var m=cd.match(/filename="?([^";]+)/);return r.blob().then(function(b){return [m?m[1]:'control-backup.ggbak',b]})})
-.then(function(x){var rd=new FileReader();rd.onload=function(){var ok=OwnerApp.saveFile(x[0],String(rd.result).split(',')[1]);
-R.classList.remove('loading');$$('.busy').forEach(function(b){b.classList.remove('busy')});f.reset();toast(ok?'حُفظت النسخة في «التنزيلات»':'تعذّر حفظ النسخة')};rd.readAsDataURL(x[1])})
-.catch(function(x){if(x!==0){R.classList.remove('loading');toast('تعذّر تنزيل النسخة')}})},true);
-
-/* there too: the files its links give */
-if(window.OwnerApp)D.addEventListener('click',function(e){var a=e.target.closest('a[data-file]');if(!a)return;e.preventDefault();if(a.classList.contains('busy'))return;a.classList.add('busy');
-fetch(a.href,{credentials:'same-origin'}).then(function(r){if((r.headers.get('Content-Disposition')||'').indexOf('attachment')<0){location.reload();throw 0}return r.blob()})
-.then(function(b){var rd=new FileReader();rd.onload=function(){a.classList.remove('busy');toast(OwnerApp.saveFile(a.dataset.file,String(rd.result).split(',')[1]||'')?'حُفظ الملف في «التنزيلات»':'تعذّر حفظ الملف')};rd.readAsDataURL(b)})
-.catch(function(x){a.classList.remove('busy');if(x!==0)toast('تعذّر تنزيل الملف')})});
-
-/* every change is a form post; risky ones ask first */
-var cf=$('#cf'),pending=null;
-function keep(f){if(f.dataset.toast)leave('toast',f.dataset.toast);leave('open',$$('.u.open').map(function(u){return u.dataset.id}).join(','));leave('setg',$$('#setg,#setg details,#idle').filter(function(d){return d.open}).map(function(d){return d.id}).join(','));
-if(f.hasAttribute('data-fresh'))leave('new',rows.length);
-else{leave('y',window.scrollY);if(q)leave('q',q.value)}}
-$('#cfok').onclick=function(){var f=pending;pending=null;cf.close();if(f){keep(f);loading(f);f.submit()}};
-D.addEventListener('submit',function(e){var f=e.target;
-if(f.dataset.confirm){e.preventDefault();var o=f.closest('dialog'),b=$('#cfok');if(o)o.close();pending=f;
-$('#cft').textContent=f.dataset.title||'تأكيد الإجراء';$('#cfm').textContent=f.dataset.confirm;
-b.textContent=f.dataset.yes||'تأكيد';b.classList.toggle('danger',f.dataset.kind==='danger');cf.showModal();return}
-keep(f);
-var sw=$('.sw',f),go=$('button:not([type=button])',f);
-if(sw){sw.classList.toggle('on');sw.setAttribute('aria-checked',String(sw.classList.contains('on')))}
-if(go&&!sw)go.classList.add('busy');
-R.classList.add('loading')});
-})();
-</script>
-</body></html>
-"""
 
 def seen_text(row: dict) -> str:
     when = row.get("last_seen") or 0
@@ -5285,6 +5809,18 @@ def seen_text(row: dict) -> str:
     if delta < 86400:
         return f"قبل {delta // 3600} س"
     return f"قبل {delta // 86400} يوم"
+
+
+_pages: dict[str, object] = {}
+
+
+def render_page(source: str, **context) -> str:
+    """One of the pages here. Its template is made ready the first time only: Flask's render_template_string does it
+    again at every view, and for the panel that took longer than everything else in it."""
+    page = _pages.get(source)
+    if page is None:
+        page = _pages[source] = app.jinja_env.from_string(source)
+    return page.render(context)
 
 
 @app.after_request
@@ -5306,103 +5842,341 @@ def compress_pages(response):
     return response
 
 
+# The panel's page comes in pieces: its frame with the open section at once, the others after it shows, and a change
+# brings back only the pieces it changed, by the names in data-b (a section, or a part of one), «u:<id>» (a user's row and
+# the rest of its card), «m:<id>» (a message), «f:<id>» (a failure), «bodies» (the rest of every user's card), «new» (the
+# user just added). The page's script puts them in their places.
+TABS = ("users", "keys", "notices", "chat", "support", "failures", "script", "link")
+
+
+def panel_json(answer: dict) -> str:
+    return json.dumps(answer, ensure_ascii=False, separators=(",", ":"))      # (in the order given: the page follows it)
+
+
+def panel_asks() -> bool:
+    """Whether the panel's own script sent this request: it takes the answer as data (see answer_panel)."""
+    return request.headers.get("X-Panel") == "1" and request.path.startswith(f"/{ADMIN}/")
+
+
+@functools.lru_cache(maxsize=1)
+def panel_tools() -> dict:
+    """What the pieces are made with (PANEL_MACROS)."""
+    made = app.jinja_env.from_string(PANEL_MACROS).make_module({"admin": ADMIN, "svc": SERVICE_NAMES})
+    return {name: getattr(made, name) for name in ("usd", "ic", "uhead", "ubody", "mesg", "fail")}
+
+
+@functools.lru_cache(maxsize=1)
+def panel_sign() -> str:
+    """Of this version's page: a page left open from before an update of the server is loaded again."""
+    return hashlib.sha256("".join((DASHBOARD, PANEL_MACROS, PANEL_USERS, PANEL_SUM, PANEL_SETTINGS, PANEL_ROWS, PANEL_KEYS,
+                                   PANEL_NOTICES, PANEL_CHAT, PANEL_SUPPORT, PANEL_FAILURES, PANEL_SCRIPT, PANEL_LINK)
+                                  ).encode("utf-8")).hexdigest()[:12]
+
+
+def _unread_in(data: dict) -> int:
+    items = data.get("items")
+    return sum(1 for item in items if not item.get("read")) if isinstance(items, list) else 0
+
+
+def _phones_text(n: int) -> str:
+    return ("غير مربوط", "جهاز مربوط", "جهازان")[n] if n < 3 else f"{n} {'أجهزة' if n <= 10 else 'جهازًا'}"
+
+
+class Panel:
+    """What the page shows at this moment, each part of it read and made only when a piece needs it."""
+
+    def __init__(self):
+        self.now = int(time.time())
+
+    # -- what it is made from
+    @functools.cached_property
+    def codes(self) -> list:
+        with LOCK:
+            return load_codes()
+
+    @functools.cached_property
+    def usage(self) -> dict:
+        return load_usage()
+
+    @functools.cached_property
+    def acts(self) -> dict:
+        return load_acts()
+
+    @functools.cached_property
+    def activity(self) -> dict:
+        return load_activity()
+
+    @functools.cached_property
+    def comment_price(self) -> float:
+        return _comment_price_then()
+
+    @functools.cached_property
+    def keys(self) -> dict:
+        return load_keys()
+
+    @functools.cached_property
+    def nokey(self) -> bool:
+        """The chosen writer has no key: no comment is written."""
+        return not (gemini_ready(self.keys) if self.keys["engine"] == "gemini" else self.keys["claude_sealed"])
+
+    def row(self, code: dict) -> dict:
+        """A user as the page shows it (no password hash, no phones' ids, no ledger go into the page)."""
+        code_id = code.get("id")
+        row = {key: value for key, value in code.items() if key not in ("ledger", "account", "devices", "hw")}
+        acts = acts_of(code_id, self.acts)
+        # (its last execution as its app reports it, a task started or a service charged here, or its sign-in)
+        acted = max(int(self.activity.get(code_id) or 0), int(acts["changed"] or 0), int(code.get("last_seen") or 0))
+        phones = len(devices_of(code))
+        row.update(usage=usage_of(code_id, self.usage, self.comment_price), acts=acts, pay=pay_of(code), balance=balance_of(code),
+                   free=free_of(code), own=custom_prices_of(code), account_user=str((code.get("account") or {}).get("user") or ""),
+                   acts_text=seen_text({"last_seen": acts["changed"]}) if acts["changed"] else "",
+                   device_count=phones, devices_text=_phones_text(phones),
+                   active_at=max(acted, int(code.get("created") or 0)), active_text=seen_text({"last_seen": acted}))
+        row["idle"] = self.now - row["active_at"] > IDLE_AFTER
+        return row
+
+    @functools.cached_property
+    def rows(self) -> list:
+        return [self.row(code) for code in self.codes]
+
+    @functools.cached_property
+    def stats(self) -> dict:
+        rows = self.rows
+        prepaid = [r for r in rows if r["pay"] == PAY_PREPAID]
+        later = [r for r in rows if r["pay"] != PAY_PREPAID]
+        since_start = lifetime_totals(self.usage)
+        income = income_slots()                      # («دخل اليوم»: from this server's midnight; the page redoes it
+        midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))   # from the owner's own)
+        return {
+            "users": len(rows), "active": sum(1 for r in rows if r.get("active")),
+            "bound": sum(r["device_count"] for r in rows), "idle": sum(1 for r in rows if r["idle"]),
+            "comments": sum(r["usage"]["total"] for r in rows), "cost": round(sum(r["usage"]["cost"] for r in rows), 2),
+            "repost": sum(r["acts"]["repost"] for r in rows), "like": sum(r["acts"]["like"] for r in rows),
+            "bookmark": sum(r["acts"]["bookmark"] for r in rows),
+            "all_comments": since_start["comments"], "all_cost": since_start["cost"],
+            "income_today": round(sum(v for k, v in income.items() if k * INCOME_SLOT >= midnight), 2),
+            "income_slots": json.dumps({str(k): v for k, v in income.items()}, separators=(",", ":")),
+            # «مسبق»: what their balances hold now (and what the ones below zero owe); «آجل»: what they owe, their cost
+            # since it was last cleared («تصفير التكلفة», when the owner collects it).
+            "balance": round(sum(r["balance"] for r in prepaid if r["balance"] > 0), 4),
+            "debt": round(sum(r["balance"] for r in prepaid if r["balance"] < 0), 4), "prepaid_n": len(prepaid),
+            "later_debt": round(sum(r["usage"]["cost"] for r in later), 4),
+            "later_n": sum(1 for r in later if r["usage"]["cost"] > 0)}
+
+    @functools.cached_property
+    def script(self) -> dict:
+        """The three versions of the script on the server, and whether the uploaded one waits to be published."""
+        live, staged, pilot = load_script_meta(SCRIPT_META), load_script_meta(STAGED_META), pilot_meta()
+        sign = lambda meta: (meta.get("sha256"), meta.get("content_sha256"))
+        return {"live": live, "staged": staged, "pilot": pilot,
+                "waits": bool(staged.get("version")) and all(sign(staged) != sign(meta) for meta in (live, pilot))}
+
+    # -- what the top bar shows, sent with every answer
+    def top(self) -> dict:
+        with CHAT_LOCK:
+            chat_on = bool(_chat()["on"])
+        return {"v": panel_sign(), "prices": load_prices(),
+                "counts": {"support": known_of(SUPPORT_PATH, _unread_in), "failures": known_of(FAILURES_PATH, _unread_in)},
+                "dots": {"keys": self.nokey, "chat": not chat_on, "script": self.script["waits"], "link": not SECRETS.get("last_backup")}}
+
+    # -- the pieces
+    def piece(self, name: str):
+        """A piece by its name (None: there is no such thing, or it is gone)."""
+        kind, _, of = name.partition(":")
+        if kind == "u":
+            code = next((code for code in self.codes if code.get("id") == of), None)
+            return self._card(self.row(code)) if code else None
+        if kind in ("m", "f"):
+            found = (support_rows if kind == "m" else failure_rows)(self.codes, _whole(of) or -1)
+            return panel_tools()["mesg" if kind == "m" else "fail"](found[0]) if found else None
+        if kind == "new":
+            code = next((code for code in self.codes if code.get("id") == g.get("new_code")), None)
+            return dict(self._card(self.row(code)), id=code["id"], code=code["code"], name=code.get("label") or "") if code else None
+        if kind == "bodies":
+            body = panel_tools()["ubody"]
+            return {row["id"]: body(row) for row in self.rows}
+        if kind == "chat":
+            return self._show(PANEL_CHAT, chat=chat_panel(self.codes, of == "all"))
+        make = getattr(self, f"_{kind}", None) if kind in TABS + ("sum", "rows", "settings") else None
+        return make() if make else None
+
+    def pieces(self, names) -> dict:
+        """The pieces asked for. One that cannot be made is left out (the log says why), and the others still come."""
+        made = {}
+        for name in names:
+            try:
+                made[name] = self.piece(name)
+            except Exception:
+                app.logger.exception("the panel's %s", name)
+        return made
+
+    def _show(self, source: str, **context) -> str:
+        return render_page(source, admin=ADMIN, **panel_tools(), **context)
+
+    def _card(self, row: dict) -> dict:
+        tools = panel_tools()
+        return {"head": tools["uhead"](row), "body": tools["ubody"](row), "idle": row["idle"]}
+
+    def _users(self) -> str:
+        return self._show(PANEL_USERS, codes=self.codes, nokey=self.nokey, grp=groups_panel() if self.codes else {},
+                          sum=self._sum(), rows=self._rows())
+
+    def _sum(self) -> str:
+        return self._show(PANEL_SUM, stats=self.stats) if self.codes else ""
+
+    def _rows(self) -> str:
+        return self._show(PANEL_ROWS, codes=self.rows, stats=self.stats)
+
+    def _settings(self) -> str:
+        binance = load_binance()
+        return self._show(PANEL_SETTINGS, prices=load_prices(), welcome=load_welcome(), pace=load_pace(), prompt=load_prompt(),
+                          one_device=one_device(), stats={"bound": sum(len(devices_of(code)) for code in self.codes)},
+                          pay=dict(public_payment(), has_key=bool(binance["key"]), blocked=binance_blocked(binance)))
+
+    def _keys(self) -> str:
+        keys = self.keys
+        return self._show(
+            PANEL_KEYS, engine=keys["engine"], nokey=self.nokey, gemini_set=gemini_ready(keys), claude_set=bool(keys["claude_sealed"]),
+            gemini_model=keys["gemini_model"], claude_model=keys["claude_model"], gemini_default=GEMINI_DEFAULT_MODEL,
+            claude_default=CLAUDE_DEFAULT_MODEL, gemini_provider=keys["gemini_provider"], google_set=bool(keys["gemini_sealed"]),
+            openrouter_set=bool(keys["openrouter_sealed"]), openrouter_model=keys["openrouter_model"],
+            openrouter_default=OPENROUTER_DEFAULT_MODEL)
+
+    def _notices(self) -> str:
+        return self._show(PANEL_NOTICES, codes=self.codes, notices=notice_rows(self.codes), notice_kinds=NOTICE_KINDS)
+
+    def _support(self) -> str:
+        items = load_support()["items"]
+        return self._show(PANEL_SUPPORT, messages=support_rows(self.codes), messages_total=len(items),
+                          unread=sum(1 for item in items if not item.get("read")))
+
+    def _failures(self) -> str:
+        items = load_failures()["items"]
+        return self._show(PANEL_FAILURES, failures=failure_rows(self.codes), failures_total=len(items),
+                          failures_new=sum(1 for item in items if not item.get("read")))
+
+    def _script(self) -> str:
+        live, staged, pilot = self.script["live"], self.script["staged"], self.script["pilot"]
+        pilot_ids = set(pilot.get("codes") or [])
+        when = lambda meta: seen_text({"last_seen": int(meta.get("published_at") or 0)}) if meta.get("published_at") else ""
+        return self._show(
+            PANEL_SCRIPT, codes=self.codes, srv=server_info(), app_slots=app_panel(self.codes), app_dl_link=app_download_link(),
+            app_package=APP_PACKAGE, script_live=live, script_staged=staged, script_pilot=pilot, script_pilot_ids=pilot_ids,
+            script_next=next_version(highest_published_version()), script_floor=highest_published_version(),
+            script_pilot_names=[code.get("label") or code.get("code") or "" for code in self.codes if code.get("id") in pilot_ids],
+            script_pilot_when=when(pilot), script_live_when=when(live), script_can_publish=self.script["waits"])
+
+    def _link(self) -> str:
+        move, last_backup = load_move(), int(SECRETS.get("last_backup") or 0)
+        size, apk = backup_about()
+        return self._show(
+            PANEL_LINK, app_link=app_link(), owner_link=owner_app_link(request.host), relay=MOVE_RELAY.split("//")[-1],
+            in_owner_app=OWNER_APP_MARK in (request.headers.get("User-Agent") or ""),
+            move_code=move_code(SECRETS.get("move_public", "")), move_public=SECRETS.get("move_public", ""),
+            move_when=seen_text({"last_seen": int(move.get("at") or 0)}) if move.get("at") else "",
+            move_active=bool(move.get("record")) and int(time.time()) < int(move.get("until") or 0),
+            move_moved_here=(move.get("link") or "").split("#")[0].split("/")[-1] == SECRETS["api_secret"],
+            backup_when=seen_text({"last_seen": last_backup}) if last_backup else "",
+            backup_size=size_text(size), apk_size=size_text(apk) if apk else "")
+
+
+def prepare_pages() -> None:
+    """The panel's templates made ready as the server starts, so the first page after it does not wait for them."""
+    panel_tools()
+    for source in (DASHBOARD, PANEL_USERS, PANEL_SUM, PANEL_ROWS, PANEL_SETTINGS, PANEL_KEYS, PANEL_NOTICES, PANEL_CHAT, PANEL_SUPPORT,
+                   PANEL_FAILURES, PANEL_SCRIPT, PANEL_LINK, LOGIN_PAGE):
+        if source not in _pages:
+            _pages[source] = app.jinja_env.from_string(source)
+
+
 @app.get(f"/{ADMIN}")
 def dashboard():
     if not logged_in():
-        return render_template_string(LOGIN_PAGE, admin=ADMIN, error="")
-    keys = load_keys()
-    with LOCK:
-        codes = load_codes()
-    acts_data = load_acts()
-    usage_data = load_usage()
-    cprice = _comment_price_then()
-    rows = [dict(c, last_seen_text=seen_text(c), usage=usage_of(c["id"], usage_data, cprice), acts=acts_of(c["id"], acts_data))
-            for c in codes]
-    activity, now = load_activity(), int(time.time())
-    for r in rows:
-        r["pay"] = pay_of(r)
-        r["balance"] = balance_of(r)
-        r["free"] = free_of(r)
-        r["own"] = custom_prices_of(r)
-        r["account_user"] = str((r.get("account") or {}).get("user") or "")
-        r.pop("ledger", None)                        # («سجل الرصيد» loads when opened on the card)
-        r.pop("account", None)                       # (no password hash goes into the page)
-        r["acts_text"] = seen_text({"last_seen": r["acts"]["changed"]}) if r["acts"]["changed"] else ""
-        n = len(devices_of(r))
-        r["device_count"] = n
-        r["devices_text"] = ("غير مربوط", "جهاز مربوط", "جهازان")[n] if n < 3 else f"{n} {'أجهزة' if n <= 10 else 'جهازًا'}"
-        r.pop("devices", None)                       # (the phones' ids stay out of the page)
-        r.pop("hw", None)
-        # (its last execution as its app reports it, a task started or a service charged here, or its sign-in)
-        acted = max(int(activity.get(r["id"]) or 0), int(r["acts"]["changed"] or 0), int(r.get("last_seen") or 0))
-        r["active_at"] = max(acted, int(r.get("created") or 0))
-        r["active_text"] = seen_text({"last_seen": acted})
-        r["idle"] = now - r["active_at"] > IDLE_AFTER
-    prepaid = [r for r in rows if r["pay"] == PAY_PREPAID]
-    later = [r for r in rows if r["pay"] != PAY_PREPAID]
-    stats = {"users": len(rows), "active": sum(1 for r in rows if r.get("active")),
-             "bound": sum(r["device_count"] for r in rows),
-             "comments": sum(r["usage"]["total"] for r in rows),
-             "cost": round(sum(r["usage"]["cost"] for r in rows), 2),
-             "repost": sum(r["acts"]["repost"] for r in rows), "like": sum(r["acts"]["like"] for r in rows),
-             "bookmark": sum(r["acts"]["bookmark"] for r in rows)}
-    since_start = lifetime_totals(usage_data)
-    stats["all_comments"], stats["all_cost"] = since_start["comments"], since_start["cost"]
-    income = income_slots()                          # («دخل اليوم»: from this server's midnight; the page redoes it
-    midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))   # from the owner's own)
-    stats["income_today"] = round(sum(v for k, v in income.items() if k * INCOME_SLOT >= midnight), 2)
-    stats["income_slots"] = json.dumps({str(k): v for k, v in income.items()}, separators=(",", ":"))
-    # «مسبق»: what their balances hold now (and what the ones below zero owe); «آجل»: what they owe, their cost
-    # since it was last cleared («تصفير التكلفة», when the owner collects it).
-    stats["balance"] = round(sum(r["balance"] for r in prepaid if r["balance"] > 0), 4)
-    stats["debt"] = round(sum(r["balance"] for r in prepaid if r["balance"] < 0), 4)
-    stats["prepaid_n"] = len(prepaid)
-    stats["later_debt"] = round(sum(r["usage"]["cost"] for r in later), 4)
-    stats["later_n"] = sum(1 for r in later if r["usage"]["cost"] > 0)
-    stats["idle"] = sum(1 for r in rows if r["idle"])
-    notices = notice_rows(codes)
-    messages = support_rows(codes)
-    move = load_move()
-    last_backup = int(SECRETS.get("last_backup") or 0)
-    script_live = load_script_meta(SCRIPT_META)
-    script_staged = load_script_meta(STAGED_META)
-    script_pilot = pilot_meta()
-    pilot_ids = set(script_pilot.get("codes") or [])
-    script_pilot_names = [row.get("label") or row.get("code") or "" for row in rows if row.get("id") in pilot_ids]
-    failures = failure_rows(codes)
-    all_failures = load_failures()["items"]
-    all_messages = load_support()["items"]
-    return render_template_string(
-        DASHBOARD, admin=ADMIN, app_link=app_link(), codes=rows, stats=stats,
-        chat=chat_panel(codes), grp=groups_panel(),
-        notices=notices, notice_kinds=NOTICE_KINDS, messages=messages,
-        unread=sum(1 for m in all_messages if not m.get("read")), messages_total=len(all_messages),
-        failures=failures, failures_new=sum(1 for f in all_failures if not f.get("read")), failures_total=len(all_failures),
-        flash=session.pop("flash", None), move_code=move_code(SECRETS.get("move_public", "")),
-        move_public=SECRETS.get("move_public", ""),
-        move_link=move.get("link") or "", move_when=seen_text({"last_seen": int(move.get("at") or 0)}) if move.get("at") else "",
-        move_active=bool(move.get("record")) and int(time.time()) < int(move.get("until") or 0),
-        move_moved_here=(move.get("link") or "").split("#")[0].split("/")[-1] == SECRETS["api_secret"],
-        backup_when=seen_text({"last_seen": last_backup}) if last_backup else "",
-        owner_link=owner_app_link(request.host), in_owner_app=OWNER_APP_MARK in (request.headers.get("User-Agent") or ""),
-        this_host=request.host, relay=MOVE_RELAY.split("//")[-1],
-        prices=load_prices(), svc=SERVICE_NAMES, srv=server_info(), welcome=load_welcome(), pace=load_pace(), prompt=load_prompt(), one_device=one_device(),
-        pay=dict(public_payment(), has_key=bool(load_binance()["key"]), blocked=binance_blocked(load_binance())),
-        app_slots=app_panel(codes), app_dl_link=app_download_link(), app_package=APP_PACKAGE,
-        script_live=script_live, script_staged=script_staged, script_next=next_version(highest_published_version()),
-        script_floor=highest_published_version(), script_pilot=script_pilot, script_pilot_ids=pilot_ids,
-        script_pilot_names=script_pilot_names,
-        script_pilot_when=seen_text({"last_seen": int(script_pilot.get("published_at") or 0)}) if script_pilot.get("published_at") else "",
-        script_live_when=seen_text({"last_seen": int(script_live.get("published_at") or 0)}) if script_live.get("published_at") else "",
-        script_can_publish=bool(script_staged.get("version")) and all(
-            (script_staged.get("sha256"), script_staged.get("content_sha256")) != (meta.get("sha256"), meta.get("content_sha256"))
-            for meta in (script_live, script_pilot)),
-        engine=keys["engine"], gemini_set=gemini_ready(keys), claude_set=bool(keys["claude_sealed"]),
-        gemini_model=keys["gemini_model"], claude_model=keys["claude_model"],
-        gemini_default=GEMINI_DEFAULT_MODEL, claude_default=CLAUDE_DEFAULT_MODEL,
-        gemini_provider=keys["gemini_provider"], google_set=bool(keys["gemini_sealed"]),
-        openrouter_set=bool(keys["openrouter_sealed"]), openrouter_model=keys["openrouter_model"],
-        openrouter_default=OPENROUTER_DEFAULT_MODEL)
+        return render_page(LOGIN_PAGE, admin=ADMIN, error="")
+    panel = Panel()
+    tab = request.cookies.get("pt") or ""            # (the section it was left on: the page says so here)
+    tab = tab if tab in TABS else TABS[0]
+    return render_page(DASHBOARD, admin=ADMIN, **panel_tools(), svc=SERVICE_NAMES, tabs=TABS, this_host=request.host,
+                       top=dict(panel.top(), tab=tab), section=panel.pieces([tab]).get(tab) or "", flash=session.pop("flash", None))
+
+
+@app.get(f"/{ADMIN}/parts")
+def panel_parts():
+    """The pieces the page asks for by themselves. (Without any: it only opens a connection, ahead of a change.)"""
+    if not logged_in():
+        return jsonify(ok=False, login=True), 401
+    names = list(filter(None, dict.fromkeys((request.args.get("want") or "").split(","))))[:40]
+    if not names:
+        return jsonify(ok=True)
+    panel = Panel()
+    return Response(panel_json({"ok": True, "top": panel.top(), "pieces": panel.pieces(names)}), mimetype="application/json",
+                    headers={"Cache-Control": "no-store"})
+
+
+# The page's script sends each change with a number of its own (X-Once), and sends it again with the same number when the
+# answer did not arrive: the change is done once, and the second time gets the first one's answer.
+ONCE_SECONDS = 180
+_once: dict[str, dict] = {}
+_once_lock = threading.Lock()
+
+
+@app.before_request
+def do_once():
+    number = request.headers.get("X-Once") or ""
+    if request.method != "POST" or not panel_asks() or not re.fullmatch(r"[0-9a-z]{8,40}", number) or not logged_in():
+        return None
+    with _once_lock:
+        now = time.monotonic()
+        for old in [key for key, held in _once.items() if now - held["at"] > ONCE_SECONDS and held["done"].is_set()]:
+            del _once[old]
+        held = _once.get(number)
+        if held is None:
+            _once[number] = g.once = {"at": now, "done": threading.Event(), "answer": None}
+            return None
+    held["done"].wait(20)
+    if held["answer"] is None:
+        return Response("", 503)
+    g.answered = True
+    return Response(held["answer"][1], held["answer"][0], mimetype="application/json")
+
+
+@app.after_request
+def answer_panel(response):
+    """To the page's script, a change answers with what to say, the top bar's numbers and the pieces it asked for
+    (X-Want), instead of sending it to load the whole page again. A plain form still goes back to the page."""
+    if request.method != "POST" or not panel_asks() or g.get("answered"):
+        return response
+    if response.status_code in (301, 302, 303, 307, 308) or response.status_code >= 400:
+        if not logged_in():
+            answer, status = {"ok": False, "login": True}, 401
+        elif response.status_code >= 400:
+            answer, status = {"ok": False, "say": {"kind": "bad", "text": f"لم يتم: خطأ في الخادم ({response.status_code})."}}, 200
+        else:
+            say = session.pop("flash", None)
+            answer, status = {"ok": not say or say.get("kind") != "bad", "say": say}, 200
+            try:
+                panel, names = Panel(), list(filter(None, dict.fromkeys((request.headers.get("X-Want") or "").split(",")[:40])))
+                answer.update(top=panel.top(), pieces=panel.pieces(names), reload=False)
+                answer["reload"] = len(answer["pieces"]) < len(names)
+            except Exception:
+                app.logger.exception("the panel's pieces")
+                answer["reload"] = True              # (what was asked is done: the page shows it by loading again)
+        response.headers.pop("Location", None)
+        response.status_code = status
+        response.mimetype = "application/json"
+        response.set_data(panel_json(answer))
+    held = g.get("once")
+    if held is not None and not response.direct_passthrough:
+        held["answer"] = (response.status_code, response.get_data())
+        held["done"].set()
+    return response
+
+
+@app.teardown_request
+def done_once(_error=None):
+    held = g.pop("once", None)
+    if held is not None:
+        held["done"].set()
 
 
 @app.post(f"/{ADMIN}/login")
@@ -5417,7 +6191,7 @@ def login():
             response.set_cookie(OWNER_COOKIE, owner_token(), max_age=OWNER_DAYS * 86400, secure=True, httponly=True,
                                 samesite="Strict", path=f"/{ADMIN}")
         return response
-    return render_template_string(LOGIN_PAGE, admin=ADMIN, error="كلمة المرور غير صحيحة.")
+    return render_page(LOGIN_PAGE, admin=ADMIN, error="كلمة المرور غير صحيحة.")
 
 
 def remember_move_public(password: str) -> str:
@@ -5473,21 +6247,88 @@ def move_apps_here():
     return redirect(f"/{ADMIN}")
 
 
+_backup_lock = threading.Lock()             # (one backup made, or one opened, at a time)
+
+
+def disk_trouble(exc: OSError) -> str:
+    """Why a file could not be written, for the owner."""
+    return "لا توجد مساحة كافية على قرص الخادم" if exc.errno == errno.ENOSPC else str(exc.strerror or exc)
+
+
+def backup_sweep(keep: int) -> None:
+    """The backups made before go: older than BACKUP_OUT_HOURS, or more than the newest keep."""
+    files = sorted(BACKUP_OUT.glob("*.ggbak"), key=lambda path: -path.stat().st_mtime) if BACKUP_OUT.is_dir() else []
+    for index, path in enumerate(files):
+        if index >= keep or time.time() - path.stat().st_mtime > BACKUP_OUT_HOURS * 3600:
+            path.unlink(missing_ok=True)
+
+
+def backup_file_name(path: Path, part: int = 1, parts: int = 1) -> str:
+    when = time.strftime("%Y%m%d-%H%M", time.localtime(path.stat().st_mtime))
+    return f"control-backup-{when}" + (f"-{part}of{parts}" if parts > 1 else "") + ".ggbak"
+
+
 @app.post(f"/{ADMIN}/backup")
 def backup_download():
+    """A backup, made in a file: the page then asks for it by its link (see backup_file); a plain form gets it here."""
     if not logged_in():
         return redirect(f"/{ADMIN}")
     password = request.form.get("password") or ""
     if not password_ok(password):
         flash("bad", "كلمة المرور غير صحيحة. لم تُنزَّل النسخة.")
+        return redirect(f"/{ADMIN}#link")
+    apk = request.form.get("apk") == "1" or not request.form.get("apk_asked")
+    token = secrets.token_hex(12)
+    path = BACKUP_OUT / f"{token}.ggbak"
+    try:
+        with _backup_lock:
+            BACKUP_OUT.mkdir(parents=True, exist_ok=True, mode=0o700)
+            backup_sweep(1)
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+                backup_pack(password, out, apk)
+    except OSError as exc:
+        path.unlink(missing_ok=True)
+        flash("bad", f"تعذّر تجهيز النسخة: {disk_trouble(exc)}.")
+        return redirect(f"/{ADMIN}#link")
+    timer = threading.Timer(BACKUP_OUT_HOURS * 3600 + 60, backup_sweep, (1,))
+    timer.daemon = True
+    timer.start()
+    with LOCK:
+        data = read_private_json(SECRETS_PATH) or {}
+        data["last_backup"] = int(time.time())
+        write_private_json(SECRETS_PATH, data)
+        SECRETS["last_backup"] = data["last_backup"]
+    if panel_asks():
+        size = path.stat().st_size
+        parts = max(1, -(-size // BACKUP_PART))
+        return jsonify(ok=True, url=f"/{ADMIN}/backup/{token}", size=size_text(size),
+                       names=[backup_file_name(path, part, parts) for part in range(1, parts + 1)])
+    response = send_file(path, mimetype="application/octet-stream", as_attachment=True, download_name=backup_file_name(path))
+    response.call_on_close(lambda: path.unlink(missing_ok=True))
+    return response
+
+
+@app.get(f"/{ADMIN}/backup/<token>")
+def backup_file(token):
+    """A backup just made: the whole file, or (?part=, for «تطبيق المالك») one part of a big one."""
+    if not logged_in():
         return redirect(f"/{ADMIN}")
-    blob = backup_pack(password)
-    data = read_private_json(SECRETS_PATH) or {}
-    data["last_backup"] = int(time.time())
-    write_private_json(SECRETS_PATH, data)
-    SECRETS["last_backup"] = data["last_backup"]
-    name = "control-backup-" + time.strftime("%Y%m%d-%H%M") + ".ggbak"
-    return send_file(io.BytesIO(blob), mimetype="application/octet-stream", as_attachment=True, download_name=name)
+    path = BACKUP_OUT / f"{token}.ggbak"
+    if not re.fullmatch(r"[0-9a-f]{24}", token) or not path.is_file():
+        flash("bad", "انتهت مهلة تنزيل هذه النسخة. نزّل نسخة جديدة.")
+        return redirect(f"/{ADMIN}#link")
+    if not request.args.get("part"):
+        return send_file(path, mimetype="application/octet-stream", as_attachment=True, download_name=backup_file_name(path))
+    parts = max(1, -(-path.stat().st_size // BACKUP_PART))
+    part = _whole(request.args.get("part"))
+    if not 1 <= part <= parts:
+        return api_err("لا يوجد هذا الجزء.", 404)
+    with open(path, "rb") as source:
+        source.seek((part - 1) * BACKUP_PART)
+        data = source.read(BACKUP_PART)
+    if parts > 1:
+        data = BACKUP_MAGIC_PART + bytes.fromhex(token)[:8] + part.to_bytes(2, "big") + parts.to_bytes(2, "big") + data
+    return Response(data, mimetype="application/octet-stream", headers={"Cache-Control": "no-store"})
 
 
 RESTORED_PAGE = r"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
@@ -5506,80 +6347,50 @@ a{color:#0f6b66;font-weight:600}</style></head><body><div class="box">
 
 @app.post(f"/{ADMIN}/restore")
 def backup_restore():
-    """A backup in place of this server's data; the server then starts again with it."""
+    """A backup in place of this server's data: opened and checked beside it here, then put in its place as the server
+    starts again (restore_put), before anything reads or writes there."""
     if not logged_in():
         return redirect(f"/{ADMIN}")
     password = request.form.get("password") or ""
-    upload = request.files.get("file")
+    uploads = [upload for upload in request.files.getlist("file") if upload and upload.filename]
     if request.form.get("confirm") != "1":
         flash("bad", "أكّد الاستعادة أولًا. لم يتغيّر شيء.")
-        return redirect(f"/{ADMIN}")
-    if not upload:
+        return redirect(f"/{ADMIN}#link")
+    if not uploads:
         flash("bad", "اختر ملف النسخة الاحتياطية.")
-        return redirect(f"/{ADMIN}")
-    blob = upload.read(BACKUP_MAX + 1)
-    if len(blob) > BACKUP_MAX:
-        flash("bad", "ملف النسخة أكبر من 512MB، فلا يُستعاد من اللوحة. لم يتغيّر شيء.")
-        return redirect(f"/{ADMIN}")
+        return redirect(f"/{ADMIN}#link")
+    if not _backup_lock.acquire(blocking=False):
+        flash("bad", "نسخة أخرى تُجهَّز أو تُستعاد الآن. انتظر قليلًا.")
+        return redirect(f"/{ADMIN}#link")
+    why = ""
     try:
-        restored = backup_unpack(blob, password)
+        shutil.rmtree(RESTORE_READY, ignore_errors=True)
+        (RESTORE_READY / "data").mkdir(parents=True, mode=0o700)
+        os.chmod(RESTORE_READY, 0o700)
+        about = backup_unpack(BackupParts([upload.stream for upload in uploads]), password, RESTORE_READY / "data")
+        old = read_private_json(RESTORE_READY / "data" / "secrets.json") or {}
+        if not old.get("admin_path"):
+            raise ValueError("النسخة ناقصة: لا تحمل أسرار الخادم.")
+        write_private_json(RESTORE_READY / "order.json", {
+            "keep": "before-restore-" + time.strftime("%Y%m%d-%H%M%S"), "whole": about["whole"], "folders": about["folders"]})
     except ValueError as exc:
-        flash("bad", str(exc))
-        return redirect(f"/{ADMIN}")
+        why = str(exc) if re.search("[\u0621-\u064a]", str(exc)) else "تعذّر فتح النسخة: الملف تالف."
+    except OSError as exc:
+        why = f"تعذّرت الاستعادة: {disk_trouble(exc)}."
     except Exception:
-        flash("bad", "تعذّر فتح النسخة: الملف تالف.")
-        return redirect(f"/{ADMIN}")
-    keep = DATA_DIR / ("before-restore-" + time.strftime("%Y%m%d-%H%M%S"))
-    keep.mkdir(parents=True, exist_ok=True)
-    with LOCK:
-        for name in BACKUP_FILES:
-            current = DATA_DIR / name
-            if current.is_file():
-                shutil.copy2(current, keep / name)
-        with _ledger_lock:                          # («سجل الرصيد»: the backup's, in place of this server's)
-            if LEDGER_DIR.is_dir():
-                shutil.move(str(LEDGER_DIR), str(keep / "ledger"))
-            _ledger_state.clear()
-        analytics_freeze()                          # («التحليلات»: the backup's; nothing more written from memory)
-        if ANALYTICS_DIR.is_dir():
-            shutil.move(str(ANALYTICS_DIR), str(keep / "analytics"))
-        for name, content in restored["files"].items():
-            if BACKUP_LEDGER.fullmatch(name):
-                LEDGER_DIR.mkdir(parents=True, exist_ok=True)
-                os.chmod(LEDGER_DIR, 0o700)
-                target, content = LEDGER_DIR / name[len("ledger/"):-len(".gz")], gzip.decompress(content)
-            elif BACKUP_LEDGER_OLD.fullmatch(name):    # (an archived part: as it is, compressed)
-                target = LEDGER_DIR / name[len("ledger/"):]
-                for place in (LEDGER_DIR, LEDGER_OLD_DIR, target.parent):
-                    place.mkdir(parents=True, exist_ok=True)
-                    os.chmod(place, 0o700)
-            elif BACKUP_ANALYTICS.fullmatch(name):     # («التحليلات»: each month's file, as it is)
-                target = DATA_DIR / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                os.chmod(target.parent, 0o700)
-            else:
-                target = DATA_DIR / name
-            temporary = target.with_name(target.name + ".restore")
-            temporary.write_bytes(content)
-            os.chmod(temporary, 0o600)
-            os.replace(temporary, target)
-    old = json.loads(restored["files"]["secrets.json"].decode("utf-8"))
+        why = "تعذّر فتح النسخة: الملف تالف."
+    finally:
+        if why:
+            shutil.rmtree(RESTORE_READY, ignore_errors=True)
+        _backup_lock.release()
+    if why:
+        flash("bad", why + " لم يتغيّر شيء.")
+        return redirect(f"/{ADMIN}#link")
     port = "" if LISTEN_PORT == 443 else f":{LISTEN_PORT}"
-    link = f"https://{request.host.split(':')[0] if not request.host.startswith('[') else request.host.split(']')[0] + ']'}{port}/{old.get('admin_path', '')}"
-
-    def again() -> None:
-        time.sleep(1.5)
-        print("استُعيدت نسخة احتياطية: يُعاد تشغيل خادم التحكّم…", flush=True)
-        # (the listening socket is left inheritable by the web server: closed now, so the new start can bind it)
-        for fd in range(3, 4096):
-            try:
-                os.set_inheritable(fd, False)
-            except OSError:
-                pass
-        os.execv(sys.executable, [sys.executable] + sys.argv)
-    threading.Thread(target=again, daemon=True).start()
+    link = f"https://{request.host.split(':')[0] if not request.host.startswith('[') else request.host.split(']')[0] + ']'}{port}/{old['admin_path']}"
     session.clear()
-    return render_template_string(RESTORED_PAGE, link=link)
+    restart_server_soon("استعادة نسخة احتياطية: يُعاد تشغيل خادم التحكّم…")
+    return render_page(RESTORED_PAGE, link=link)
 
 
 # ----------------------------------------------------------------------------- «تحديث لوحة التحكم»
@@ -5638,9 +6449,9 @@ def server_try(text: str, password: str) -> str:
     (work / "data").mkdir(parents=True)
     candidate = work / SERVER_FILE.name
     candidate.write_text(text, encoding="utf-8")
-    for name in BACKUP_FILES:
-        if (DATA_DIR / name).is_file():
-            shutil.copy2(DATA_DIR / name, work / "data" / name)
+    for path in [*DATA_DIR.glob("*.json"), CERT_PATH, CERT_KEY_PATH]:
+        if path.is_file() and path not in (BINANCE_PATH, TOPUPS_PATH):       # (its trial has nothing to do with payments)
+            shutil.copy2(path, work / "data" / path.name)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -5675,7 +6486,11 @@ def server_try(text: str, password: str) -> str:
             page = opener.open(f"{base}/{ADMIN}", timeout=30).read().decode("utf-8", "replace")
             answer = json.loads(opener.open(urllib.request.Request(f"{base}/{API}/check", data=b'{"token":""}',
                                                                    headers={"Content-Type": "application/json"}), timeout=20).read())
-            if 'id="p-users"' not in page:
+            missing = set(re.findall(r' data-b="([a-z]+)"', page))
+            if missing:                                    # (its sections come by themselves: each of them must)
+                made = json.loads(opener.open(f"{base}/{ADMIN}/parts?want=" + ",".join(sorted(missing)), timeout=30).read())
+                missing = {name for name in missing if (made.get("pieces") or {}).get(name) is None}
+            if 'id="p-users"' not in page or missing:
                 why = "فتحت لوحته، لكن صفحتها لم تكتمل."
             elif answer.get("ok") is not True:
                 why = "لم يُجب التطبيقات كما يجب."
@@ -5780,7 +6595,7 @@ def server_update():
         _server_update_lock.release()
     new = server_version(SERVER_FILE).get("sha", "")
     restart_server_soon(f"حُدِّثت لوحة التحكم ({old} ← {new}): يُعاد تشغيل الخادم…")
-    return render_template_string(SERVER_UPDATED_PAGE, title="تم التحديث", sha=new, back=f"/{ADMIN}#script",
+    return render_page(SERVER_UPDATED_PAGE, title="تم التحديث", sha=new, back=f"/{ADMIN}#script",
                                   text="جُرّب الملف الجديد ونجح، ووُضع مكان القديم (محفوظًا كإصدار سابق)، ويُعاد تشغيل الخادم الآن.")
 
 
@@ -5806,7 +6621,7 @@ def server_rollback():
             return redirect(f"/{ADMIN}#script")
     new = server_version(SERVER_FILE).get("sha", "")
     restart_server_soon(f"رجعت لوحة التحكم للإصدار السابق ({new}): يُعاد تشغيل الخادم…")
-    return render_template_string(SERVER_UPDATED_PAGE, title="تم الرجوع للإصدار السابق", sha=new, back=f"/{ADMIN}#script",
+    return render_page(SERVER_UPDATED_PAGE, title="تم الرجوع للإصدار السابق", sha=new, back=f"/{ADMIN}#script",
                                   text="وُضع الإصدار السابق مكان الحالي (والحالي محفوظ كإصدار سابق)، ويُعاد تشغيل الخادم الآن.")
 
 
@@ -5849,9 +6664,10 @@ def code_new():
     if not logged_in():
         return redirect(f"/{ADMIN}")
     label = (request.form.get("label") or "").strip()[:40]
+    g.new_code = secrets.token_hex(8)
     with LOCK:
         codes = load_codes()
-        codes.insert(0, {"id": secrets.token_hex(8), "code": make_code(), "label": label,
+        codes.insert(0, {"id": g.new_code, "code": make_code(), "label": label,
                          "active": True, "created": int(time.time()), "last_seen": 0, "bound_device": ""})
         save_codes(codes)
     return redirect(f"/{ADMIN}")
@@ -5880,6 +6696,9 @@ def code_delete():
         save_codes([row for row in load_codes() if row.get("id") != code_id])
     ledger_forget(code_id)
     forget_activity(code_id)
+    reports = _reports_path(code_id)
+    if reports:
+        reports.unlink(missing_ok=True)
     return redirect(f"/{ADMIN}")
 
 
@@ -6321,7 +7140,7 @@ def analytics_page():
         codes = load_codes()
     users = sorted(({"id": str(row["id"]), "name": _an_name(row) or "بدون اسم"} for row in codes if row.get("id")),
                    key=lambda item: item["name"].lower())
-    return render_template_string(ANALYTICS_PAGE, admin=ADMIN, users=users)
+    return render_page(ANALYTICS_PAGE, admin=ADMIN, users=users)
 
 
 @app.get(f"/{ADMIN}/analytics/data")
@@ -6444,7 +7263,7 @@ dialog h3{font-size:16px;font-weight:600}dialog p{margin-top:6px;font-size:14px;
 {% if groups|length > 1 %}<a class="btn wide" href="/{{admin}}/groups/file/all" data-file="{{all_file}}"><svg aria-hidden="true"><use href="#i-file"/></svg>كل القروبات في ملف واحد</a>{% endif %}
 {% else %}<p class="empty"><b>لا رسائل محفوظة بعد</b>تصل مع أول تنفيذ على قروب عند مستخدم وافق على الحفظ.</p>{% endif %}
 </section>
-<p class="foot">لا تصل أسماء الأعضاء ولا حساباتهم: يظهر كل عضو برقم ثابت في قروبه، والمشرف باسم «مشرف»، وروابط التغريدات والإشارات (@) بلا اسم الحساب. ما يُحذف في القروب يُحذف نصه هنا، وكل رسالة تبقى {{keep}} يومًا ثم تُحذف وحدها. لا تدخل هذه الرسائل في النسخة الاحتياطية.</p>
+<p class="foot">لا تصل أسماء الأعضاء ولا حساباتهم: يظهر كل عضو برقم ثابت في قروبه، والمشرف باسم «مشرف»، وروابط التغريدات والإشارات (@) بلا اسم الحساب. ما يُحذف في القروب يُحذف نصه هنا، وكل رسالة تبقى {{keep}} يومًا ثم تُحذف وحدها. تدخل هذه الرسائل في النسخة الاحتياطية.</p>
 {% if groups|length > 1 %}<form method="post" action="/{{admin}}/groups/delete" data-title="حذف رسائل كل القروبات؟" data-confirm="تُحذف كل الرسائل المحفوظة من كل القروبات من هذا الخادم. ما يُقرأ بعد ذلك يُحفظ من جديد."><input type="hidden" name="id" value="all"><button class="btn ghost wide del">حذف رسائل كل القروبات</button></form>{% endif %}
 </main>
 <dialog id="cf" aria-labelledby="cft"><h3 id="cft"></h3><p id="cfm"></p><div class="da"><button type="button" class="btn ghost" id="cfno">إلغاء</button><button type="button" class="btn danger" id="cfok">حذف</button></div></dialog>
@@ -6492,7 +7311,7 @@ def groups_page():
         return redirect(f"/{ADMIN}")
     setting, day = load_groups_setting(), time.strftime("%Y-%m-%d")
     said = list(setting["said"].values())
-    return render_template_string(
+    return render_page(
         GROUPS_PAGE, admin=ADMIN, on=setting["on"], yes=said.count("yes"), no=said.count("no"), keep=GROUP_KEEP // 86400,
         groups=[{**row, "file": f"group-{row['id'][-6:]}-{day}.txt", "count": counted(row["messages"], "رسالة واحدة", "رسالتان", "رسائل", "رسالة"),
                  "from": counted(row["users"], "مستخدم واحد", "مستخدمين اثنين", "مستخدمين", "مستخدمًا")} for row in groups_rows()],
@@ -6953,7 +7772,10 @@ def set_engine():
 def notice_new():
     if not logged_in():
         return redirect(f"/{ADMIN}")
-    add_notice(request.form.get("text") or "", request.form.get("kind") or "info", request.form.get("target") or "all")
+    if not request.form.get("target"):                   # (never «everyone» when the choice did not arrive)
+        flash("bad", "لم يصل اختيار من يصله التنبيه، فلم يُرسل. اختر من يصله ثم أعد الإرسال.")
+        return redirect(f"/{ADMIN}")
+    add_notice(request.form.get("text") or "", request.form.get("kind") or "info", request.form["target"])
     return redirect(f"/{ADMIN}")
 
 
@@ -7530,6 +8352,8 @@ def app_publish():
     """The uploaded app goes to everyone, or as a trial to the chosen users; with a notice to them if asked."""
     if not logged_in():
         return redirect(f"/{ADMIN}")
+    if not told_to_whom():
+        return redirect(f"/{ADMIN}")
     some = request.form.get("target") == "some"
     chosen = chosen_codes(request.form.getlist("codes")) if some else None
     if some and not chosen:
@@ -7684,10 +8508,20 @@ def script_upload():
     return redirect(f"/{ADMIN}")
 
 
+def told_to_whom() -> bool:
+    """Whether the choice «كل المستخدمين / مستخدمون أختارهم» arrived: without it nothing is published (never «everyone»)."""
+    if request.form.get("target") in ("all", "some"):
+        return True
+    flash("bad", "لم يصل اختيار من يصله الإصدار، فلم يُنشر شيء. اختر من يصله ثم أعد النشر.")
+    return False
+
+
 @app.post(f"/{ADMIN}/script/publish")
 def script_publish():
     """Make the staged script the one the apps download: everyone's, or a trial for the chosen users."""
     if not logged_in():
+        return redirect(f"/{ADMIN}")
+    if not told_to_whom():
         return redirect(f"/{ADMIN}")
     some = request.form.get("target") == "some"
     auto = request.form.get("auto") == "1"            # («تثبيت تلقائي»: no «تحديث» button, it installs itself)
@@ -8667,6 +9501,99 @@ def root():
     return "control server", 200
 
 
+class _Body(io.RawIOBase):
+    """The body of a request: what its Content-Length says, and nothing of the request after it."""
+
+    def __init__(self, source, size: int):
+        super().__init__()
+        self.source, self.left = source, size
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, into) -> int:
+        size = min(len(into), self.left)
+        data = self.source.read1(size) if size else b""
+        into[:len(data)] = data
+        self.left = self.left - len(data) if data else 0      # (nothing came: it was cut off, and no more will)
+        return len(data)
+
+
+class ControlHandler(WSGIRequestHandler):
+    """Answers the panel's requests over connections that stay open for the next one: on a phone's network, a new
+    connection and its TLS for every tap take longer than the change itself, and Werkzeug closes each one after its
+    answer. The apps' requests, and anything unusual, are answered by Werkzeug as they always were."""
+    KEPT_SECONDS = 75                  # how long an open connection waits for the panel's next request
+
+    def handle_one_request(self) -> None:
+        try:
+            come = self.rfile.peek(1)
+        except (OSError, ValueError):
+            come = b""
+        if not come:                                     # (closed by the browser, or waited long enough)
+            self.close_connection = True
+            return
+        self.connection.settimeout(self.server.IDLE_SECONDS)
+        super().handle_one_request()
+
+    def run_wsgi(self) -> None:
+        place = self.path.split("?", 1)[0]
+        size = self.headers.get("Content-Length") or "0"
+        if (not (place == f"/{ADMIN}" or place.startswith(f"/{ADMIN}/")) or self.request_version != "HTTP/1.1"
+                or not re.fullmatch(r"[0-9]{1,12}", size) or self.headers.get("Transfer-Encoding") or self.headers.get("Expect")):
+            super().run_wsgi()
+            return
+        body = _Body(self.rfile, int(size))
+        environ = self.make_environ()
+        environ["wsgi.input"] = io.BufferedReader(body, 1 << 16)
+        keep = ("close" not in (self.headers.get("Connection") or "").lower()
+                and threading.active_count() < self.server.MAX_CONNECTIONS // 2)
+        self.close_connection = True                     # (until the whole answer has gone)
+        said: list = []
+
+        def start_response(status, headers, exc_info=None):
+            said[:] = [status, headers]
+            return None
+
+        answer = self.server.app(environ, start_response)
+        try:
+            pieces = iter(answer)
+            first = next(pieces, b"")
+            status, headers = said
+            names = {name.lower(): value for name, value in headers}
+            bare = self.command == "HEAD" or status[:3] in ("204", "304")
+            told = int(names["content-length"]) if "content-length" in names else None
+            chunked = told is None and not bare
+            head = [f"HTTP/1.1 {status}", f"Date: {self.date_time_string()}"] + [f"{name}: {value}" for name, value in headers]
+            head += ["Transfer-Encoding: chunked"] * chunked
+            head += [f"Connection: {'keep-alive' if keep else 'close'}"] + [f"Keep-Alive: timeout={self.KEPT_SECONDS}"] * keep
+            self.log_request(status[:3], "-" if told is None else told)
+            ready, sent = ("\r\n".join(head) + "\r\n\r\n").encode("latin-1"), 0
+            for piece in itertools.chain((first,), pieces):      # (the head goes with the start of the body, at once)
+                sent += len(piece)
+                if bare:
+                    piece = b""
+                elif chunked and piece:
+                    piece = b"%x\r\n%s\r\n" % (len(piece), piece)
+                whole, ready = ready + piece, b""
+                for at in range(0, len(whole), 1 << 18):
+                    self.wfile.write(whole[at:at + (1 << 18)])
+            if chunked:
+                self.wfile.write(b"0\r\n\r\n")
+            while body.left:                             # (what the page sent and was not read, before its next request)
+                body.read(1 << 16)
+            if keep and (bare or chunked or sent == told):
+                self.connection.settimeout(self.KEPT_SECONDS)
+                self.close_connection = False
+        except (ConnectionError, socket.timeout, ssl.SSLError):      # (the browser went away)
+            raise
+        except Exception:
+            print("لوحة التحكم: " + traceback.format_exc(), flush=True)
+        finally:
+            if hasattr(answer, "close"):
+                answer.close()
+
+
 class TLSServer(ThreadedWSGIServer):
     """The web server. Each connection does its TLS handshake in its own thread, with a time limit: one that never
     finishes it (a page refresh cut short, a scanner on the internet) used to stop the whole server — Flask's own
@@ -8676,7 +9603,7 @@ class TLSServer(ThreadedWSGIServer):
     MAX_CONNECTIONS = 200              # beyond this, a new connection is closed at once (a flood, not the owner)
 
     def __init__(self, host: str, port: int, wsgi_app, tls: ssl.SSLContext):
-        super().__init__(host, port, wsgi_app)          # (a plain socket: no handshake while accepting)
+        super().__init__(host, port, wsgi_app, ControlHandler)   # (a plain socket: no handshake while accepting)
         self.tls = tls
         self.ssl_context = tls                           # (so the requests are seen as https)
 
@@ -8689,6 +9616,7 @@ class TLSServer(ThreadedWSGIServer):
     def finish_request(self, request, client_address):
         try:
             request.settimeout(self.HANDSHAKE_SECONDS)
+            request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)   # (an answer's last piece does not wait)
             connection = self.tls.wrap_socket(request, server_side=True)
         except (OSError, ValueError):
             return                                       # (no handshake in time, or not TLS: dropped)
@@ -8707,8 +9635,10 @@ class TLSServer(ThreadedWSGIServer):
 def run() -> None:
     ensure_certificate()
     migrate_heavy_records()
+    reports_out_of_usage()
     threading.Thread(target=republish_moves_in_background, name="move-republish", daemon=True).start()
     threading.Thread(target=groups_sweeper, name="groups-sweep", daemon=True).start()
+    threading.Thread(target=prepare_pages, name="pages", daemon=True).start()
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(str(CERT_PATH), str(CERT_KEY_PATH))
     print("=" * 70, flush=True)

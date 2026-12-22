@@ -34,6 +34,7 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
+import uuid
 import zlib
 from collections import defaultdict, deque
 from pathlib import Path
@@ -2520,6 +2521,11 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .bot-pick > span { flex: 1; min-width: 0; text-align: right; overflow-wrap: anywhere; }
     .bot-pick::before { content: ""; flex: none; width: 19px; height: 19px; border: 2px solid var(--line-2); border-radius: 6px; }
     .bot-pick[aria-pressed="true"]::before { border-color: var(--brand); background: var(--brand); box-shadow: inset 0 0 0 3px var(--surface); }
+    .bot-tell { margin: 0; padding: 2px 0 6px; font-size: 12px; font-weight: 500; line-height: 1.6; color: var(--text-2); }
+    .is-out .bot-pick > em { display: none; flex: none; font-size: 11px; font-style: normal; font-weight: 600; color: var(--bad); }
+    .is-out .bot-pick[aria-pressed="true"] > em { display: block; }
+    .is-out .bot-pick[aria-pressed="true"] > span { color: var(--text-3); text-decoration: line-through; }
+    .is-out .bot-pick[aria-pressed="true"]::before { border-color: var(--bad); background: linear-gradient(var(--bad), var(--bad)) center / 9px 2.5px no-repeat; box-shadow: none; }
     .bot-tools { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 4px; font-size: 12px; }
     .bot-link { padding: 5px 0; border: 0; background: none; color: var(--brand); font: inherit; font-size: 12px; font-weight: 500; }
     .bot-need { padding: 10px 0; }
@@ -7442,9 +7448,10 @@ EMBEDDED_PAGE = r'''<!doctype html>
     const HOURS = [1, 2, 3, 4, 5, 6, 8, 12];
     const HOUR_WORDS = (n) => n === 1 ? "فترة واحدة (ساعة)" : n === 2 ? "فترتين (ساعتين)" : n + (n <= 10 ? " فترات (" + n + " ساعات)" : " فترة (" + n + " ساعة)");
     const FEED_ICONS = {start: "eye", share: "send", done: "checks", told: "check", miss: "alert", skip: "info", bad: "alert"};
-    // (every, picked, off: the groups it is to work in; asked: those whose action is asked for now; fresh: a new start is being
-    // prepared, though its last work is there to show)
-    const b = {open: false, token: "", kept: null, job: null, step: "tweet", tweet: "", every: true, picked: [], off: [], hours: 2, asked: [],
+    // (every, picked, off: the groups it is to work in: all but those in off, or the picked ones; but: those left out are being
+    // chosen; back: those that were left out before "any group" was pressed; asked: those whose action is asked for now; fresh:
+    // a new start is being prepared, though its last work is there to show)
+    const b = {open: false, token: "", kept: null, job: null, step: "tweet", tweet: "", every: true, picked: [], off: [], but: false, back: [], hours: 2, asked: [],
       fresh: false, busy: "", wrong: "", sure: false, timer: 0, turn: 0, drawn: {}};
 
     // ---- small helpers
@@ -7469,7 +7476,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     // ---- what the program knows of it
     async function load() {
       const token = tokenField.value.trim();
-      if (token !== b.token) Object.assign(b, {token, kept: null, job: null, step: "tweet", fresh: false, busy: "", wrong: "", sure: false});
+      if (token !== b.token) Object.assign(b, {token, kept: null, job: null, step: "tweet", fresh: false, busy: "", wrong: "", sure: false, but: false, back: []});
       if (!token) { paint(); return; }
       const response = await fetchWithTimeout(apiRoot + "/state", {headers: {"X-Account-Token": token}, cache: "no-store"});
       const data = await response.json();
@@ -7550,7 +7557,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
           return;
         }
       } else if (b.step === "where") {
-        if (!reach().length) b.wrong = b.every ? "كل قروباتك مستثناة. اختر القروبات بنفسك." : "اختر قروبًا واحدًا على الأقل.";
+        if (!reach().length) b.wrong = b.every ? "استبعدتَ كل القروبات. اترك قروبًا واحدًا على الأقل." : "اختر قروبًا واحدًا على الأقل.";
         else { keep(); go("hours"); return; }
       } else if (b.step === "hours") {
         keep();
@@ -7609,7 +7616,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
       return node;
     };
     const card = (...inside) => make("div", "bot-card", ...inside);
-    const whereWords = () => b.every ? "أي قروب يفتح" + (b.off.filter(groupOf).length ? " (عدا " + groupsCount(b.off.filter(groupOf).length) + ")" : "") : reach().length === 1 ? reach()[0].name : groupsCount(reach().length) + (reach().length === 2 ? " اخترتهما" : " اخترتها");
+    const out = () => b.off.filter(groupOf);
+    const whereWords = () => b.every ? (out().length ? "كل القروبات ما عدا " + (out().length === 1 ? groupOf(out()[0]).name : groupsCount(out().length)) : "أي قروب يفتح") : reach().length === 1 ? reach()[0].name : groupsCount(reach().length) + (reach().length === 2 ? " اخترتهما" : " اخترتها");
     const enter = (field) => { field.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); next(); } }); return field; };
 
     const STEPS = {
@@ -7634,30 +7642,34 @@ EMBEDDED_PAGE = r'''<!doctype html>
           return parts;
         }
         if (!groupRows.length) return parts.concat(card(button("btn btn-pine", "جلب القروبات", loadGroups)));
-        const way = (every, words, small) => press(button("bot-way", make("span", "", words, make("small", "", small)), () => { b.every = every; b.wrong = ""; paint(); }), b.every === every);
-        parts.push(make("div", "bot-card bot-ways", way(true, "أي قروب يفتح", "أراقب " + groupsCount(groupRows.length) + "، وكل قروب يفتح أشارك فيه"), way(false, "قروبات أختارها", "أعمل في التي تحددها فقط")));
-        if (!b.every) {
-          const list = make("ul", "bot-rows");
+        const now = !b.every ? "some" : b.but || out().length ? "but" : "any";
+        const way = (key, words, small) => press(button("bot-way", make("span", "", words, make("small", "", small)), () => {
+          if (key === now) return;
+          if (b.off.length) b.back = b.off;
+          if (key !== "some") b.off = key === "but" ? b.back : [];
+          Object.assign(b, {every: key !== "some", but: key === "but", wrong: ""});
+          paint();
+        }), key === now);
+        parts.push(make("div", "bot-card bot-ways", way("any", "أي قروب يفتح", "أراقب " + groupsCount(groupRows.length) + "، وكل قروب يفتح أشارك فيه"),
+          way("but", "كل القروبات ما عدا التي أستبعدها", "أشارك في أي قروب يفتح، إلا التي تستبعدها"), way("some", "قروبات أختارها", "أعمل في التي تحددها فقط")));
+        if (now !== "any") {
+          const which = now === "but" ? "off" : "picked", list = make("ul", "bot-rows" + (now === "but" ? " is-out" : "")), told = make("p", "bot-tell");
+          told.setAttribute("role", "status");
+          const tell = () => { told.textContent = now === "some" ? "اضغط القروبات التي أعمل فيها:" : out().length ? "استبعدتَ " + groupsCount(out().length) + "، وأعمل في " + groupsCount(reach().length) + ":" : "اضغط كل قروب لا تريد أن أشارك فيه:"; };
           groupRows.forEach((row) => {
             const pick = press(button("bot-pick", make("span", "", row.name), () => {
-              b.picked = b.picked.includes(row.id) ? b.picked.filter((id) => id !== row.id) : b.picked.concat(row.id);
-              press(pick, b.picked.includes(row.id));
+              b[which] = b[which].includes(row.id) ? b[which].filter((id) => id !== row.id) : b[which].concat(row.id);
+              b.but = now === "but";
+              press(pick, b[which].includes(row.id));
+              tell();
               paintFoot();
-            }), b.picked.includes(row.id));
+            }), b[which].includes(row.id));
             pick.firstChild.dir = "auto";
+            if (now === "but") pick.append(make("em", "", "مستبعد"));
             list.append(make("li", "", pick));
           });
-          parts.push(make("div", "bot-card is-wide", list));
-        }
-        if (b.every && b.off.some(groupOf)) {
-          const back = make("ul", "bot-rows");
-          b.off.filter(groupOf).forEach((id) => {
-            const row = make("li", "", button("bot-pick", make("span", "", groupOf(id).name), () => { b.off = b.off.filter((one) => one !== id); paint(); }));
-            press(row.firstChild, false);
-            back.append(row);
-          });
-          const more = make("details", "bot-more", make("summary", "", "لا أشارك في " + groupsCount(back.children.length) + " (اضغط لإعادتها)"), make("div", "bot-card is-wide", back));
-          parts.push(more);
+          tell();
+          parts.push(make("div", "bot-card is-wide", told, list));
         }
         parts.push(button("bot-link", "تحديث قائمة القروبات", loadGroups));
         return parts;
@@ -7811,7 +7823,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       else if (!b.token) main("حسنًا", close);
       else if (b.kept && !(b.step === "where" && (b.busy === "groups" || !groupRows.length))) {
         const open = b.step === "acts" ? b.asked.filter((id) => !known(id).length && !b.off.includes(id)).length : 0;
-        main(b.busy === "start" ? "أبدأ…" : b.step === "ready" ? "ابدأ" : open ? "بقي " + groupsCount(open) : "التالي", next, b.busy || open || (b.step === "where" && !b.every && !b.picked.some(groupOf)));
+        main(b.busy === "start" ? "أبدأ…" : b.step === "ready" ? "ابدأ" : open ? "بقي " + groupsCount(open) : "التالي", next, b.busy || open || (b.step === "where" && !reach().length));
       }
       const key = JSON.stringify(nodes.map((node) => [node.textContent, node.disabled]));
       if (foot.dataset.key === key) return;                // (a press under way is not taken from under the finger)
@@ -17076,7 +17088,11 @@ CHAT_QUESTIONS = {
     "GetInitialXChatPageQuery": (("D7ZowfkYBbK2VtQr5NQXHQ", "Gl7r1aY59L7jLBjVC98lqg", "CXJ0arxEfWa5ey3fpUd0zQ"),
                                  {"message_pull_version": 1761251295}, {"max_local_sequence_id", "query_settings"}),
     "GetInboxPageRequestQuery": (("Hv18nE2Cg6YZJNcRVLGT-g",), {}, {"continue_cursor", "query_settings"}),
+    "GetPublicKeysQuery": (("C-YphxeIcPLOGtFNGhkuOw",), {}, {"ids", "include_juicebox_tokens"}),
+    "SendMessageCreateMutation": (("TWRPP7gnKwV_R8-tE-Dd3Q",), {}, set()),
+    "GenerateXChatTokenMutation": (("Qh3fZRjPPtPoHYR_2sCZsA",), {}, set()),
 }
+CHAT_READS = ("GetConversationPageQuery", "GetInitialXChatPageQuery", "GetInboxPageRequestQuery")       # (what the reading needs of them)
 X_CHAT_PATH = DATA_DIR / "x_chat.json"
 x_chat_lock = threading.Lock()
 CHAT_MESSAGES_MAX = 5000            # how far back in a group the chosen tweet is looked for
@@ -17102,21 +17118,25 @@ CHAT_WATCH_JS = r"""
   const subtle = window.crypto && crypto.subtle;
   if (!subtle || window.__ggSeenKeys) return;
   const own = SubtleCrypto.prototype;
-  const seen = window.__ggSeenKeys = {rows: [], hear: null, stop() { for (const name of NAMES) delete subtle[name]; delete window.__ggSeenKeys; }};
-  const NAMES = ["importKey", "unwrapKey", "deriveBits", "deriveKey"];
-  const ecdh = (kind) => String((kind && kind.name) || kind || "").toUpperCase() === "ECDH";
+  const seen = window.__ggSeenKeys = {rows: [], pens: [], hear: null, stop() { for (const name of NAMES) delete subtle[name]; delete window.__ggSeenKeys; }};
+  const NAMES = ["importKey", "unwrapKey", "deriveBits", "deriveKey", "sign"];
+  const nameOf = (kind) => String((kind && kind.name) || kind || "").toUpperCase();
+  const ecdh = (kind) => nameOf(kind) === "ECDH";
+  const ecdsa = (kind) => nameOf(kind) === "ECDSA";        // (the account's signing key: pens)
   const add = (key, how) => {
-    if (!key || key.type !== "private" || !ecdh(key.algorithm) || seen.rows.length >= 400 || seen.rows.some((row) => row.key === key)) return;
-    seen.rows.push({key, how});
-    if (seen.hear) seen.hear();
+    if (!key || key.type !== "private" || !(ecdh(key.algorithm) || ecdsa(key.algorithm))) return;
+    const rows = ecdh(key.algorithm) ? seen.rows : seen.pens;
+    if (rows.length >= 400 || rows.some((row) => row.key === key)) return;
+    rows.push({key, how});
+    if (rows === seen.rows && seen.hear) seen.hear();
   };
   seen.add = add;
   const later = (made, how) => { Promise.resolve(made).then((key) => add(key, how), () => {}); return made; };
   subtle.importKey = function (format, data, kind, ...rest) {
-    if (ecdh(kind) && (format === "pkcs8" || (format === "jwk" && data && data.d))) {
+    if ((ecdh(kind) || ecdsa(kind)) && (format === "pkcs8" || (format === "jwk" && data && data.d))) {
       try {
         const words = format === "jwk" ? {kty: "EC", crv: data.crv, x: data.x, y: data.y, d: data.d} : data;
-        later(own.importKey.call(subtle, format, words, {name: "ECDH", namedCurve: "P-256"}, false, ["deriveBits"]), format);
+        later(own.importKey.call(subtle, format, words, {name: nameOf(kind), namedCurve: "P-256"}, false, [ecdh(kind) ? "deriveBits" : "sign"]), format);
       } catch (error) {}
     }
     return later(own.importKey.call(this, format, data, kind, ...rest), "importKey");
@@ -17124,6 +17144,7 @@ CHAT_WATCH_JS = r"""
   subtle.unwrapKey = function (...given) { return later(own.unwrapKey.apply(this, given), "unwrapKey"); };
   subtle.deriveBits = function (kind, key, ...rest) { add(key, "deriveBits"); return own.deriveBits.call(this, kind, key, ...rest); };
   subtle.deriveKey = function (kind, key, ...rest) { add(key, "deriveKey"); return own.deriveKey.call(this, kind, key, ...rest); };
+  subtle.sign = function (kind, key, ...rest) { add(key, "sign"); return own.sign.call(this, kind, key, ...rest); };
 })()
 """
 
@@ -17133,6 +17154,8 @@ CHAT_TOOLS_JS = r"""
   if (window.__ggChat) return "there";
   const NEWEST = "9223372036854775807";                    // (X's word for «from the newest message», and for «no group keys held»)
   const P256 = {name: "ECDH", namedCurve: "P-256"};
+  const SIGN = {name: "ECDSA", namedCurve: "P-256"};
+  const SHA = {name: "ECDSA", hash: "SHA-256"};
   const own = SubtleCrypto.prototype;                      // (the browser's own, whatever is put over them on the page)
   const subtle = (name, ...given) => own[name].apply(crypto.subtle, given);
   const utf8 = new TextDecoder();
@@ -17140,6 +17163,7 @@ CHAT_TOOLS_JS = r"""
   const text = (part) => ArrayBuffer.isView(part) ? utf8.decode(part).replace(/\0/g, "").trim() : part === undefined || part === null ? "" : String(part);
   const number = (part) => { const words = text(part); return /^[+-]?\d+$/.test(words) ? String(BigInt(words)) : words; };
   const bytes = (words) => Uint8Array.from(atob(words.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  const base64 = (raw) => btoa(Array.from(raw, (one) => String.fromCharCode(one)).join(""));
   const later = (a, b) => { try { const x = BigInt(a), y = BigInt(b); return x === y ? 0 : x > y ? -1 : 1; } catch (error) { return a === b ? 0 : a > b ? -1 : 1; } };
   const cookie = (name) => {
     const found = document.cookie.match(new RegExp("(?:^|;\\s*)" + name + "=([^;]*)"));
@@ -17202,6 +17226,15 @@ CHAT_TOOLS_JS = r"""
     for (let i = 0; i < body.length; i += 1) out[i] = body[i] ^ mask[32 + i];
     return out;
   };
+  const closeBox = (key, plain) => {
+    const out = new Uint8Array(40 + plain.length);
+    const nonce = crypto.getRandomValues(out.subarray(0, 24));
+    const mask = pad(key, nonce, 32 + plain.length);
+    for (let i = 0; i < plain.length; i += 1) out[40 + i] = plain[i] ^ mask[32 + i];
+    let tag = tagOf(mask.subarray(0, 32), out.subarray(40));
+    for (let i = 24; i < 40; i += 1) { out[i] = Number(tag & 255n); tag >>= 8n; }
+    return out;
+  };
 
   // Thrift's plain form, as X's chat packs what it says: {field's number: value}.
   const read = (from) => {
@@ -17220,6 +17253,20 @@ CHAT_TOOLS_JS = r"""
       throw new Error("kind " + kind);
     };
     return value(12);
+  };
+  const write = (fields) => {                              // [[field's number, its kind, its value], …] (a list is one of structures)
+    const out = [];
+    const put = (n, size) => { for (let i = size - 1; i >= 0; i -= 1) out.push(Math.floor(n / 256 ** i) % 256); };
+    const value = (kind, what) => {
+      if (kind === 2) out.push(what ? 1 : 0);
+      else if (kind === 6) put(what, 2);
+      else if (kind === 8) put(what, 4);
+      else if (kind === 11) { const raw = typeof what === "string" ? ascii.encode(what) : what; put(raw.length, 4); raw.forEach((one) => out.push(one)); }
+      else if (kind === 15) { out.push(12); put(what.length, 4); what.forEach((one) => value(12, one)); }
+      else { for (const [id, one, inner] of what) { out.push(one); put(id, 2); value(one, inner); } out.push(0); }
+    };
+    value(12, fields);
+    return Uint8Array.from(out);
   };
 
   // The account's chat key. The browser itself keeps it, in the account's own profile, by the account's id: locked, so it
@@ -17242,10 +17289,13 @@ CHAT_TOOLS_JS = r"""
       });
     } finally { db.close(); }
   };
-  const kept = async () => {
-    try { const rows = await inBase("readonly", (store) => store.get(slot())); return Array.isArray(rows) ? rows : []; }
+  const kept = async (where = slot()) => {
+    try { const rows = await inBase("readonly", (store) => store.get(where)); return Array.isArray(rows) ? rows : []; }
     catch (error) { return []; }
   };
+  // …and its signing key, which goes with whatever it says in a chat, kept beside it in the same way. [{key, version, from, at}]
+  const pens = () => kept("sign:" + slot());
+  const keepPens = async (rows) => { try { await inBase("readwrite", (store) => store.put(rows, "sign:" + slot())); return true; } catch (error) { return false; } };
   const locked = async (key) => key.extractable
     ? subtle("importKey", "pkcs8", await subtle("exportKey", "pkcs8", key), P256, false, ["deriveBits"]) : key;
   const keep = async (key, from, box) => {                 // (in place of the one before that opens the same)
@@ -17280,8 +17330,12 @@ CHAT_TOOLS_JS = r"""
   // A group's keys. It changes its key whenever a member comes or goes, and sends the new one to each member, closed
   // with that member's own key. sent: as they came; raw: opened; shut: not opened; via: the key that opened a version's messages.
   const rings = {};
-  const ringOf = (group) => rings[group] || (rings[group] = {sent: {}, raw: {}, shut: {}, via: {}, none: {}, bases: new Map(), gone: new Set(), wiped: new Set()});       // (wiped: deleted for all)
+  const ringOf = (group) => rings[group] || (rings[group] = {sent: {}, raw: {}, shut: {}, via: {}, none: {}, bases: new Map(), gone: new Set(), wiped: new Set(),       // (wiped: deleted for all)
+    token: {}, form: {}, own: {}, read: 0});               // (for what is said in it: X's word for the group, how its newest message was closed, the account's key as it is counted, and when it was read)
   const hear = (ring, event) => {
+    const seq = event && event[7] ? number(event[1]) : "";
+    if (seq && text(event[5]) && later(seq, ring.token.seq || "0") <= 0) ring.token = {seq, is: text(event[5])};
+    if (seq && event[7][1] && event[7][1][100] && later(seq, ring.form.seq || "0") <= 0) ring.form = {seq, is: Number(event[7][1][112]) >= 1};
     const change = event && (event[7] ? event[7][3] : Array.isArray(event[2]) ? event : null);
     const version = change ? number(change[1]) : "";
     if (!version || ring.sent[version]) return;
@@ -17291,6 +17345,7 @@ CHAT_TOOLS_JS = r"""
       try {
         const who = number(part[1]);
         if (mine && who && who !== mine) continue;
+        if (mine && who && part[3]) ring.own[version] = number(part[3]);
         const box = part[2][0] === 4 ? part[2].slice() : bytes(text(part[2]));
         if (box[0] === 4 && box.length >= 113) boxes.push(box);
       } catch (error) {}
@@ -17493,7 +17548,7 @@ CHAT_TOOLS_JS = r"""
     addEventListener("online", end);
     job.hurry = end;
   });
-  const get = async (job, address, key, tries) => {
+  const get = async (job, address, key, tries, body) => {
     const control = new AbortController();
     job.controls.add(control);
     let timer = 0;
@@ -17501,8 +17556,8 @@ CHAT_TOOLS_JS = r"""
     const out = {status: 0, body: null, size: 0, reset: 0, left: "", now: 0, why: ""};
     try {
       patience((job.given.patience || 12000) + 8000 * tries);
-      const response = await fetch(address, {credentials: "include", signal: control.signal, headers: {
-        "authorization": "Bearer " + key, "x-csrf-token": cookie("ct0"), "x-twitter-auth-type": "OAuth2Session", "x-twitter-active-user": "yes"}});
+      const response = await fetch(address, {credentials: "include", signal: control.signal, ...(body ? {method: "POST", body} : {}), headers: {
+        ...(body ? {"content-type": "application/json"} : {}), "authorization": "Bearer " + key, "x-csrf-token": cookie("ct0"), "x-twitter-auth-type": "OAuth2Session", "x-twitter-active-user": "yes"}});
       const reader = response.body ? response.body.getReader() : null;
       const decoder = new TextDecoder();
       let raw = "";
@@ -17525,6 +17580,11 @@ CHAT_TOOLS_JS = r"""
     } finally { clearTimeout(timer); job.controls.delete(control); }
     return out;
   };
+  const refusal = (got) => {
+    const errors = got.body && Array.isArray(got.body.errors) ? got.body.errors.filter(Boolean) : [];
+    return {codes: errors.map((row) => Number(row.code || (row.extensions && row.extensions.code)) || 0),
+      said: (got.why || errors.map((row) => row.message || row.code).join(" / ")).slice(0, 120)};
+  };
   const ask = async (job, what, variables, pick) => {
     const routes = (job.given.routes || {})[what] || [];
     const keys = job.given.webs;
@@ -17542,9 +17602,7 @@ CHAT_TOOLS_JS = r"""
       if (job.over) throw new Stop("stopped");
       const data = got.status === 200 && got.body && got.body.data ? pick(got.body.data) : null;
       if (data) { job.at[what] = at; job.left = got.left; job.now = got.now; return {data, size: got.size}; }
-      const errors = got.body && Array.isArray(got.body.errors) ? got.body.errors.filter(Boolean) : [];
-      const codes = errors.map((row) => Number(row.code || (row.extensions && row.extensions.code)) || 0);
-      const said = (got.why || errors.map((row) => row.message || row.code).join(" / ")).slice(0, 120);
+      const {codes, said} = refusal(got);
       job.notes.push([what, got.status, at, said].join(" "));
       if (got.status === 0 || got.status >= 500) {
         tries += 1;
@@ -17564,6 +17622,34 @@ CHAT_TOOLS_JS = r"""
         at += 1;
       }
     }
+  };
+
+  // Something X is asked to do, put the same way, but once: with no answer it may have been done all the same (Stop "net").
+  const order = async (job, what, variables, pick) => {
+    const routes = (job.given.routes || {})[what] || [];
+    const keys = job.given.webs;
+    let refused = "";
+    for (let at = job.at[what] || 0, csrf = 0; at < routes.length;) {
+      if (job.over) throw new Stop("stopped");
+      job.asked += 1;
+      const got = await get(job, routes[at].at, keys[job.web], 1, JSON.stringify({variables}));
+      const data = got.status === 200 && got.body && got.body.data ? pick(got.body.data) : null;
+      if (data) { job.at[what] = at; job.now = got.now; return data; }
+      const {codes, said} = refusal(got);
+      job.notes.push([what, got.status, at, said].join(" "));
+      if (got.status === 0 || got.status >= 500) throw new Stop("net", said || got.status);
+      if (got.status === 429) throw new Stop("limited", said, {reset: got.reset});
+      if (got.status === 401 || codes.includes(32) || codes.includes(89)) {
+        if (job.web + 1 >= keys.length) throw new Stop("out", said || got.status);
+        job.web += 1;
+      } else if (codes.includes(353) && csrf < 2) { csrf += 1; await rest(job, 500); }
+      else {
+        refused = refused || got.status + " " + said;
+        if (got.status === 200 || got.status === 403) break;      // (X did answer: its no is not asked for at another place)
+        at += 1;
+      }
+    }
+    throw new Stop(/^40[04] $/.test(refused) || !refused ? "routes" : "refused", what + " " + refused);
   };
 
   // The key is looked for: each one X's chat page used is tried on the group's newest key; the one that opens it is kept.
@@ -17597,13 +17683,17 @@ CHAT_TOOLS_JS = r"""
     const all = events(data.encoded_message_events);
     for (const event of [...events(data.missing_conversation_key_change_events), ...all]) hear(ring, event);
     await unlock(ring, keys);
+    if (before === NEWEST) ring.read = Date.now();
     return {all, before, size, came, net: Math.round(came - began), end: !data.has_more, torn: all.length !== data.encoded_message_events.length};
   };
-  const openPage = async (job, ring, {all, before, torn}, log, after = "0") => {       // (after: only what is newer is told of)
+  const wipe = (ring, all) => {                            // (what is deleted, as the messages say)
     for (const event of all) {
       const gone = event[7] && event[7][7];
       if (gone && Array.isArray(gone[1])) for (const seq of gone[1].map(number)) { ring.gone.add(seq); if (number(gone[2]) === "2") ring.wiped.add(seq); }
     }
+  };
+  const openPage = async (job, ring, {all, before, torn}, log, after = "0") => {       // (after: only what is newer is told of)
+    wipe(ring, all);
     const {rows, messages, closed} = await openAll(ring, all);
     rows.sort((a, b) => later(a.seq, b.seq));
     const order = all.map((event) => number(event[1])).filter((seq) => /^\d+$/.test(seq)).sort(later);
@@ -17684,6 +17774,153 @@ CHAT_TOOLS_JS = r"""
     for (let i = 0; i < groups.length; i += 3) await Promise.all(groups.slice(i, i + 3).map(one));
     await listed;
     return "done";
+  };
+
+  // What the account says in a group, put straight to X: made as X's own chat makes it, closed with the group's key, signed
+  // with the account's signing key, and put once. (id: the message's own; the same one again when it is put again.) A text,
+  // with the card of the tweet it links to; or a mark ({on: a message's number, is: "🔥"}).
+  const say = async (job) => {
+    const {group, id, words = "", mark} = job.given;
+    const [keys, held] = [(await kept()).map((row) => row.key), await pens()];
+    if (!held.length) return "unsigned";
+    const ring = ringOf(group);
+    const link = !mark && /https:\/\/\S+\/status\/(\d+)\S*/.exec(words);
+    const plain = mark ? write([[1, 12, [[2, 12, [[1, 11, mark.on], [2, 11, mark.is]]]]]]) : write([[1, 12, [[1, 12, [[1, 11, words], ...(link ? [
+      [2, 15, [[[1, 8, link.index], [2, 8, link.index + link[0].length], [3, 12, [[4, 12, []]]]]]],
+      [3, 15, [[[2, 12, [[1, 11, link[1]], [2, 11, link[0]], [3, 11, job.given.card]]]]]]] : [])]]]]]);
+    const refused = new Set();
+    for (let turn = 0; ; turn += 1) {
+      if (turn || Date.now() - ring.read > 60000) await askPage(job, ring, keys, group, NEWEST, 5);
+      const version = newest(ring);
+      const raw = ring.via[version] || (ring.raw[version] || [])[0];
+      if (!raw) return "key";
+      const modern = ring.form.is !== false;               // (as the group's newest messages are closed: each with a key of its own, or all with the group's)
+      let key = raw;
+      if (modern) key = new Uint8Array(await subtle("deriveBits", {name: "HKDF", hash: "SHA-256", salt: ascii.encode("xchat-message-key"), info: ascii.encode(me() + ":" + id)},
+        await subtle("importKey", "raw", raw, "HKDF", false, ["deriveBits"]), 256));
+      const box = closeBox(key, plain);
+      const said = write([[100, 11, box], [101, 11, version], [102, 2, !mark], ...(modern ? [[112, 6, 1]] : [])]);
+      const left = held.filter((row) => !refused.has(row));
+      const own = left.find((row) => row.version && row.version === ring.own[version]) || left[0];
+      const by = own.version || ring.own[version] || "";
+      const signed = await subtle("sign", SHA, own.key, ascii.encode(["MessageCreateEvent", id, me(), group, version, base64(box).replace(/=+$/, "")].join(",") + (modern ? ",1,signature_version=10" : "")));
+      const signature = write([[1, 11, base64(new Uint8Array(signed)).replace(/=+$/, "")], [2, 11, by], [3, 11, modern ? "10" : "7"], [5, 15, [[[1, 11, me()], [2, 11, by]]]]]);
+      const given = await order(job, "SendMessageCreateMutation", {conversation_id: group, message_id: id, conversation_token: ring.token.is || null,
+        encoded_message_create_event: base64(said), encoded_message_event_signature: base64(signature)}, (data) => data.xchat_send_create_message_event);
+      const [came] = events([given.encoded_message_event]);
+      const failed = came && came[7] && came[7][5] ? Number(number(came[7][5][1])) || 14 : 0;
+      if (failed) job.notes.push("SendMessageCreateMutation: failure " + failed + (modern ? " (10)" : " (7)"));
+      if (failed === 6 && turn < 2) continue;              // (the group has a newer key by now)
+      if ([5, 13, 16].includes(failed)) {                  // (not the account's signing key, or not any more)
+        refused.add(own);
+        if (refused.size < held.length && turn < 5) continue;
+        await keepPens([]);
+        return "unsigned";
+      }
+      if (failed) throw new Stop("unsent", failed);
+      const seq = came ? number(came[1]) : "";
+      job.pages.push({seq: /^\d+$/.test(seq) ? seq : "", at: seq && came ? moment(came) : 0, id, now: job.now});
+      return "done";
+    }
+  };
+
+  // The signing key is had where the chat key is: X's chat page has it as it opens, or as it sends. Of those seen there, or
+  // found in what that page keeps, the account's is the one its public key knows (X gives that to whoever asks).
+  const pen = async (job) => {
+    const seen = window.__ggSeenKeys;
+    if (!seen) return "shut";
+    const known = [];
+    try {
+      const {data} = await ask(job, "GetPublicKeysQuery", {ids: [me()], include_juicebox_tokens: false}, (given) => given.user_results_by_rest_ids ? given : null);
+      for (const user of data.user_results_by_rest_ids) {
+        const rows = (((user || {}).result || {}).get_public_keys || {}).public_keys_with_token_map;
+        if (String((user || {}).rest_id || me()) !== me()) continue;
+        for (const {public_key_with_metadata: one} of Array.isArray(rows) ? rows : []) {
+          try {
+            const raw = bytes(one.public_key.signing_public_key);
+            known.push({version: String(one.version), key: await subtle("importKey", raw.length === 65 ? "raw" : "spki", raw, SIGN, false, ["verify"])});
+          } catch (error) {}
+        }
+      }
+    } catch (stop) { if (!(stop instanceof Stop) || stop.how === "stopped") throw stop; }
+    const probe = crypto.getRandomValues(new Uint8Array(32));
+    for (let tried = 0; ; await rest(job, 500)) {
+      if (job.over) throw new Stop("stopped");
+      for (; tried < seen.pens.length; tried += 1) {
+        const {key, how} = seen.pens[tried];
+        try {
+          const mark = await subtle("sign", SHA, key, probe);
+          let own = null;
+          for (const one of known) if (await subtle("verify", SHA, one.key, mark, probe)) own = one;
+          if (!own && (known.length || how === "storage")) continue;
+          const lock = key.extractable ? await subtle("importKey", "pkcs8", await subtle("exportKey", "pkcs8", key), SIGN, false, ["sign"]) : key;
+          const rows = [{key: lock, version: own ? own.version : "", from: "chat", at: Date.now()}, ...(await pens()).filter((row) => row.version && (!own || row.version !== own.version))];
+          job.found = {how, tried: tried + 1, sure: !!own, saved: await keepPens(rows.slice(0, 3))};
+          return "done";
+        } catch (error) {}
+      }
+    }
+  };
+
+  // X's live line, the one its own chat page listens on: what happens in the account's chats comes on it as it happens. Of
+  // the groups given, each thing is told as a look at them tells it, with the number of the one before it (prev).
+  const live = async (job) => {
+    const wanted = new Set(job.given.groups);
+    const keys = (await kept()).map((row) => row.key);
+    if (!keys.length) return "key";
+    const tell = (row) => { job.pages.push(row); bump(job); };
+    const take = async (event) => {
+      const [id, seq] = [text(event[4]), number(event[1])];
+      const group = [id, "g" + id].find((one) => wanted.has(one));
+      if (!group || !/^\d+$/.test(seq)) return;
+      const ring = ringOf(group);
+      hear(ring, event);
+      await unlock(ring, keys);
+      wipe(ring, [event]);
+      const {rows, closed} = await openAll(ring, [event]);
+      tell({group, seq, prev: number(event[10]), closed, signs: signsIn(ring, [event], rows, job.given.marks)});
+    };
+    for (let fails = 0; ;) {
+      let [began, barred] = [0, false];
+      const policy = (event) => { barred = barred || /^wss/.test(event.blockedURI); };       // (this page of X may not open it: the chat's own may)
+      try {
+        const token = await order(job, "GenerateXChatTokenMutation", "{}", (given) => (given.user_get_x_chat_auth_token || {}).token);
+        await new Promise((done) => {
+          const socket = new WebSocket("wss://chat-ws.x.com/ws?token=" + encodeURIComponent(token));
+          const cut = {abort: () => socket.close()};
+          let [line, beat] = [Promise.resolve(), 0];
+          const patience = setTimeout(() => socket.close(), 20000);
+          socket.binaryType = "arraybuffer";
+          job.controls.add(cut);
+          document.addEventListener("securitypolicyviolation", policy);
+          socket.onopen = () => {
+            clearTimeout(patience);
+            began = Date.now();
+            beat = setInterval(() => { try { socket.send(write([[2, 12, [[2, 12, []]]]])); } catch (error) {} }, 30000);
+            tell({on: true});
+          };
+          socket.onmessage = ({data}) => {
+            if (!(data instanceof ArrayBuffer)) return;
+            try {
+              const said = read(new Uint8Array(data));
+              for (const event of said[1] ? [said[1]] : said[3] && Array.isArray(said[3][1]) ? said[3][1] : []) line = line.then(() => take(event)).catch(() => {});
+            } catch (error) {}
+          };
+          socket.onclose = () => { clearTimeout(patience); clearInterval(beat); job.controls.delete(cut); setTimeout(done, began ? 0 : 200); };
+          socket.onerror = () => { if (socket.readyState === 3) socket.onclose(); };             // (all a page is told when its policy forbids it)
+        });
+        document.removeEventListener("securitypolicyviolation", policy);
+        if (barred) return "policy";
+        if (began) tell({on: false});
+      } catch (stop) {
+        if (!(stop instanceof Stop) || !["net", "limited"].includes(stop.how)) throw stop;
+        if (stop.how === "limited") await rest(job, 1000 * Math.min(900, stop.more.reset || 120));
+      }
+      if (job.over) throw new Stop("stopped");
+      fails = began && Date.now() - began > 30000 ? 0 : fails + 1;
+      if (fails > 5) return "shut";
+      await rest(job, 1000 * 2 ** Math.min(fails, 5));
+    }
   };
 
   // The account's groups, with their names: X keeps a group's name closed with the group's key, and an open copy of it
@@ -17879,7 +18116,14 @@ CHAT_TOOLS_JS = r"""
       return await subtle("importKey", "pkcs8", raw, P256, false, ["deriveBits"]);
     } catch (error) { return null; }
   };
-  const WORK = {history, look, groups, dig};
+  const takenPen = async (value) => {                      // (the same, for the signing key)
+    if (value instanceof CryptoKey) return value.type === "private" && value.algorithm.name === "ECDSA" && value.usages.includes("sign") ? value : null;
+    try {
+      if (value.d) return await subtle("importKey", "jwk", {kty: "EC", crv: "P-256", x: value.x, y: value.y, d: value.d}, SIGN, false, ["sign"]);
+      return await subtle("importKey", "pkcs8", value.length === 32 ? Uint8Array.from([...HEAD, ...value]) : value, SIGN, false, ["sign"]);
+    } catch (error) { return null; }
+  };
+  const WORK = {history, look, groups, dig, say, pen, live};
   window.__ggChat = {
     begin({kind, who, ...given}) {
       if (who) owner = String(who);
@@ -17892,7 +18136,8 @@ CHAT_TOOLS_JS = r"""
     async news({kind, id, turn, from, wait}) {
       const job = jobs[kind];
       if (!job || job.id !== id) return {lost: true};
-      if (job.turn <= turn && !job.over) await new Promise((go) => { job.wake.push(go); setTimeout(go, wait); });
+      if (job.turn <= turn && !job.over && wait) await new Promise((go) => { job.wake.push(go); setTimeout(go, wait); });
+      for (let at = from - 1; at >= 0 && job.pages[at]; at -= 1) job.pages[at] = null;       // (told already)
       return {turn: job.turn, how: job.how, why: job.why, over: job.over, more: job.more, pages: job.pages.slice(from), asked: job.asked,
         notes: job.notes.splice(0), at: job.at, web: job.web, found: job.found || null};
     },
@@ -17904,6 +18149,10 @@ CHAT_TOOLS_JS = r"""
     async holds({who}) {                                   // (where the key kept last came from: "chat", "file", or "")
       if (who) owner = String(who);
       return ((await kept())[0] || {}).from || "";
+    },
+    async signs({who}) {                                   // (whether the signing key is kept)
+      if (who) owner = String(who);
+      return (await pens()).length;
     },
     async bring({rows, who}) {                             // (the account's key as the version before kept it, in a file: taken in, locked, when none is kept here)
       if (who) owner = String(who);
@@ -17924,17 +18173,18 @@ CHAT_TOOLS_JS = r"""
       if (!seen) return 0;
       const until = performance.now() + ms;
       let count = 0;
-      const add = async (value) => { count += 1; const key = await taken(value); if (key) seen.add(key, "storage"); };
+      const add = async (value) => { count += 1; for (const key of [await taken(value), await takenPen(value)]) if (key) seen.add(key, "storage"); };
       const walk = async (value, depth) => {
         if (!value || count > 300 || depth > 6 || performance.now() > until) return;
         if (value instanceof CryptoKey) return add(value);
         if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
           const raw = value instanceof ArrayBuffer ? new Uint8Array(value) : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+          if (raw.length === 64) { await add(raw.slice(0, 32)); return add(raw.slice(32)); }        // (the chat key, then the signing key)
           return raw.length === 32 || (raw[0] === 48 && raw.length > 60 && raw.length < 200) ? add(raw) : undefined;
         }
         if (typeof value === "string") {
           if (/^\s*[{[]/.test(value) && value.length < 200000) { try { return await walk(JSON.parse(value), depth + 1); } catch (error) { return; } }
-          if (/^[0-9a-f]{64}$|^30[0-9a-f]{120,398}$/i.test(value)) return walk(unhex(value), depth + 1);
+          if (/^(?:[0-9a-f]{64}){1,2}$|^30[0-9a-f]{120,398}$/i.test(value)) return walk(unhex(value), depth + 1);
           if (/^[A-Za-z0-9+/_-]{43,268}={0,2}$/.test(value)) { try { return await walk(bytes(value), depth + 1); } catch (error) { return; } }
           return;
         }
@@ -18923,6 +19173,8 @@ class GroupCollect:
         """Collect. ChatProblem when that could not be done."""
         try:
             self._run()
+            if self.door is not None and self.door.used_key() and not pen_kept(self.page):
+                take_pen(self.page, 4.0, self.should_stop)
         finally:
             if self.door is not None:
                 self.door.__exit__()
@@ -19704,9 +19956,9 @@ def learn_from_chat(page, *names) -> bool:
     return True
 
 
-def dig_routes(page, should_stop=None) -> bool:
+def dig_routes(page, should_stop=None, names=CHAT_READS) -> bool:
     """The same from X's scripts, for what its page did not ask here. True when that is something new."""
-    work = ChatWork(page, "dig", names=list(CHAT_QUESTIONS))
+    work = ChatWork(page, "dig", names=list(names))
     work.begin()
     ids: dict = {}
     until = time.monotonic() + 45
@@ -19892,6 +20144,8 @@ def groups_from_chat(page, pin: str, settle: bool, settle_seconds: int) -> tuple
         listed.finish(30 if rows else 60)
         if listed.how == "routes" and (learn_from_chat(page) or dig_routes(page)):
             listed = GroupsAsk(page, find=True).finish()
+        if door.used_key() and not pen_kept(page):
+            take_pen(page, 4.0)
     known = {group_digits(row.get("id")): row for row in listed.groups}
     shown = {group_digits(row["id"]) for row in rows}
     for row in rows:
@@ -19913,6 +20167,45 @@ def chat_key_from_chat(page) -> bool:
         if browser_closed_error(exc):
             raise
         return False
+
+
+def pen_kept(page) -> bool:
+    """Whether the browser keeps this account's signing key, which goes with what the account says in a chat (CHAT_TOOLS_JS)."""
+    try:
+        page.evaluate(CHAT_TOOLS_JS)
+        return bool(page.evaluate("(given) => window.__ggChat.signs(given)", {"who": session_cookies(page)[1]}))
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
+        return False
+
+
+def take_pen(page, seconds: float, should_stop=None) -> bool:
+    """(X's chat is open in this page, and watched: ChatDoor.) The account's signing key is kept too, locked beside the chat
+    key: with it the bot says what it has to in a group without the chat's page. Whether it is."""
+    work = ChatWork(page, "pen")
+    work.begin()
+    began, looked = time.monotonic(), False
+    try:
+        while time.monotonic() - began < seconds and not (should_stop and should_stop()):
+            said = work.news(700)
+            if said is None or said.get("over"):
+                found = (said or {}).get("found") or {}
+                if found:
+                    trace_click(f"الدردشة: ظهر مفتاح التوقيع ({found.get('how')}، {found.get('tried')}{'، مؤكد' if found.get('sure') else ''})"
+                                + (" وحُفظ مقفولًا في المتصفح" if found.get("saved") else "، ولم يُحفظ"))
+                return bool(found.get("saved"))
+            if not looked and time.monotonic() - began > min(3.0, seconds / 2):
+                looked = True                       # (its page has not used it yet: what that page keeps is looked through)
+                work.ask("search", ms=6000)
+        trace_click("الدردشة: لم يظهر مفتاح التوقيع بعد")
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
+        trace_click("الدردشة: لم يُؤخذ مفتاح التوقيع: " + (str(exc).splitlines() or [""])[0][:120])
+    finally:
+        work.end()
+    return False
 
 
 def fetch_group_names(auth_token: str, pin: str, settle: bool = False, settle_seconds: int = 10, direct: bool = False,
@@ -20332,12 +20625,15 @@ def run_group_job(job_id: str, auth_token: str, pin: str, title: str, requested_
 # goes before it whenever nothing of a round is left to do.
 BOT_GROUPS_MAX = 60
 BOT_HOURS_MAX = 12
+BOT_SHUT = "الإرسال مغلق في القروب الآن"
 BOT_FAILS = 3                       # so many of a round's tweets may fail, and that it is done is still told (one reply that failed: not)
-BOT_MEMBERS = 3                     # members who sent tweets in a round, before the bot sends its own there
+BOT_MEMBERS = (3, 2)                # members who sent tweets in a round, before the bot sends its own there (…where the group's name says ✅ too)
+BOT_CLOSED = (25, ROUND_LOOK_CLOSED)            # seconds from one look at a closed group to the next, and while X's live line tells of them
 BOT_FEW = 12                        # up to so many closed groups are looked at one by one, in turns (a few of their messages: BOT_PEEK); more: by the list of them all
 BOT_PEEK = 8
 BOT_LIST = (30, 45)                 # seconds from one look at that list to the next: with nothing to do, and while tweets are done (longer when it is heavy: BOT_LIST_WEIGHT bytes)…
 BOT_LIST_WEIGHT = 90_000
+BOT_LIST_LIVE = 3                   # …so many times as long while X's live line tells of them…
 BOT_LIST_BLIND = 600                # …and when it does not say what came in them. (By the list too, each is looked at so often at the least.)
 BOT_CLOSED_LOOK = 150               # seconds between two looks at a closed group that says something (its members' «تم»s)
 BOT_LOOKS_A_MINUTE = 20
@@ -20347,12 +20643,21 @@ BOT_LAST_CALL = 40 * 60_000         # …and it is not told later than this (or 
 BOT_SLACK = 12 * 60_000             # (ms) beside others, a round is taken on when its tweets can be done by so long after its end
 BOT_USUAL = (90, 40)                # its tweets, as long as how many it usually has is not known (where replies are asked for: fewer)
 BOT_TWEET_SECONDS = 5.0             # what a tweet takes, before any was done
-BOT_TRIES = 3                       # how many times a message is tried…
-BOT_AGAIN = 40                      # …and seconds between two
+BOT_TRIES = 6                       # how many times a message is tried (one in the group's own page counts for two)…
+BOT_SENDS = 3                       # …or that it left and did not show in the group…
+BOT_AGAIN = (4, 10, 20, 40, 60)     # …and seconds from each to the next
+BOT_SHOWS = (8.0, 25.0)             # seconds until what no answer came to is taken as not there: put straight to X, and by the group's own page
+BOT_PEN = (3, 600)                  # the chat is opened so many times for the signing key, and seconds between two
+BOT_STRAIGHT_OFF = 3600             # seconds X is not asked again to take a message this way, when it did not
+# Why X did not take a message, whichever way it comes (the numbers of its FailureType; the rest are of the way it was put), and
+# how many tries that counts for: what X will not have is not put to it again and again, and not before BOT_HELD seconds.
+BOT_FAILURES = {"4": ("أوقف X إرسال الرسائل لهذا الحساب مؤقتًا", 2), "10": (BOT_SHUT, 1), "11": ("رفض X الرسالة", 3), "12": ("أوقف X إرسال الرسائل لهذا الحساب مؤقتًا", 2),
+                "15": ("هذا الحساب ليس عضوًا في القروب", BOT_TRIES)}
+BOT_HELD = 60
+BOT_BARRED = 30                     # …and where its group takes no message at the moment: so many, more each time
 BOT_RESTS = (60, 120, 300, 300, 600)            # seconds a group whose messages do not come is left alone, each time, before it is given up
 BOT_BROWSERS = 3                    # the browser is opened again so many times in a row, when it was closed under the bot
 BOT_FEED = 60                       # what it did, as the page shows it: so many lines
-BOT_SHUT = "الإرسال مغلق في القروب الآن"
 FIRE = "🔥"
 FIRE_CALL = re.compile(r"شرار|spark", re.I)
 
@@ -20508,10 +20813,30 @@ class BotTask(GroupsTask):
 
 class BotChat:
     """X's own chat page, in the bot's browser, used as a person does: a group opened, a message written in its box and sent, a
-    🔥 put on a message."""
+    🔥 put on a message. (For when that cannot be put straight to X: BotRun.speak.)"""
 
     def __init__(self, pin: str, should_stop):
         self.pin, self.should_stop = pin, should_stop
+        self.wants_pen = False                      # the account's signing key is not kept yet: it is had from this page
+        self.misses = 0                             # …and so many times it was not
+        self.used = self.learned = False            # its page was opened; and it told of another place where X takes messages now
+        self.door: ChatDoor | None = None
+
+    def leave(self, page) -> bool:
+        """What was to be done in its page is done. Whether the signing key was had there."""
+        door, self.door, used, self.used = self.door, None, self.used, False
+        try:
+            if used:
+                place = lambda: chat_routes(learned_chat())["SendMessageCreateMutation"][0]
+                before = place()
+                learn_from_chat(page)
+                self.learned = place() != before
+            had = door is not None and door.used_key() and take_pen(page, 5.0, self.should_stop)
+            self.misses += door is not None and not had
+            return had
+        finally:
+            if door is not None:
+                door.__exit__()
 
     @staticmethod
     def do(page, act: str, group: str, message: str = "", text: str = ""):
@@ -20525,11 +20850,15 @@ class BotChat:
     def state(self, page, group: str) -> dict:
         return self.do(page, "state", group) or {}
 
-    def open(self, page, group: str, wait_s: float = 45.0) -> str:
+    def open(self, page, group: str, wait_s: float = 75.0) -> str:
         """The group's page, with the box to write in. "" once it is there, else why not."""
         said = self.state(page, group)
         if said.get("here") and said.get("box"):
             return ""
+        self.used = True
+        if self.wants_pen and self.door is None:
+            self.door = ChatDoor(page, self.pin)
+            self.door.__enter__()
         moves = _in_page_state(page)
         moves["since_full"] = moves["full_at"]      # (the next tweet is loaded in full)
         link = f"https://x.com/i/chat/{group}"
@@ -20674,12 +21003,14 @@ class BotGroup(RoundGroup):
         self.usual = 0                              # how many tweets its last round had
         self.count_done, self.told = 0, ""          # rounds done; how that was told in the last one ("": it was not, and note says why)
         self.shared = 0                             # when the tweet was sent in the round (ms)
-        self.sends = self.fails = 0                 # what is to be sent there now: how often it left the box, and how often it did not get there…
+        self.said: dict[str, tuple] = {}            # the numbers of its messages of this round (the same one, when it is put again)
+        self.sends = self.fails = 0                 # what is to be sent there now: how often it left, and how often it did not get there…
         self.next_try = 0.0                         # …and not before this moment
         self.barred = 0                             # how often its page said that nothing can be sent there now
         self.reads = self.rests = 0                 # how often its news came; how often in a row they did not, for long
         self.rest_until = 0.0
-        self.hot = False                            # the list of the groups says that something came in it
+        self.hot = False                            # the list of the groups, or X's live line, says that something came in it
+        self.overheard = 0                          # the newest message that line told of
         self.redone: set[str] = set()               # tweets of the round tried once more
 
     def hear(self, row: dict, now: int) -> None:
@@ -20730,7 +21061,7 @@ class BotGroup(RoundGroup):
             return
         if self.state == "wait":
             self.state, self.note, self.told = "open", "", ""
-            self.sends, self.fails, self.barred, self.next_try = 0, 0, 0, 0.0
+            self.sends, self.fails, self.barred, self.next_try, self.said = 0, 0, 0, 0.0, {}
             trace_click(f"القروب {self.id[-6:]}: فُتحت فترة عند {time.strftime('%H:%M:%S', time.localtime(last['at'] / 1000))}")
         self.round, self.begun, self.end = last["at"], last["at"], 0
         own = next((row["at"] for row in last["tweets"] if self.mine(row)), 0)
@@ -20738,10 +21069,10 @@ class BotGroup(RoundGroup):
             self.shared, self.state, self.redone = own, "on", set()
             super().judge()
 
-    def members(self) -> int:
-        """How many others sent tweets in the round now on."""
+    def joined_by_others(self) -> bool:
+        """Whether enough others sent tweets in the round now on."""
         rounds = self.rounds()
-        return len({row["u"] for row in rounds[-1]["tweets"] if not self.mine(row)}) if rounds else 0
+        return bool(rounds) and len({row["u"] for row in rounds[-1]["tweets"] if not self.mine(row)}) >= BOT_MEMBERS[rounds[-1]["signed"]]
 
     def locked(self) -> bool:
         """Whether only its admins may send there now, as far as was read."""
@@ -20811,7 +21142,21 @@ class BotGroup(RoundGroup):
         self.prune(self.round)
         self.tweets, self.placed, self.redone, self.logged = {}, set(), set(), ()
         self.begun = self.end = self.shared = self.shut = 0
-        self.sends, self.fails, self.barred, self.next_try = 0, 0, 0, 0.0
+        self.sends, self.fails, self.barred, self.next_try, self.said = 0, 0, 0, 0.0, {}
+
+    def told_by(self, me: str, came: dict, words: str = "", mark: int = 0) -> None:
+        """X took what the account said there: it is among its messages from now on, as a look at it would tell of it."""
+        row = {"s": str(came["seq"]), "at": int(came.get("at") or 0) or seq_time(int(came["seq"])), "u": me}
+        if mark:
+            row.update(k="r", r=str(mark), x=0)
+        elif tweet := extract_status_id(words):
+            by = re.search(r"x\.com/(\w+)/status/", words)
+            row.update(k="t", w=[[tweet, by.group(1) if by and by.group(1) != "i" else ""]])
+        else:
+            row.update(k="w", t=words, i=str(came.get("id") or ""))
+        self.rows[int(row["s"])] = row
+        self.looked = max(self.looked, row["at"])
+        self.judge()
 
 
 class BotRun(RoundRun):
@@ -20834,6 +21179,13 @@ class BotRun(RoundRun):
         self.list_at, self.newest, self.weight, self.glances, self.first = 0.0, "0", 1.0, 0, 30       # (first: how many are asked for at first)
         self.blind = False
         self.looks: deque = deque()                 # when groups were looked at, in the last minute
+        # What it says goes straight to X, signed with the account's signing key (pen: it is kept), unless X does not take it so.
+        self.pen, self.pen_tries, self.pen_next, self.straight_from = False, 0, 0.0, 0.0
+        # X's live line (listen): the work it is heard by, since when (X's clock, 0: not yet), when it is begun again, and how
+        # often it did not tell what a look found.
+        # (perch: only the chat's own page may open that line, so what comes is awaited there; -1: not there either)
+        self.live: ChatWork | None = None
+        self.live_since, self.live_next, self.deaf, self.perch = 0, 0.0, 0, 0
         self.redo: list[dict] = []                  # tweets tried once more
         self.pace, self.handed = BOT_TWEET_SECONDS, 0.0
         self.feed: list[dict] = []
@@ -20877,6 +21229,7 @@ class BotRun(RoundRun):
         self.page, self.me = page, session_cookies(page)[1]
         self.tell()
         super().begin(page)
+        self.pen = pen_kept(page)
         opened = self.names("open", "on")
         self.note("start", f"بدأتُ متابعة {groups_count(sum(group.state != 'skip' for group in self.groups))}" + (f"، والمفتوح الآن: {opened}" if opened else "، ولا يوجد دعم مفتوح الآن"))
 
@@ -20906,6 +21259,7 @@ class BotRun(RoundRun):
             if group.state == "say":                # (what failed in it is not known any more: it is gone through again)
                 group.state = "over"
         if moved:
+            self.pen, self.live, self.live_since, self.live_next = pen_kept(page), None, 0, 0.0
             self.watch, self.watched, self.lost, self.offline = None, {}, 0, False
             self.hold = self.list_at = 0.0
             self.opened_for.clear()
@@ -21024,7 +21378,7 @@ class BotRun(RoundRun):
 
     def list_due(self, idle: bool) -> bool:
         now = time.monotonic()
-        return now >= self.hold and self.waiting() > BOT_FEW and now - self.list_at >= (BOT_LIST_BLIND if self.blind else BOT_LIST[not idle] * self.weight)
+        return now >= self.hold and self.waiting() > BOT_FEW and now - self.list_at >= (BOT_LIST_BLIND if self.blind else BOT_LIST[not idle] * self.weight * (BOT_LIST_LIVE if self.live_since else 1))
 
     def due(self, idle: bool = False) -> list[RoundGroup]:
         now, slow = time.monotonic(), self.slow()
@@ -21032,7 +21386,7 @@ class BotRun(RoundRun):
             self.looks.popleft()
         room = BOT_LOOKS_A_MINUTE - len(self.looks)
         waiting = self.waiting()
-        turns = max(ROUND_LOOK_CLOSED, waiting * 60 / ROUND_LOOKS_A_MINUTE) * slow if self.blind or waiting <= BOT_FEW else BOT_LIST_BLIND
+        turns = max(BOT_CLOSED[self.live_since > 0], waiting * 60 / ROUND_LOOKS_A_MINUTE) * slow if self.blind or waiting <= BOT_FEW else BOT_LIST_BLIND
         pace = {"on": ROUND_LOOK_IDLE if idle else ROUND_LOOK_BUSY, "open": ROUND_LOOK_IDLE if idle else 2 * ROUND_LOOK_IDLE, "say": ROUND_LOOK_IDLE}
         rows = []
         for group in self.groups if now >= self.hold and room > 0 else []:
@@ -21096,6 +21450,9 @@ class BotRun(RoundRun):
                 self.look(page, groups, listed)
 
     def news(self, page, busy: bool) -> None:
+        self.overhear(page)
+        if not busy:
+            self.listen(page)
         if self.watch is not None:
             return super().news(page, busy)
         if busy and self.lost <= 3 and not self.late():
@@ -21109,14 +21466,85 @@ class BotRun(RoundRun):
         now = time.monotonic()
         return any(group.state in ("on", "open", "say") and now >= group.rest_until and now - group.asked > 3 * ROUND_LOOK_BUSY for group in self.groups)
 
+    def in_rounds(self) -> bool:
+        return any(group.state in ("open", "on", "over", "say") for group in self.groups)
+
     def ready(self, page, busy: bool) -> bool:
-        if not busy and "/i/chat/" in (page.url or "") and not any(group.state in ("open", "on", "over", "say") for group in self.groups):
+        if not busy and "/i/chat" in (page.url or "") and not (self.perch > 0 and re.search(r"/i/chat/?(?:[?#]|$)", page.url)) and not self.in_rounds():
             try:                                    # (a group's page left open goes on drawing all that comes in it)
                 goto_x(page, HOME_URL)
             except Exception as exc:
                 if browser_closed_error(exc):
                     raise
         return super().ready(page, busy)
+
+    # ---- X's live line
+
+    def listen(self, page) -> None:
+        """(No tweet is waiting.) What happens in the groups is heard as it happens, on the line X's own chat listens on. The looks
+        go on beside it, for what it does not bring."""
+        if self.live is None and time.monotonic() >= self.live_next:
+            self.live_next = time.monotonic() + 20
+            if self.perch > 0 and "/i/chat" not in (page.url or ""):
+                if self.in_rounds():
+                    return
+                if why := self.visit_chat(page, 45.0):
+                    trace_click(f"البوت: لم تُفتح الدردشة لسماع القناة المباشرة ({why})")
+                    self.perch = self.perch + 1 if self.perch < 3 else -1
+                    self.live_next = time.monotonic() + 600
+                    return
+                self.perch = 1
+            self.live = ChatWork(page, "live", groups=[group.id for group in self.groups if group.state not in ("skip", "done", "stop")], **self.asks)
+            self.live.begin()
+
+    def overhear(self, page) -> None:
+        """What came on that line by now."""
+        if self.live is None:
+            return
+        said = self.live.news(0) if self.live.page is page else None
+        for row in (said or {}).get("pages") or []:
+            if "on" in row:
+                self.live_since = self.clock() if row["on"] else 0
+                trace_click("البوت: قناة X المباشرة " + ("مفتوحة" if row["on"] else "انقطعت"))
+            elif group := next((one for one in self.groups if one.id == row["group"]), None):
+                self.happened(group, row)
+        if said is None or said.get("over"):        # (its page moved, or X does not give it)
+            self.live, self.live_since = None, 0
+            if said is not None:
+                trace_click(f"البوت: لا قناة مباشرة الآن ({said.get('how')} {said.get('why') or ''})")
+                self.live_next = time.monotonic() + 600
+                if said.get("how") == "policy" and self.perch >= 0:
+                    self.perch, self.live_next = (-1, self.live_next) if "/i/chat" in (page.url or "") else (1, 0.0)
+
+    def happened(self, group: RoundGroup, row: dict) -> None:
+        """Something that has just happened in a group. When something before it was missed, or it did not open, the group is
+        looked at."""
+        seq, now = int(row["seq"]), time.monotonic()
+        if group.state not in ("wait", "open", "on", "over", "say") or seq <= group.top:
+            return
+        signs, group.overheard, self.deaf = row.get("signs") or [], seq, 0
+        if not row.get("closed") and int(row.get("prev") or 0) == group.top:
+            super().heard(group, {"new": True, "top": seq, "low": seq, "messages": 1, "signs": signs})
+            group.judge()
+        elif group.state == "wait":
+            group.hot = group.hot or any(sign["k"] in "tnlx" for sign in signs) or now - group.asked >= BOT_CLOSED_LOOK
+        elif now - group.asked > 4:
+            group.asked = 0.0
+
+    def heard(self, group: RoundGroup, row: dict) -> None:
+        since = self.live_since
+        if since and row.get("new") and any(int(sign["s"]) > max(group.top, group.overheard) and since < sign["at"] < self.clock() - 10_000 for sign in row.get("signs") or []):
+            self.deaf += 1                          # (a look found what the line had not told)
+            if self.deaf > 2:
+                trace_click("البوت: القناة المباشرة لا تنقل كل شيء، تُفتح من جديد بعد قليل")
+                self.live.end()
+                self.live, self.live_since, self.deaf, self.live_next = None, 0, 0, time.monotonic() + 300
+        super().heard(group, row)
+
+    def close(self) -> None:
+        if self.live is not None and not self.closed:
+            self.live.end()
+        super().close()
 
     def fresh(self, page, group: RoundGroup, seconds: float = 15.0) -> bool:
         """What is in this group now, read at once. Whether it was."""
@@ -21143,6 +21571,9 @@ class BotRun(RoundRun):
     def errand(self, page) -> bool:
         """(Between two tweets.) What is to be sent in a group now, one thing at a time. Whether the page was used for it."""
         now = time.monotonic()
+        if not self.pen and self.pen_tries < BOT_PEN[0] and now >= self.pen_next and not self.in_rounds():
+            self.get_pen(page)
+            return True
         for group in sorted((one for one in self.groups if one.state == "open"), key=RoundGroup.ends):
             if now >= group.next_try and self.may_share(group):
                 self.share(page, group)
@@ -21155,7 +21586,7 @@ class BotRun(RoundRun):
     def may_share(self, group: RoundGroup) -> bool:
         """Whether the tweet is to be sent in this group now: a round is on there, its members are sending, and it can be done."""
         clock = self.clock()
-        if self.broke or group.count_done >= self.asked.hours or clock >= self.until or clock - group.looked > 90_000 or group.locked() or group.members() < BOT_MEMBERS:
+        if self.broke or group.count_done >= self.asked.hours or clock >= self.until or clock - group.looked > 90_000 or group.locked() or not group.joined_by_others():
             return False
         if name_end_minute(group.name) is not None and group.ends() - clock < 45_000:
             return False                            # (it is about to close)
@@ -21167,9 +21598,94 @@ class BotRun(RoundRun):
         group.note = ""
         return True
 
+    def visit_chat(self, page, seconds: float, then=None) -> str:
+        """X's chat, opened at the list of the chats (then: what is done once it is there). "" or why it did not open."""
+        self.drop_look()
+        moves = _in_page_state(page)
+        moves["since_full"] = moves["full_at"]      # (the next tweet is loaded in full)
+        with ChatDoor(page, self.pin) as door:
+            try:
+                door.open(CHAT_URLS[0])
+                until = time.monotonic() + seconds
+                while time.monotonic() < until:
+                    if self.should_stop():
+                        raise JobStopped
+                    if problem := door.tend():
+                        return problem.rstrip(".")
+                    if door.taken_in() or door.shown and time.monotonic() - door.shown > 10:
+                        return then() or "" if then else ""
+                    page.wait_for_timeout(700)
+            except JobStopped:
+                raise
+            except Exception as exc:
+                if browser_closed_error(exc):
+                    raise
+        return "لم تُفتح الدردشة"
+
+    def get_pen(self, page) -> None:
+        """The account's signing key is not kept yet: X's chat is opened for it, while no round is on. (Without it, what is said
+        in a group is written in the group's own page.)"""
+        self.pen_tries, self.pen_next = self.pen_tries + 1, time.monotonic() + BOT_PEN[1]
+        self.say("أفتح الدردشة هذه المرة فقط، لأرسل بعدها في القروبات بدون فتحها…")
+        why = self.visit_chat(page, 90.0, lambda: "" if take_pen(page, 20.0, self.should_stop) else "لم يظهر مفتاحه")
+        self.pen = not why
+        if self.pen:
+            self.note("start", "جاهز: أرسل في القروبات مباشرة، بدون فتح الدردشة")
+        elif self.pen_tries == 1:
+            self.note("miss", f"الإرسال المباشر غير جاهز بعد ({why})، فأرسل من صفحة الدردشة")
+
+    def leave_chat(self, page) -> None:
+        self.pen = self.chat.leave(page) or self.pen
+        if self.chat.learned:                       # (X takes messages at another place now: this way is tried again at once)
+            self.chat.learned, self.straight_from = False, 0.0
+
+    def straight(self) -> bool:
+        """Whether what is said in a group goes straight to X now."""
+        return self.pen and time.monotonic() >= self.straight_from
+
+    def speak(self, page, group: RoundGroup, words: str = "", mark: int = 0) -> tuple[str, str]:
+        """Something said in a group (words, or a 🔥 on the message of this number), put straight to X from the page now open: the
+        chat is not opened. (how, why): "sent" (X has it), "unsure" (no answer came: it may be there), "unsent" (X does not take
+        it now), or "no" (not this way: it is for the group's own page)."""
+        ids = group.said.setdefault(words or f"{FIRE}{mark}", (str(uuid.uuid4()), str(uuid.uuid4())))
+        work = ChatWork(page, "say", group=group.id, id=ids[0], patience=20000, **({"mark": {"on": str(mark), "is": FIRE}} if mark else {"words": words, "card": ids[1]}))
+        work.begin()
+        if not work.id:
+            return "unsent", "لم تكن الصفحة جاهزة"
+        came, how, why = None, "lost", ""
+        until = time.monotonic() + 60
+        try:
+            while time.monotonic() < until and (said := work.news()) is not None:
+                came = (said.get("pages") or [came])[-1]
+                if said.get("over"):
+                    how, why = str(said["how"]), str(said.get("why") or "")
+                    break
+        finally:
+            work.end()
+        trace_click(f"القروب {group.id[-6:]}: إرسال مباشر: " + (f"وصل ({came['seq'][-6:]})" if came and came.get("seq") else f"{how} {why}"))
+        if how == "done":
+            if not came or not came.get("seq"):
+                return "unsure", ""
+            group.told_by(self.me, came, words, mark)
+            self.changed = True
+            return "sent", ""
+        if how == "unsent" and why in BOT_FAILURES:
+            return "unsent", BOT_FAILURES[why][0]
+        if how in ("net", "lost", "error"):
+            self.straight_from = time.monotonic() + BOT_STRAIGHT_OFF if how == "error" else self.straight_from
+            return "unsure", ""
+        if how == "limited":
+            return "unsent", BOT_FAILURES["4"][0]
+        if how == "unsigned":                       # (its signing key is another by now)
+            self.pen, self.pen_tries, self.pen_next = False, min(self.pen_tries, BOT_PEN[0] - 1), 0.0
+        elif how != "key":
+            self.straight_from = time.monotonic() + BOT_STRAIGHT_OFF
+            self.note("miss", "لم يقبل X الإرسال المباشر، فأرسل من صفحة الدردشة")
+        return "no", ""
+
     def share(self, page, group: RoundGroup) -> None:
         there = lambda: group.state == "on"         # (judge() found it among the round's tweets)
-        if group.sends:                             # (it left the box before, and did not show: sent again only when the group was read since)
+        if group.sends:                             # (it left before, and did not show: sent again only when the group was read since)
             read = self.fresh(page, group)
             if there():
                 return self.joined(group)
@@ -21180,43 +21696,74 @@ class BotRun(RoundRun):
             self.note("bad", why)
             return
         self.say(f"أشارك التغريدة في {group.name}…")
-        why = self.chat.open(page, group.id)
-        if not why:                                 # (its page took its time: only as the group is at this very moment, never after its end)
-            if not self.fresh(page, group):
-                group.next_try = time.monotonic() + 10
-                return
-            if there():
-                return self.joined(group)
-            if group.state != "open":
-                return self.note("skip", "أُغلق قبل أن أشارك فيه", group)
-            if not self.may_share(group):
-                return
-            why = self.chat.send(page, group.id, self.asked.tweet)
-            group.sends += not why
-        got = self.seen(page, group, there, 4.0 if why else 25.0)
+        how, why = "no", ""
+        try:
+            for straight in (True, False) if self.straight() else (False,):
+                self.chat.wants_pen = not self.pen and self.chat.misses < 3
+                if not straight and (why := self.chat.open(page, group.id)):
+                    how = "unsent"
+                    break
+                if not self.fresh(page, group):     # (only as the group is at this very moment, never after its end)
+                    group.next_try = time.monotonic() + 10
+                    return
+                if there():
+                    return self.joined(group)
+                if group.state != "open":
+                    return self.note("skip", "أُغلق قبل أن أشارك فيه", group)
+                if not self.may_share(group):
+                    return
+                if straight:
+                    how, why = self.speak(page, group, self.asked.tweet)
+                else:
+                    why = self.chat.send(page, group.id, self.asked.tweet)
+                    how = "unsent" if why else "unsure"
+                if how != "no":
+                    break
+            group.sends += how == "unsure"
+            got = there() or self.seen(page, group, there, 4.0 if why else BOT_SHOWS[not straight])
+        finally:
+            self.leave_chat(page)
         if there():
             return self.joined(group)
         if group.state != "open":
             return self.note("skip", "أُغلق قبل أن تصل المشاركة", group)
         if why == BOT_SHUT:                         # (it may be opened to its members a moment later)
             group.barred += 1
-            group.next_try = time.monotonic() + BOT_AGAIN * group.barred
+            group.next_try = time.monotonic() + BOT_BARRED * group.barred
             return
-        self.missing(group, why or ("لم تظهر المشاركة في القروب" if got is False else "لم يُعرف هل وصلت المشاركة"))
+        self.missing(group, why or ("لم تظهر المشاركة في القروب" if got is False else "لم يُعرف هل وصلت المشاركة"), 1 if straight else 2)
 
     def joined(self, group: RoundGroup) -> None:
         group.sends, group.fails, group.barred, group.next_try, self.changed = 0, 0, 0, 0.0, True
         self.note("share", "شاركتُ التغريدة، وأنفّذ تغريدات الفترة", group)
 
-    def missing(self, group: RoundGroup, why: str) -> None:
+    def missing(self, group: RoundGroup, why: str, count: int = 1) -> None:
         """The tweet did not get there: once more a little later, or that round is left alone (none of its tweets is done)."""
-        group.fails, group.next_try = group.fails + 1, time.monotonic() + BOT_AGAIN
-        if group.fails < BOT_TRIES and group.sends < 2:
+        self.once_more(group, count, why)
+        if group.fails < BOT_TRIES and group.sends < BOT_SENDS:
+            trace_click(f"القروب {group.id[-6:]}: {why}. تُعاد المحاولة")
             return
         group.turn("wait")
         group.note = f"تعذّرت المشاركة: {why}"
         self.note("bad", group.note, group)
         notify_task_done(False, f"{group.name}: {group.note}.")
+
+    @staticmethod
+    def once_more(group: RoundGroup, count: int, why: str = "") -> None:
+        held = next((counts for words, counts in BOT_FAILURES.values() if words == why), 0)
+        group.fails += max(count, held)
+        group.next_try = time.monotonic() + (BOT_HELD if held else BOT_AGAIN[min(group.fails, len(BOT_AGAIN)) - 1])
+
+    def tell_done(self, page, group: RoundGroup, way: str, message: str) -> tuple[str, str, int]:
+        """The members' word, or their 🔥 on that message. (how, why: see speak; how much of the tries it counts for)"""
+        if self.straight():
+            on = next((seq for seq, row in group.rows.items() if way == FIRE and row.get("i") == message), 0)
+            how, why = self.speak(page, group, "" if on else way, on) if on or way != FIRE else ("no", "")
+            if how != "no":
+                return how, why, 1
+        self.chat.wants_pen = not self.pen and self.chat.misses < 3
+        why = self.chat.fire(page, group.id, message) if way == FIRE else self.chat.send(page, group.id, way)
+        return "unsent" if why else "unsure", why, 2
 
     def finish(self, page, group: RoundGroup) -> bool:
         """(All of a round is done.) That is told in the group as its members do, unless too much of it failed. Whether the page
@@ -21244,23 +21791,26 @@ class BotRun(RoundRun):
             return False
         if way != FIRE and group.locked():          # (only its admins send there now: they open it for the «تم»s)
             return False
-        why, got = "", None
-        if group.sends and not self.fresh(page, group):         # (it left the box before: sent again only when the group was read since)
+        why, got, count = "", None, 1
+        if group.sends and not self.fresh(page, group):         # (it left before: sent again only when the group was read since)
             why = "لم يُعرف هل وصل"
         elif not there():
             self.say(f"أضع {FIRE} في {group.name}…" if way == FIRE else f"أرسل «{way}» في {group.name}…")
-            why = self.chat.fire(page, group.id, message) if way == FIRE else self.chat.send(page, group.id, way)
-            group.sends += not why
-            got = self.seen(page, group, there, 4.0 if why else 20.0)
+            try:
+                how, why, count = self.tell_done(page, group, way, message)
+                group.sends += how == "unsure"
+                got = there() or self.seen(page, group, there, 4.0 if why else BOT_SHOWS[count > 1])
+            finally:
+                self.leave_chat(page)
         if there():
             self.close_round(group, group.own_sign())
             return True
-        group.barred += why == BOT_SHUT
-        group.next_try = time.monotonic() + BOT_AGAIN * max(1, group.barred)
         if why == BOT_SHUT:
+            group.barred += 1
+            group.next_try = time.monotonic() + BOT_BARRED * group.barred
             return True
-        group.fails += 1
-        if group.fails >= BOT_TRIES or group.sends >= 2:
+        self.once_more(group, count, why)
+        if group.fails >= BOT_TRIES or group.sends >= BOT_SENDS:
             why = why or ("لم يظهر في القروب" if got is False else "لم يُعرف هل وصل")
             self.close_round(group, "", f"أكملتُه، لكن {why}. " + (f"ضع {FIRE} بنفسك" if way == FIRE else f"أرسل «{way}» بنفسك"), True)
         return True

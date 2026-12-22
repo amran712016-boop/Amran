@@ -903,7 +903,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       color: var(--text-2);
       white-space: nowrap;
     }
-    .wait-groups input[type="checkbox"], .notes-row input[type="checkbox"] {
+    .wait-groups input[type="checkbox"] {
       -webkit-appearance: none;
       appearance: none;
       position: relative;
@@ -916,7 +916,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       transition: background 0.18s;
       cursor: pointer;
     }
-    .wait-groups input[type="checkbox"]::after, .notes-row input[type="checkbox"]::after {
+    .wait-groups input[type="checkbox"]::after {
       content: "";
       position: absolute;
       top: 2px;
@@ -928,8 +928,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
       box-shadow: 0 1px 2px rgba(16, 24, 40, 0.25);
       transition: transform 0.18s var(--ease);
     }
-    .wait-groups input[type="checkbox"]:checked, .notes-row input[type="checkbox"]:checked { background: var(--brand); }
-    .wait-groups input[type="checkbox"]:checked::after, .notes-row input[type="checkbox"]:checked::after { transform: translateX(-12px); }
+    .wait-groups input[type="checkbox"]:checked { background: var(--brand); }
+    .wait-groups input[type="checkbox"]:checked::after { transform: translateX(-12px); }
     input.wait-sec {
       width: 38px;
       min-height: 24px;
@@ -994,10 +994,6 @@ EMBEDDED_PAGE = r'''<!doctype html>
     }
     .pick .meta { font-size: 11px; color: var(--text-3); }
 
-    /* «حفظ رسائل القروب»: the user's answer, to be changed at any time (there while the control panel keeps them) */
-    .notes-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 10px; padding: 9px 11px; border: 1px solid var(--line-2); border-radius: 12px; cursor: pointer; }
-    .notes-row b { display: block; font-size: 12.5px; font-weight: 600; color: var(--text); }
-    .notes-row small { display: block; margin-top: 2px; font-size: 11.5px; line-height: 1.65; color: var(--text-3); }
     .links-box { margin-top: 8px; }
     #tweet-links {
       display: block;
@@ -2459,10 +2455,6 @@ EMBEDDED_PAGE = r'''<!doctype html>
               <button id="links-clear" class="btn btn-ghost ic i-x" type="button">مسح</button>
             </div>
           </div>
-          {% if control_on %}<label id="notes-row" class="notes-row" for="notes-on" hidden>
-            <span><b>حفظ رسائل القروب</b><small>تُحفظ رسائل القروبات التي تعمل عليها في خادم البرنامج، لتعليم نموذج الذكاء الاصطناعي وتطوير البرنامج. لا تُحفظ أسماء الأعضاء ولا محادثاتك الخاصة.</small></span>
-            <input id="notes-on" type="checkbox">
-          </label>{% endif %}
         </section>
 
         <section class="block">
@@ -2699,7 +2691,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     <span class="danger-icon ic i-hash" aria-hidden="true"></span>
     <b id="notes-title" class="danger-title">حفظ رسائل القروب</b>
     <p id="notes-note" class="danger-note">السماح بحفظ رسائل القروبات التي تعمل عليها، لاستخدامها في تعليم نموذج الذكاء الاصطناعي، للمساعدة في تطوير البرنامج للقيام بجميع المهام بدلًا عنك.</p>
-    <p class="danger-note">لا تُحفظ أسماء الأعضاء، ولا محادثاتك الخاصة، ولا رمز الدردشة. يمكنك إيقاف الحفظ في أي وقت من قسم «القروب»، والتنفيذ يعمل في الحالتين.</p>
+    <p class="danger-note">لا تُحفظ أسماء الأعضاء، ولا محادثاتك الخاصة، ولا رمز الدردشة. الحفظ مؤقت، والتنفيذ يعمل في الحالتين.</p>
     <div class="usage-foot">
       <button id="notes-no" class="btn btn-ghost" type="button">لا، شكرًا</button>
       <button id="notes-yes" class="btn btn-pine" type="button">موافق</button>
@@ -3914,26 +3906,16 @@ EMBEDDED_PAGE = r'''<!doctype html>
       if (!response.ok || !data.success) return;
       usageData = data;
       renderUsage();
-      renderNotes();
     } catch (_) {}
   }
-  // «حفظ رسائل القروب»: while the control panel keeps them, the user is asked once, as a task on a group starts; the
-  // switch in «القروب» changes the answer. The task goes on whichever it is.
-  const notesRow = document.getElementById("notes-row");
-  const notesOn = document.getElementById("notes-on");
+  // «حفظ رسائل القروب»: while the control panel keeps them, the user is asked once, as a task on a group starts. The task
+  // goes on whichever is chosen, and nothing of it stays in the page.
   const notesBox = document.getElementById("notes-box");
-  function renderNotes() {
-    const now = (usageData && usageData.notes) || {};
-    if (!notesRow) return;
-    notesRow.hidden = !now.on;
-    notesOn.checked = now.choice === "yes";
-  }
   async function chooseNotes(choice) {
     try {
       const data = await postJson("/group-notes", {choice});
       if (data.success && usageData) usageData.notes = data.notes;
     } catch (_) {}
-    renderNotes();                           // (as it was, when it was not kept)
     loadCommentsUsage(true);
   }
   function askNotes() {                      // (until one of the two is pressed)
@@ -3951,7 +3933,6 @@ EMBEDDED_PAGE = r'''<!doctype html>
       notesBox.firstElementChild.focus();
     });
   }
-  if (notesOn) notesOn.addEventListener("change", () => chooseNotes(notesOn.checked ? "yes" : "no"));
   // «سجل الرصيد» (from the control panel): every change to the balance, newest first: each paid service with its
   // tweet and the X account that did it (and a comment's text), each top-up; «المزيد» for older ones.
   const ledTabs = {sum: document.getElementById("usage-tab-sum"), led: document.getElementById("usage-tab-led")};
@@ -17231,8 +17212,8 @@ def group_chat_id(group_name: str) -> str:
     return "g" + digits if digits else ""
 
 
-# «رسائل القروبات»: while the control panel keeps them, and this app's user agreed to it (asked once, as a task on a group
-# starts; the switch in «القروب» changes the answer), what the collecting reads of a group is noted for the panel too: its
+# «رسائل القروبات»: while the control panel keeps them (for a time: until its owner stops it), and this app's user agreed to
+# it (asked once, as a task on a group starts), what the collecting reads of a group is noted for the panel too: its
 # messages with their times, and what changes in it (its permissions, its name, its members). Nothing more is asked of X
 # for that. A member goes as a mark made of its number at X, the same with every user of the group: no name and no account,
 # and the accounts named in what is written are taken out of it (a tweet's link still opens it, by its number). What was
@@ -17243,7 +17224,7 @@ GROUP_NOTES_DIR = DATA_DIR / "group-notes"
 GROUP_NOTES_WAITING = 40            # collectings waiting on the phone at most (the newest ones)…
 GROUP_NOTES_DAYS = 7                # …and for so long
 GROUP_NOTES_PIECE = 600             # messages sent at a time
-GROUP_NOTES_NOTICE = 2              # the notice shown to the user (notes-box in the page), counted when what it says changes
+GROUP_NOTES_NOTICE = 3              # the notice shown to the user (notes-box in the page), counted when what it says changes
 _group_notes_lock = threading.RLock()
 _group_notes_wake = threading.Event()
 _group_notes: dict = {}
@@ -17279,8 +17260,11 @@ def _group_notes_set(**changes) -> None:
 
 
 def group_notes_told(answer) -> None:
-    """The panel's word, as the control server's answers bring it (an older one says nothing of it: not kept)."""
-    _group_notes_set(on=isinstance(answer, dict) and answer.get("group_log") is True)
+    """The panel's word, as the control server's answers bring it (an older one says nothing of it: not kept). The user
+    answered for a keeping that is for a time: once the panel has stopped it, the answer is over with it, and another
+    keeping asks anew."""
+    word = answer.get("group_log") if isinstance(answer, dict) else None
+    _group_notes_set(on=word is True, **({"choice": ""} if word is False else {}))
 
 
 def group_notes_page() -> dict:
@@ -17442,7 +17426,7 @@ def send_group_notes(path: Path) -> None:
         if at >= len(pieces):
             given["run"] = {**note["run"], "ago": max(0, int(time.time()) - int(note["at"]))}
         if said.get("on") is not True:
-            return group_notes_told({})
+            return group_notes_told({"group_log": said.get("on")})
         if not group_notes_wanted():
             return
         said = post(z=base64.b64encode(zlib.compress(json.dumps(given, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))).decode("ascii"))
@@ -20749,7 +20733,7 @@ def comments_usage_endpoint(access_path: str):
 
 @app.post("/<access_path>/group-notes")
 def group_notes_endpoint(access_path: str):
-    """The user's answer to «حفظ رسائل القروب» (see group_notes_page), given once and changed at will."""
+    """The user's answer to «حفظ رسائل القروب» (see group_notes_page)."""
     if not hmac.compare_digest(access_path, ACCESS_PATH):
         abort(404)
     data = request.get_json(silent=True) or {}

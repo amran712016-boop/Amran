@@ -946,10 +946,6 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .links-button[aria-pressed="true"].ic::before { color: var(--brand); }
 
     #group-box { margin-top: 8px; }
-    .pick-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; margin-bottom: 4px; }
-    .pick-head .field-label { margin: 0; }
-    .pick-none { padding: 2px 6px; border: 0; border-radius: 7px; background: none; color: var(--brand); font-size: 12px; font-weight: 500; }
-    .pick-none:active { background: var(--brand-soft); }
     .saved-list { list-style: none; margin: 0; padding: 0; }
     #group-list {
       display: grid;
@@ -1142,8 +1138,6 @@ EMBEDDED_PAGE = r'''<!doctype html>
     }
     .choices .choice.is-on > .i { color: var(--tint, var(--brand)); transform: scale(1.08); }
     /* (of the groups chosen, only some have it) */
-    .choices .choice.is-mixed { border: 1px dashed var(--tint, var(--brand)); background: var(--surface); color: var(--text-2); }
-    .choices .choice.is-mixed > .i { color: var(--tint, var(--brand)); }
     .choices .choice::after {
       content: "";
       position: absolute;
@@ -1156,13 +1150,11 @@ EMBEDDED_PAGE = r'''<!doctype html>
       background: var(--surface);
       transition: background 0.18s, border-color 0.18s;
     }
-    .choices .choice.is-on::after, .choices .choice.is-mixed::after {
+    .choices .choice.is-on::after {
       border-color: var(--tint, var(--brand));
       background: var(--tint, var(--brand)) center / 9px no-repeat;
       background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
     }
-    .choices .choice.is-mixed::after { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.8' stroke-linecap='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E"); }
-    .acts-note { margin-top: 7px; }
     .c-repost { --tint: var(--c-repost); }
     .c-like { --tint: var(--c-like); }
     .c-bookmark { --tint: var(--c-bookmark); }
@@ -1337,6 +1329,11 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .task-groups .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 500; line-height: 1.5; text-align: right; }
     .task-groups b { direction: ltr; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-2); }
     .task-groups small { grid-column: 1 / -1; font-size: 11.5px; line-height: 1.55; color: var(--text-3); }
+    .task-groups .can-stop { grid-template-columns: minmax(0, 1fr) auto auto; }
+    .task-groups .can-stop small { grid-column: 1 / 3; }
+    .group-stop { grid-column: 3; grid-row: 1 / span 2; align-self: center; min-height: 30px; padding: 0 11px; border: 1px solid var(--bad-line); border-radius: 8px; background: none; color: var(--bad); font-size: 11.5px; font-weight: 500; }
+    .group-stop:active { background: var(--bad-soft); }
+    .group-stop:disabled { border-color: var(--line-2); color: var(--text-3); }
     .task-groups i { font-style: normal; font-weight: 500; }
     .task-groups i::before {
       content: "";
@@ -2520,12 +2517,9 @@ EMBEDDED_PAGE = r'''<!doctype html>
             <button id="links-button" class="btn btn-ghost links-button ic i-link" type="button" aria-pressed="false" aria-controls="links-box" title="روابط التغريدات" aria-label="روابط التغريدات">الروابط</button>
           </div>
           <div id="group-box" class="saved-sessions" hidden>
-            <div class="pick-head">
-              <p id="pick-label" class="field-label" aria-live="polite">اختر قروبًا أو أكثر</p>
-              <button id="pick-none" class="pick-none" type="button" hidden>إلغاء الاختيار</button>
-            </div>
+            <p class="field-label">اختر القروب</p>
             <ul id="group-list" class="saved-list"></ul>
-            <ul id="mine-list" class="mine-list" aria-label="القروبات المختارة وإجراءات كل منها" hidden></ul>
+            <ul id="mine-list" class="mine-list" aria-label="القروب المختار وإجراءاته" hidden></ul>
             <p id="mine-hint" class="hint mine-hint" hidden>يبدأ من أول تغريدة في فترة الدعم ويستمر حتى إغلاقها. للبدء من تغريدة معيّنة انقر اسم القروب.</p>
           </div>
           <div id="links-box" class="links-box" hidden>
@@ -2541,7 +2535,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
         <section class="block">
           <div class="block-head">
             <h2><span class="sec" aria-hidden="true"><i class="i i-zap"></i></span>الإجراءات</h2>
-            <p>لكل قروب إجراءاته كما في اسمه، وهذه لتغييرها في القروبات المختارة كلها، ولتغريدات الروابط.</p>
+            <p>لكل قروب إجراءاته كما في اسمه، وهذه لتغييرها، ولتغريدات الروابط.</p>
           </div>
           <div class="choices" role="group" aria-label="الإجراءات">
             <label class="choice is-on c-repost" title="فقط إذا لم تكن الإعادة مفعّلة."><input id="action-repost" type="checkbox" checked><i class="i i-repeat" aria-hidden="true"></i><span class="choice-title">إعادة النشر</span></label>
@@ -2549,7 +2543,6 @@ EMBEDDED_PAGE = r'''<!doctype html>
             <label class="choice is-on c-bookmark" title="فقط إذا لم يكن المنشور محفوظًا."><input id="action-bookmark" type="checkbox" checked><i class="i i-bookmark" aria-hidden="true"></i><span class="choice-title">المرجعية</span></label>
             <label class="choice c-comment" title="يُنشر رد على التغريدة المستخرجة."><input id="action-comment" type="checkbox"><i class="i i-msg" aria-hidden="true"></i><span class="choice-title">التعليقات</span></label>
           </div>
-          <p id="acts-note" class="hint acts-note" hidden>تغييرها هنا يشمل القروبات المختارة كلها.</p>
           <div id="reply-voice" class="reply-voice" hidden>
             <span class="voice-label">صيغة الرد</span>
             <div class="voices" role="radiogroup" aria-label="صيغة الرد">
@@ -2959,7 +2952,6 @@ EMBEDDED_PAGE = r'''<!doctype html>
   const waitGroupsLabel = document.getElementById("wait-groups-label");
   const MAX_LINKS = {{ max_links|tojson }};
   const MAX_ACCOUNTS = {{ max_accounts|tojson }};
-  const MAX_GROUPS = {{ max_groups|tojson }};
   let linksMode = false;
   // Each tweet in the pasted text once, in order: "handle/id", or "id" for a link without the
   // author's name (x.com/i/web/status/…) or a bare tweet number.
@@ -3107,7 +3099,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
   // where that is not what its name says, and the tweet one is to begin from when a link was given for it (for one task).
   // All of it is the account's own: see accountState and its panel.
   let groupRows = [];
-  let chosen = [];
+  let chosen = [];                         // (the chosen group's id: one at a time)
   let groupActs = {};
   let groupFrom = {};
   let generalActs = ["repost", "like", "bookmark"];       // (for pasted links, and for a group whose name says nothing of it)
@@ -3116,9 +3108,6 @@ EMBEDDED_PAGE = r'''<!doctype html>
   const fromOf = {};                       // (the given links of the other accounts, until they are shown again)
   const mineList = document.getElementById("mine-list");
   const mineHint = document.getElementById("mine-hint");
-  const pickLabel = document.getElementById("pick-label");
-  const pickNone = document.getElementById("pick-none");
-  const actsNote = document.getElementById("acts-note");
   try {
     ["x_selected_group", "x_tweet_links", "x_links_mode", "x_stop_open", "x_stop_lock"].forEach((name) => localStorage.removeItem(name));
   } catch (_) {}
@@ -3145,39 +3134,26 @@ EMBEDDED_PAGE = r'''<!doctype html>
   }
   const byGroups = () => !linksMode && chosen.length > 0;
   function selectedActions() {
-    return byGroups() ? ACTS.filter((key) => chosen.some((id) => actsOf(id).includes(key))) : generalActs.slice();
+    return byGroups() ? actsOf(chosen[0]).slice() : generalActs.slice();
   }
-  // The four tiles: what is done on the pasted links, or in all of the chosen groups together (a dash: in some of them).
-  let tileWas = {};                        // (the groups that had it, when it was pressed while only some did)
+  // The four tiles: what is done in the chosen group, or on the pasted links.
   function paintTiles() {
-    const groups = byGroups() ? chosen : [];
+    const acts = selectedActions();
     ACTS.forEach((key) => {
-      const having = groups.filter((id) => actsOf(id).includes(key)).length;
       const box = document.getElementById("action-" + key);
-      box.checked = groups.length ? having === groups.length : generalActs.includes(key);
-      box.indeterminate = !box.checked && having > 0;
+      box.checked = acts.includes(key);
       box.parentNode.classList.toggle("is-on", box.checked);
-      box.parentNode.classList.toggle("is-mixed", box.indeterminate);
     });
-    actsNote.hidden = groups.length < 2;
     syncGemini();
   }
-  function pressTile(key) {                // (in some of the groups: then in all, then in none, then as it was)
-    if (byGroups()) {
-      const having = chosen.filter((id) => actsOf(id).includes(key));
-      const some = having.length > 0 && having.length < chosen.length;
-      if (some) tileWas[key] = having;
-      const want = some ? chosen : having.length ? [] : (tileWas[key] || chosen);
-      chosen.forEach((id) => setActs(id, want.includes(id) ? actsOf(id).concat(key) : actsOf(id).filter((one) => one !== key)));
-      paintGroups();
-    } else {
-      generalActs = ACTS.filter((one) => generalActs.includes(one) !== (one === key));
-      paintTiles();
-    }
+  function pressTile(key) {
+    const now = selectedActions();
+    const acts = ACTS.filter((one) => now.includes(one) !== (one === key));
+    if (byGroups()) { setActs(chosen[0], acts); paintGroups(); } else { generalActs = acts; paintTiles(); }
     keepGroups();
   }
   ACTS.forEach((key) => document.getElementById("action-" + key).addEventListener("change", () => pressTile(key)));
-  // The groups to choose from, and under them a line for each chosen one.
+  // The groups to choose from, and under them the chosen one's line.
   const mineRows = new Map();
   function mineRow(id) {
     const item = document.createElement("li");
@@ -3198,7 +3174,6 @@ EMBEDDED_PAGE = r'''<!doctype html>
       act.addEventListener("click", () => {
         const now = actsOf(id);
         setActs(id, now.includes(key) ? now.filter((one) => one !== key) : now.concat(key));
-        tileWas = {};
         paintGroups();
         keepGroups();
       });
@@ -3226,7 +3201,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       paintMine();
       field.focus();
     });
-    item.querySelector(".mine-off").addEventListener("click", () => toggleGroup(id));
+    item.querySelector(".mine-off").addEventListener("click", () => chooseGroup(""));
     return {item, acts, field, clear, open, who: item.querySelector(".mine-who"), hint: item.querySelector("small")};
   }
   function paintMine() {
@@ -3243,8 +3218,6 @@ EMBEDDED_PAGE = r'''<!doctype html>
       row.item.classList.toggle("has-from", Boolean(groupFrom[id]));
     });
     mineList.hidden = mineHint.hidden = !chosen.length;
-    pickNone.hidden = chosen.length < 2;
-    pickLabel.textContent = chosen.length ? "القروبات المختارة: " + chosen.length : "اختر قروبًا أو أكثر";
     fadeEdges(mineList);
   }
   mineList.addEventListener("scroll", () => fadeEdges(mineList), {passive: true});
@@ -3257,23 +3230,13 @@ EMBEDDED_PAGE = r'''<!doctype html>
     paintMine();
     paintTiles();
   }
-  function toggleGroup(id) {
-    const on = !chosen.includes(id);
-    if (on && chosen.length >= MAX_GROUPS) { showNotice("الحد الأقصى " + groupsCount(MAX_GROUPS) + " في المرة الواحدة.", false); return; }
-    chosen = on ? chosen.concat(id) : chosen.filter((one) => one !== id);
-    if (!on) delete groupFrom[id];
-    tileWas = {};
+  function chooseGroup(id) {               // (in place of the one before; "": none)
+    if (id === (chosen[0] || "")) return;
+    chosen = id ? [id] : [];
+    groupFrom = {};
     paintGroups();
-    if (on) mineList.scrollTop = mineList.scrollHeight;
     keepGroups();
   }
-  pickNone.addEventListener("click", () => {
-    chosen = [];
-    groupFrom = {};
-    tileWas = {};
-    paintGroups();
-    keepGroups();
-  });
   function renderGroups() {
     groupBox.hidden = linksMode || groupRows.length === 0;
     // Three rows, or fewer when there are fewer groups (no empty rows under them).
@@ -3289,7 +3252,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       who.className = "who";
       who.textContent = row.name;
       pick.append(who);
-      pick.addEventListener("click", () => toggleGroup(row.id));
+      pick.addEventListener("click", () => chooseGroup(row.id));
       item.append(pick);
       groupList.appendChild(item);
     });
@@ -3298,11 +3261,10 @@ EMBEDDED_PAGE = r'''<!doctype html>
   // (state: {rows, chosen, acts, from, general}; what is not in it is empty, but the general actions stay as they are)
   function setGroups(state) {
     groupRows = cleanRows(state.rows);
-    chosen = (Array.isArray(state.chosen) ? state.chosen : []).filter((id, at, all) => groupOf(id) && all.indexOf(id) === at).slice(0, MAX_GROUPS);
+    chosen = (Array.isArray(state.chosen) ? state.chosen : []).filter((id) => groupOf(id)).slice(-1);
     groupActs = cleanActs(state.acts);
     groupFrom = state.from || {};
     if (onlyActs(state.general).length) generalActs = onlyActs(state.general);
-    tileWas = {};
     renderGroups();
   }
   function keepGroups() {
@@ -3434,8 +3396,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
   function roundTime(group) {
     return group.begun ? "من " + clockOf(group.begun) + (group.end ? " إلى " + clockOf(group.end) : "") : "";
   }
-  function paintTaskGroups(box, groups) {
-    const now = JSON.stringify(groups);
+  function paintTaskGroups(box, groups, stop) {    // (stop: while the task runs, each of them can be stopped alone)
+    const now = JSON.stringify([groups, stop ? [...stop.asked] : null]);
     if (box.shown === now) return;
     box.shown = now;
     box.hidden = groups.length < 2;
@@ -3454,6 +3416,17 @@ EMBEDDED_PAGE = r'''<!doctype html>
       const rest = [roundTime(group), group.note, group.missed ? "لم يكتمل في " + tweetsCount(group.missed) : ""].filter(Boolean);
       line.append(state, rest.length ? " · " + rest.join(" · ") : "");
       item.append(who, count, line);
+      if (stop && ["look", "on", "over", "wait"].includes(group.state)) {
+        const off = document.createElement("button");
+        off.type = "button";
+        off.className = "group-stop";
+        off.disabled = stop.asked.has(group.id);
+        off.textContent = off.disabled ? "يتوقف…" : "إيقاف";
+        off.setAttribute("aria-label", "إيقاف التنفيذ على " + group.name);
+        off.addEventListener("click", () => { stop.ask(group.id); paintTaskGroups(box, groups, stop); });
+        item.classList.add("can-stop");
+        item.append(off);
+      } else if (stop) stop.asked.delete(group.id);
       return item;
     }));
   }
@@ -3509,6 +3482,16 @@ EMBEDDED_PAGE = r'''<!doctype html>
       } catch (_) {}
       linksWanted = true;
     };
+    const groupStop = {asked: new Set(), ask: async (id) => {
+      groupStop.asked.add(id);
+      setTimeout(() => groupStop.asked.delete(id), 40000);
+      try {
+        const said = await postJson("/group-stop", {job_id: task.id, job_key: task.key, group: id});
+        if (said.success) return;
+        showNotice(said.message || "تعذّر إيقاف القروب.", false);
+      } catch (_) {}
+      groupStop.asked.delete(id);
+    }};
     stopButton.addEventListener("click", async () => {
       stopButton.disabled = true;
       try {
@@ -3577,7 +3560,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
         }
         if (task.token && task.token === tokenField.value.trim()) takeNames(groups);
       }
-      paintTaskGroups(card.querySelector(".task-groups"), groups);
+      paintTaskGroups(card.querySelector(".task-groups"), groups, data.status === "running" ? groupStop : null);
       card.dataset.status = data.status === "running" ? "running"
         : (data.status === "interrupted" ? "interrupted" : (data.success ? "done" : "failed"));
       const titles = {queue: "في الانتظار", login: "التحقق", prepare: "تجهيز", collect: "بحث عن البداية", act: "تنفيذ", watch: "متابعة"};
@@ -5256,7 +5239,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       if (links.length > MAX_LINKS) { showNotice("الحد الأقصى " + MAX_LINKS + " رابط في المهمة الواحدة.", false); linksField.focus(); return; }
     } else {
       if (!/^\d{4,8}$/.test(pin)) { showNotice("أدخل رمز الدردشة.", false); revealField(pinField); return; }
-      if (!groups.length) { showNotice(groupRows.length ? "اختر قروبًا أو أكثر." : "اعرض القروبات ثم اختر قروبًا أو أكثر.", false); return; }
+      if (!groups.length) { showNotice(groupRows.length ? "اختر القروب." : "اعرض القروبات ثم اختر القروب.", false); return; }
       const bare = groups.find((row) => !row.actions.length);
       if (bare) { showNotice("اختر إجراءً واحدًا على الأقل لقروب «" + bare.name + "».", false); return; }
       const wrong = groups.find((row) => row.link && !pastedTweets(row.link).length);
@@ -5322,7 +5305,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       }
       const accountRow = sessionRows.find((item) => item.token === authToken);
       const account = accountRow && accountRow.username ? "@" + accountRow.username : "";
-      const name = byLinks ? "روابط (" + links.length + ")" : groups.length > 1 ? groupsCount(groups.length) : groups[0].name;
+      const name = byLinks ? "روابط (" + links.length + ")" : groups[0].name;
       const before = fast ? "سريع · " : "", after = account ? " · " + account : "";
       followTask({
         id: started.job_id,
@@ -5336,7 +5319,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       showNotice(started.queued
         ? "أُضيفت المهمة إلى الانتظار: " + (started.message || "تبدأ تلقائيًا بعد انتهاء ما قبلها على هذا الحساب.").replace(/^في الانتظار: /, "")
         : byLinks ? "بدأت مهمة على " + links.length + " تغريدة من الروابط."
-        : groups.length > 1 ? "بدأ التنفيذ على " + groupsCount(groups.length) + "." : "بدأت مهمة «" + name + "».", true);
+        : "بدأت مهمة «" + name + "».", true);
     } catch (_) {
       showNotice("تعذّر الاتصال أثناء التنفيذ.", false);
     } finally {
@@ -18038,11 +18021,12 @@ def groups_title(labels: list[str]) -> str:
 
 class GroupsTask:
     """The groups a task is asked for. More can be added while it runs, or waits for its turn: a group chosen later does not
-    wait for the others to be over."""
+    wait for the others to be over. And one of them can be stopped, while the others go on."""
 
     def __init__(self, rows: list[dict], actions: list[str]):
         self.lock = threading.Lock()
         self.fresh = list(rows)                     # those the task has not taken up yet
+        self.dropped: set[str] = set()              # those stopped, which it has not let go yet
         self.labels = {row["id"]: row["label"] for row in rows}
         self.actions = actions                      # all of theirs (the very list its loop goes by)
         self.open, self.looping = True, False
@@ -18060,10 +18044,20 @@ class GroupsTask:
             self.actions[:] = [action for action in ACTION_NAMES if action in asked or action in self.actions]
         return list(new.values())
 
-    def take(self) -> list[dict]:
+    def drop(self, group: str) -> bool:
+        """The user stops one of its groups. False when it has no such group, or is ending."""
         with self.lock:
-            rows, self.fresh = self.fresh, []
-        return rows
+            if not self.open or group not in self.labels:
+                return False
+            self.fresh = [row for row in self.fresh if row["id"] != group]
+            self.dropped.add(group)
+        return True
+
+    def take(self) -> tuple[set[str], list[dict]]:
+        """(the groups stopped since the last time, those asked for: when one is in both, it was asked for after its stop)"""
+        with self.lock:
+            dropped, rows, self.dropped, self.fresh = self.dropped, self.fresh, set(), []
+        return dropped, rows
 
     def loop(self) -> bool:
         """The task goes on to its tweets: whether replies are asked for. (It does not begin to write any after this.)"""
@@ -18081,7 +18075,7 @@ class GroupsTask:
 class RoundGroup:
     """One of the task's groups: what was read of its messages, its round, and where it stands. state: "look" (where its
     round began is looked for), "on" (it is on), "over" (it ended, and its tweets are still being done), "done", "wait"
-    (closed now: its opening is awaited), "skip" (note says why), "stop" (the task ended before it did)."""
+    (closed now: its opening is awaited), "skip" (note says why), "stop" (the user stopped it, or the task ended before it did)."""
 
     def __init__(self, at: int, row: dict):
         self.at, self.id, self.label = at, str(row["id"]), str(row["label"])
@@ -18553,10 +18547,18 @@ class RoundRun:
 
     def enrol(self) -> None:
         """The groups asked for since the last time. One that is here already goes on as it is, with the actions now asked;
-        it is taken anew when it was left, when it was done and opened again since, or for the tweet given with it."""
-        for row in self.asked.take():
+        it is taken anew when it was left or stopped, when it was done and opened again since, or for the tweet given with it."""
+        dropped, asked = self.asked.take()
+        for group in self.groups:
+            if group.id in dropped and group.state not in ("done", "skip", "stop"):
+                # (what is left of its tweets is not done; but the next one is, as its reply may be being written: see arrange)
+                group.placed -= {tweet_status_id(item["url"]) for item in self.items[self.done + 1:] if group.at in item["g"]}
+                group.state, group.note, self.changed = "stop", "", True
+                self.watched.pop(group.id, None)
+                trace_click(f"القروب {group.id[-6:]}: أُوقف وحده")
+        for row in asked:
             had = next((group for group in self.groups if group.id == row["id"]), None)
-            if had is not None and had.state != "skip" and row["stop"] in ("", had.stop):
+            if had is not None and had.state not in ("skip", "stop") and row["stop"] in ("", had.stop):
                 rounds = had.rounds() if had.state == "done" else []
                 if not rounds or (rounds[-1]["at"] <= had.round and self.clock() - had.end <= ROUND_OLD):
                     self.changed = self.changed or had.actions != row["actions"]
@@ -18573,7 +18575,6 @@ class RoundRun:
 
     def admit(self, page) -> None:
         """(Between two tweets.) The groups added to this task since it began: found where they stand, as the first ones were."""
-        self.enrol()
         if not any(group.state == "look" for group in self.groups) or time.monotonic() < self.hold or not self.ready(page, self.done < len(self.items)):
             return
         try:
@@ -18587,7 +18588,10 @@ class RoundRun:
     def find(self, page) -> None:
         """Where the round of each group not known yet began, and whether it is on."""
         self.show()
-        while (left := [group for group in self.groups if group.state == "look"]) and time.monotonic() >= self.hold:
+        while time.monotonic() >= self.hold:
+            self.enrol()                            # (one may be stopped, or another chosen, meanwhile)
+            if not (left := [group for group in self.groups if group.state == "look"]):
+                break
             # (one alone first: the account's key, and how X is asked now, are known with it; then the rest side by side)
             plain = [group for group in left if not group.stop]
             if len(left) == len(self.groups) or len(plain) < 2 or not self.look_back(page, plain):
@@ -18677,7 +18681,7 @@ class RoundRun:
             held.setdefault(tweet_status_id(item["url"]), []).append(item)
         waiting = self.items[index + 1] if kept == index + 2 else None
         rest: dict[str, dict] = {}
-        for group in sorted(self.groups, key=RoundGroup.ends):
+        for group in sorted((one for one in self.groups if one.state != "stop"), key=RoundGroup.ends):
             for tweet, url in group.tweets.items():
                 asked = held.get(tweet, []) + ([rest[tweet]] if tweet in rest else [])
                 for item in asked:
@@ -18804,6 +18808,7 @@ class RoundRun:
         self.done, self.working = index + 1, True
         try:
             while not self.should_stop():
+                self.enrol()
                 if self.watch is None:
                     self.admit(page)
                 busy = index + 1 < len(self.items)
@@ -18907,6 +18912,8 @@ class RoundRun:
             count, total = self.count(group)
             if done:
                 return True, f"اكتمل التنفيذ على {total} تغريدة من {group.name}، وأُغلق الدعم."
+            if group.state == "stop":
+                return True, f"أُوقف التنفيذ على {group.name} بعد {count} تغريدة."
             return False, f"نُفّذت {count} تغريدة من {group.name}، ثم توقفت متابعته: {group.note}" if total else group.note
         said = [f"اكتمل التنفيذ على {len(self.items)} تغريدة في {groups_count(len(done))}."] if done else []
         left: dict[str, list[str]] = {}             # (what each reason left out)
@@ -18915,7 +18922,9 @@ class RoundRun:
                 left.setdefault(group.note.rstrip("."), []).append(group.name)
         for note, names in left.items():
             said.append(f"تُرك {'، '.join(names[:4])}{f' و{len(names) - 4} غيرها' if len(names) > 4 else ''}: {note}.")
-        return bool(done), " ".join(said)
+        if stopped := [group.name for group in self.groups if group.state == "stop"]:
+            said.append(f"أُوقف التنفيذ على {'، '.join(stopped)}.")
+        return bool(done) or not left, " ".join(said)
 
     def close(self) -> None:
         """The task is over, however it ended."""
@@ -19132,7 +19141,7 @@ def show_group_labels(rows: list[dict], left: str = "", opened: bool = False) ->
     said = f"ظهر {len(shown)} قروب" + (f"، {nameless} منها بلا اسم" if nameless else "") + ("، ولم تصل البقية" if left else "")
     if (nameless or left) and not opened:
         return shown, said + ". اضغط «عرض القروبات» مرة أخرى لتُفتح الدردشة وتظهر كاملة."
-    return shown, said + ". اختر قروبًا أو أكثر ثم اضغط تنفيذ."
+    return shown, said + ". اختر القروب ثم اضغط تنفيذ."
 
 
 def groups_from_chat(page, pin: str, settle: bool, settle_seconds: int) -> tuple[list[dict], str | None, str]:
@@ -19670,7 +19679,7 @@ def login_page(access_path: str):
         app_user=app_user_name(),
         claude_here=key_typed_here(), claude_default=CLAUDE_DEFAULT_MODEL, control_on=control_configured(),
         content_ready=content_ready.is_set() or (CONTENT_FILE.is_file() if is_owner_copy() else bool(CONTENT_EMBEDDED)),
-        tweets_in_content=content_shows_tweets, in_app=IN_APP, max_accounts=MAX_ACCOUNTS, max_groups=ROUND_GROUPS_MAX,
+        tweets_in_content=content_shows_tweets, in_app=IN_APP, max_accounts=MAX_ACCOUNTS,
     ))
     return response
 
@@ -21508,7 +21517,7 @@ def task_groups(given, auth_token: str) -> tuple[list[dict], str]:
             return [], f"رابط أول تغريدة لقروب «{label}» غير صالح. الصق رابطها أو رقمها، أو امسحه."
         rows["g" + digits] = {"id": "g" + digits, "label": label, "actions": actions, "stop": stop}
     if not rows:
-        return [], "اعرض القروبات ثم اختر قروبًا أو أكثر."
+        return [], "اعرض القروبات ثم اختر القروب."
     if len(rows) > ROUND_GROUPS_MAX:
         return [], f"الحد الأقصى {ROUND_GROUPS_MAX} قروبًا في المهمة الواحدة."
     return list(rows.values()), ""
@@ -21528,7 +21537,7 @@ def join_groups_task(auth_digest: str, groups: list[dict]) -> str:
         publish_job(job_id, username=groups_title(list(task.labels.values())))
         where = "المهمة المنتظرة" if waits else "المهمة العاملة"
         if not added:
-            return f"القروبات المختارة في {where}، وتُتابَع فيها."
+            return f"«{groups[0]['label']}» في {where}، ويُتابَع فيها." if len(groups) == 1 else f"القروبات المختارة في {where}، وتُتابَع فيها."
         return (f"أُضيف «{added[0]}» إلى {where}." if len(added) == 1 else f"أُضيفت {groups_count(len(added))} إلى {where}: {'، '.join(added)}"[:200])
     return ""
 
@@ -21781,6 +21790,25 @@ def stop_job_endpoint(access_path: str):
         job["updated_at"] = time.time()
         persist_jobs_unlocked()
     return jsonify(success=True, message="جارٍ إيقاف التنفيذ.")
+
+
+@app.post("/<access_path>/group-stop")
+def stop_group_endpoint(access_path: str):
+    """One of a task's groups is stopped, and the others go on."""
+    if not hmac.compare_digest(access_path, ACCESS_PATH):
+        abort(404)
+    data = request.get_json(silent=True) or {}
+    if not csrf_ok(data):
+        return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
+    job_id = str(data.get("job_id") or "").strip()
+    with jobs_lock:
+        job = jobs.get(job_id)
+        mine = bool(job) and (job_key_matches(job, str(data.get("job_key") or "").strip())
+                              or (bool(job.get("owner")) and job.get("owner") == session.get("csrf_token", "")))
+        task = (job_run_args.get(job_id) or (None,))[-1] if mine and job.get("status") == "running" else None
+    if not isinstance(task, GroupsTask) or not task.drop("g" + group_digits(data.get("group"))):
+        return jsonify(success=False, message="هذا القروب لا يعمل الآن."), 404
+    return jsonify(success=True)
 
 
 @app.get("/<access_path>/jobs/<job_id>/view")

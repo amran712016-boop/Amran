@@ -50,6 +50,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path
 from urllib.parse import quote
 
@@ -290,7 +291,7 @@ def republish_moves_in_background() -> None:
 # ---- «نسخة احتياطية»: all the server's data in one file, encrypted with the control panel's password ----
 BACKUP_FILES = ("secrets.json", "codes.json", "keys.json", "usage.json", "notices.json", "acts.json", "support.json",
                 "move.json", "prices.json", "welcomed.json", "lifetime.json", "pace.json", "history.json", "prompt.json",
-                "devices.json", "activity.json", "income.json", "server.crt", "server.key")
+                "devices.json", "activity.json", "income.json", "groups.json", "server.crt", "server.key")
 BACKUP_LEDGER = re.compile(r"ledger/[0-9A-Za-z_-]{1,64}\.jsonl\.gz")     # («سجل الرصيد»: each user's, compressed)
 BACKUP_LEDGER_OLD = re.compile(r"ledger/old/[0-9A-Za-z_-]{1,64}/\d{10}-\d{10}\.jsonl\.gz")   # (its archived parts)
 BACKUP_MAX = 512 * 1024 * 1024
@@ -2852,6 +2853,581 @@ def active_engine() -> tuple[str, str, str, str]:
     return ("gemini", key, keys["gemini_model"] or GEMINI_DEFAULT_MODEL, "") if key else ("", "", "", "")
 
 
+# ----------------------------------------------------------------------------- «رسائل القروبات»
+# What is written in the groups the tasks work on, kept to be read as a text file: how each group goes, when it opens
+# and when it closes, what its admins write and what its members do. It comes from the apps: a group's messages as the
+# collecting of its tweets read them, from the users who agreed to it (their app asks them once), and nothing of their
+# other chats. A member is a number here («عضو 14», «مشرف 3» for one known to be an admin): an app sends no name and no
+# account, only a mark that stays the same in that group. What is deleted in the group loses its words here too.
+# In data/group-messages/<group>/: a file for each day (its messages and what changed in the group, one line each, as
+# they came), runs.jsonl (when an app collected there, and up to which tweet), and group.json (its names, its members'
+# numbers, and the stretches of messages read so far: what lies between two of them was read by no one).
+# After GROUP_KEEP, or when all of it passes GROUPS_SIZE_MAX, the oldest days go.
+GROUPS_PATH = DATA_DIR / "groups.json"         # (the switch in the panel, and how many users agreed)
+GROUPS_DIR = DATA_DIR / "group-messages"
+GROUP_KEEP = 60 * 86400
+GROUPS_SIZE_MAX = 200 * 1024 * 1024
+GROUPS_MAX = 500
+GROUP_SENT_MAX = 4 * 1024 * 1024               # one send of an app, as it comes…
+GROUP_OPEN_MAX = 12 * 1024 * 1024              # …and unpacked
+GROUP_ROWS_MAX = 2000
+GROUP_TEXT_MAX = 4000
+GROUP_PEOPLE_MAX = 20000
+GROUP_SENDS_PER_HOUR = 150                     # of one user
+GROUP_ID = re.compile(r"g[0-9]{5,25}")
+GROUP_SEQ = re.compile(r'^\{"s":([0-9]+)', re.M)
+GROUPS_LOCK = threading.Lock()                 # (never held together with LOCK)
+_groups_held: dict | None = None
+_group_sends: dict[str, list] = {}
+_groups_swept = 0.0
+
+
+def load_groups_setting() -> dict:
+    """on: whether the apps keep the groups' messages (the switch in the panel); said: each user's answer in the app."""
+    data = read_private_json(GROUPS_PATH) or {}
+    said = data.get("said") if isinstance(data.get("said"), dict) else {}
+    return {"on": data.get("on") is not False, "said": {str(uid): word for uid, word in said.items() if word in ("yes", "no")}}
+
+
+def groups_on() -> bool:
+    return load_groups_setting()["on"]
+
+
+def groups_switch(on: bool) -> None:
+    with GROUPS_LOCK:
+        write_private_json(GROUPS_PATH, {"version": 1, **load_groups_setting(), "on": on})
+
+
+def group_choice(code_id: str, word) -> None:
+    """A user's answer in the app, kept when it changes (the panel shows how many agreed, not who)."""
+    if word not in ("yes", "no"):
+        return
+    with GROUPS_LOCK:
+        setting = load_groups_setting()
+        if setting["said"].get(code_id) != word:
+            setting["said"][code_id] = word
+            write_private_json(GROUPS_PATH, {"version": 1, **setting})
+
+
+def _group_known(data: dict) -> dict:
+    """What is known of one group: names [[when, name]], people {mark: [number, admin, by which message]}, spans [[first,
+    last]] (the stretches read), days {day: [rows, messages, first, last (ms)]}, users {who sent it: when}, gone (the
+    deleted ones), runs (the last ones taken), at (its last send)."""
+    kinds = {"names": list, "people": dict, "spans": list, "days": dict, "users": dict, "gone": list, "runs": list}
+    return {**{key: data[key] if isinstance(data.get(key), kind) else kind() for key, kind in kinds.items()}, "at": int(data.get("at") or 0)}
+
+
+def _groups() -> dict:
+    """(Under GROUPS_LOCK.) Every group kept here, by its id, read from the disk the first time."""
+    global _groups_held
+    if _groups_held is None:
+        _groups_held = {folder.name: _group_known(read_private_json(folder / "group.json") or {})
+                        for folder in (sorted(GROUPS_DIR.iterdir()) if GROUPS_DIR.is_dir() else [])
+                        if GROUP_ID.fullmatch(folder.name) and folder.is_dir()}
+    return _groups_held
+
+
+def _group_write(path: Path, text: str) -> None:
+    """A file written whole, or not at all."""
+    temporary = path.with_name(path.name + ".tmp")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(temporary, path)
+
+
+def _group_append(path: Path, lines: list) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+
+def _group_lines(path: Path) -> list:
+    """The rows of one of a group's files, as they came."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    out = []
+    for line in text.split("\n"):
+        try:
+            row = json.loads(line) if line else None
+        except ValueError:
+            continue                                 # (a line cut short: its message comes again with the next reading)
+        if isinstance(row, dict):
+            out.append(row)
+    return out
+
+
+def _whole(value) -> int:
+    """A whole number as it came (the number, or its digits), or 0."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    text = str(value or "")
+    return int(text) if re.fullmatch(r"[0-9]{1,20}", text) else 0
+
+
+def group_time(seq: int, said: int = 0) -> int:
+    """When a message was sent (ms): X's number for it holds the moment. Else what the app said of it, or 0."""
+    for at in ((seq >> 22) + 1288834974657, said):
+        if 1577836800000 <= at <= int(time.time() * 1000) + 86400000:
+            return at
+    return 0
+
+
+def _group_day(at: int) -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime(at // 1000))
+
+
+def group_unpack(packed) -> dict:
+    """What an app sent of a group (its rows compressed, in base64), within limits; ValueError when it is not that."""
+    opener = zlib.decompressobj()
+    try:
+        plain = opener.decompress(base64.b64decode(str(packed or ""), validate=True), GROUP_OPEN_MAX)
+        data = json.loads(plain.decode("utf-8")) if opener.eof else None
+    except (zlib.error, RecursionError):
+        data = None
+    if not isinstance(data, dict):
+        raise ValueError("not a group's messages")
+    return data
+
+
+# What may change in a group, as an app names it.
+GROUP_CHANGES = {"new", "name", "about", "pic", "admin", "unadmin", "in", "out", "ask", "deny", "link", "unlink", "rules",
+                 "timer", "untimer", "shots", "grok", "pin", "unpin", "closed", "other"}
+# What «rules» says may be done in the group, by its number at X (send_message is how a group is closed and opened).
+GROUP_RULES = {"5": "إرسال الرسائل", "4": "إضافة الأعضاء", "1": "تعديل معلومات القروب", "2": "تغيير مدة الرسائل المؤقتة",
+               "3": "منع تصوير الشاشة", "6": "بدء المكالمات"}
+GROUP_MEDIA = {"image": "صورة", "gif": "صورة متحركة", "video": "فيديو", "audio": "تسجيل صوتي", "file": "ملف", "svg": "صورة"}
+
+
+def group_words(value, limit: int) -> str:
+    """Text as kept: no control or direction-override characters."""
+    text = value.replace("\r\n", "\n").replace("\r", "\n") if isinstance(value, str) else ""
+    return _CHAT_CONTROL.sub("", _CHAT_BIDI.sub("", text)).strip()[:limit]
+
+
+def group_row(raw, edge: int) -> dict | None:
+    """A row as an app sends it, checked: its number at X (s), its moment (at, ms), whose it is (u, a mark), and what it is
+    (k): a message (m), an edit (e), a reaction (r), a deletion (d), a change in the group (c). None when it is not one,
+    or is older than edge."""
+    if not isinstance(raw, dict):
+        return None
+    mark = lambda value: str(value) if re.fullmatch(r"[0-9a-f]{16}", str(value or "")) else ""
+    many = lambda value, most: value[:most] if isinstance(value, list) else []
+    seq, kind = _whole(raw.get("s")), raw.get("k")
+    if not 0 < seq < 1 << 63 or kind not in ("m", "e", "r", "d", "c"):
+        return None
+    row = {"s": seq, "at": group_time(seq, _whole(raw.get("at"))), "k": kind, "u": mark(raw.get("u"))}
+    if row["at"] <= edge:
+        return None
+    if kind == "m":
+        quoted = raw.get("q") if isinstance(raw.get("q"), dict) else {}
+        kept = {"t": group_words(raw.get("t"), GROUP_TEXT_MAX), "f": group_words(raw.get("f"), GROUP_TEXT_MAX),
+                "a": [str(one) for one in many(raw.get("a"), 20) if re.fullmatch(r"[a-z0-9]{1,12}", str(one))],
+                "l": [one for one in (group_words(link, 300) for link in many(raw.get("l"), 20)) if one],
+                "q": {"s": _whole(quoted.get("s")), "u": mark(quoted.get("u")), "t": group_words(quoted.get("t"), 300)} if quoted else None,
+                "x": 1 if raw.get("x") else 0, "w": [one for one in many(raw.get("w"), 3) if one in ("link", "text", "media")]}
+        row.update({key: value for key, value in kept.items() if value})
+    elif kind == "e":
+        row.update(r=_whole(raw.get("r")), t=group_words(raw.get("t"), GROUP_TEXT_MAX))
+    elif kind == "r":
+        row.update(r=_whole(raw.get("r")), m=group_words(raw.get("m"), 16), **({"x": 1} if raw.get("x") else {}))
+        if not row["r"] or not row["m"]:
+            return None
+    elif kind == "d":
+        row["d"] = [seq for seq in map(_whole, many(raw.get("d"), 500)) if seq]
+        if not row["d"]:
+            return None
+    else:
+        rules = raw.get("o") if isinstance(raw.get("o"), dict) else {}
+        kept = {"c": raw.get("c") if raw.get("c") in GROUP_CHANGES else "other", "t": group_words(raw.get("t"), 1000),
+                "p": [one for one in map(mark, many(raw.get("p"), 300)) if one], "g": [one for one in map(mark, many(raw.get("g"), 100)) if one],
+                "n": _whole(raw.get("n")), "r": _whole(raw.get("r")), "v": group_words(raw.get("v"), 20),
+                "o": {number: int(bool(rules[number])) for number in GROUP_RULES if number in rules}}
+        row.update({key: value for key, value in kept.items() if value})
+    return row
+
+
+def _group_person(state: dict, mark: str) -> int:
+    """(Under GROUPS_LOCK.) A member's number in the group, by its mark: the next one for a mark not seen before."""
+    if not mark or (mark not in state["people"] and len(state["people"]) >= GROUP_PEOPLE_MAX):
+        return 0
+    return state["people"].setdefault(mark, [len(state["people"]) + 1, 0, 0])[0]
+
+
+def _group_admins(state: dict, marks: list, seq: int, admin: bool, whole: bool = False) -> None:
+    """(Under GROUPS_LOCK.) These are admins from this message on, or no longer; whole: they are all of its admins."""
+    for mark in marks:
+        if _group_person(state, mark) and seq >= state["people"][mark][2]:
+            state["people"][mark][1:] = [int(admin), seq]
+    if whole and marks:
+        for mark, person in state["people"].items():
+            if person[1] and mark not in marks and seq > person[2]:
+                person[1:] = [0, seq]
+
+
+def _group_put(state: dict, row: dict, gone: set) -> dict:
+    """(Under GROUPS_LOCK.) A checked row as it is kept: each member by its number; without the words of a deleted message."""
+    number = lambda mark: _group_person(state, mark)
+    out = {**row, "u": number(row["u"])}
+    if row["k"] == "m" and row.get("q"):
+        out["q"] = {**row["q"], "u": number(row["q"]["u"])}
+    elif row["k"] == "c":
+        change, people, admins = row.get("c"), row.get("p") or [], row.get("g") or []
+        if change in ("new", "in") and admins:
+            _group_admins(state, admins, row["s"], True, whole=True)
+        if change in ("admin", "unadmin"):
+            _group_admins(state, people, row["s"], change == "admin")
+        for key in ("p", "g"):
+            if row.get(key):
+                out[key] = [number(mark) for mark in row[key]]
+        if change == "name" and row.get("t") and row["t"][:80] not in [name for _, name in state["names"][-1:]]:
+            state["names"] = (state["names"] + [[row["at"] // 1000, row["t"][:80]]])[-20:]
+    return _group_blank(out, gone)
+
+
+def _group_blank(row: dict, gone: set) -> dict:
+    """A row without the words of the messages that were deleted. Of such a message stays when it was, whose, and what
+    kind of thing it held; and nothing of it in a reply to it, or in an edit of it."""
+    if row["k"] == "m" and (row.get("x") or row["s"] in gone):
+        words = str(row.get("t") or "") + " ".join(row.get("l") or [])
+        had = [kind for kind, there in (("link", re.search(r"https?://|\bt\.co/|/status/", words)), ("text", row.get("t")), ("media", row.get("a"))) if there]
+        return {**{key: row[key] for key in ("s", "at", "k", "u")}, "x": 1, "w": row.get("w") or had}
+    if row["k"] == "m" and row.get("q") and row["q"].get("s") in gone:
+        return {**row, "q": {**row["q"], "t": ""}}
+    if row["k"] == "e" and row.get("r") in gone:
+        return {**row, "t": ""}
+    return row
+
+
+def _group_drop_words(state: dict, folder: Path, seqs: set) -> None:
+    """(Under GROUPS_LOCK.) These messages were deleted in the group: what they said goes from the files too (what answers
+    or edits a message comes after it: from its day on)."""
+    first = min((_group_day(group_time(seq)) for seq in seqs), default="9")
+    for day in [day for day in sorted(state["days"]) if day >= first]:
+        path = folder / f"{day}.jsonl"
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if not any(str(seq) in text for seq in seqs):
+            continue
+        rows = _group_lines(path)
+        bare = [_group_blank(row, seqs) for row in rows]
+        if bare != rows:
+            _group_write(path, "".join(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n" for row in bare))
+
+
+def span_add(spans: list, low: int, high: int) -> list:
+    """Stretches of numbers with one more, those that touch made one."""
+    out = []
+    for first, last in spans:
+        if last + 1 < low or first > high + 1:
+            out.append([first, last])
+        else:
+            low, high = min(first, low), max(last, high)
+    return sorted(out + [[low, high]])
+
+
+def group_have(gid: str, low: int, high: int) -> list:
+    """Which of these messages of a group (from low to high) are kept already, for an app not to send them again."""
+    with GROUPS_LOCK:
+        state = _groups().get(gid)
+        return [[max(first, low), min(last, high)] for first, last in (state["spans"] if state else []) if last >= low and first <= high]
+
+
+def group_take(code_id: str, gid: str, given: dict) -> int:
+    """What an app read of a group: its rows; «span», the stretch of messages they are all of; «run», the collecting they
+    came with; the group's name, and its admins when the app knows them. What is kept already is not kept twice. How many
+    of the rows are new."""
+    now = int(time.time())
+    raws = given.get("rows") if isinstance(given.get("rows"), list) else []
+    rows = [row for row in (group_row(raw, (now - GROUP_KEEP) * 1000) for raw in raws[:GROUP_ROWS_MAX]) if row]
+    days: dict[str, list] = {}
+    for row in sorted(rows, key=lambda one: one["s"]):
+        days.setdefault(_group_day(row["at"]), []).append(row)
+    with GROUPS_LOCK:
+        groups = _groups()
+        if gid not in groups and len(groups) >= GROUPS_MAX:
+            return 0
+        state, folder, new = groups.setdefault(gid, _group_known({})), GROUPS_DIR / gid, 0
+        for place in (GROUPS_DIR, folder):
+            place.mkdir(mode=0o700, parents=True, exist_ok=True)
+        deleted = [seq for row in rows if row["k"] == "d" for seq in row["d"]]
+        gone = set(state["gone"]) | set(deleted)
+        state["gone"] = sorted(gone)[-5000:]
+        admins = [mark for mark in (given.get("admins") if isinstance(given.get("admins"), list) else [])[:100]
+                  if re.fullmatch(r"[0-9a-f]{16}", str(mark))]
+        for day, items in days.items():
+            path = folder / f"{day}.jsonl"
+            try:
+                held = {int(seq) for seq in GROUP_SEQ.findall(path.read_text(encoding="utf-8"))}
+            except (OSError, UnicodeDecodeError):
+                held = set()
+            lines, facts = [], list(state["days"].get(day) or [0, 0, 0, 0])
+            for row in items:
+                if row["s"] in held:
+                    continue
+                held.add(row["s"])
+                lines.append(json.dumps(_group_put(state, row, gone), ensure_ascii=False, separators=(",", ":")))
+                facts = [facts[0] + 1, facts[1] + (row["k"] == "m"), min(facts[2] or row["at"], row["at"]), max(facts[3], row["at"])]
+            if lines:
+                _group_append(path, lines)
+                state["days"][day] = facts
+                new += len(lines)
+        _group_drop_words(state, folder, set(deleted))
+        _group_admins(state, admins, 0, True)        # (as the app's list of groups had them: what the group itself said of them comes first)
+        name = group_words(given.get("name"), 80).replace("\n", " ")
+        if name and name not in [one for _, one in state["names"]]:
+            state["names"] = (state["names"] + [[now, name]])[-20:]
+        span = given.get("span") if isinstance(given.get("span"), list) and len(given["span"]) == 2 else [0, 0]
+        low, high = _whole(span[0]), _whole(span[1])
+        if 0 < low <= high and group_time(high) and group_time(high) - group_time(low) <= GROUP_KEEP * 1000 and len(raws) <= GROUP_ROWS_MAX:
+            state["spans"] = span_add(state["spans"], low, high)
+        run = given.get("run") if isinstance(given.get("run"), dict) else {}
+        if re.fullmatch(r"[0-9a-f]{16}", str(run.get("id") or "")) and run["id"] not in state["runs"]:
+            _group_append(folder / "runs.jsonl", [json.dumps({"at": now - min(_whole(run.get("ago")), GROUP_KEEP), "stop": str(_whole(run.get("stop")) or ""),
+                                                              "tweets": _whole(run.get("tweets")), "found": bool(run.get("found"))})])
+            state["runs"] = (state["runs"] + [run["id"]])[-200:]
+        state["users"][code_id], state["at"] = now, now
+        _group_write(folder / "group.json", json.dumps(state, ensure_ascii=False, separators=(",", ":")))
+    groups_sweep()
+    return new
+
+
+def groups_sweep(now_too: bool = False) -> None:
+    """Once an hour at most: the days older than GROUP_KEEP go, then the oldest while all of it is over GROUPS_SIZE_MAX."""
+    global _groups_swept
+    with GROUPS_LOCK:
+        if not now_too and _groups_swept and time.monotonic() - _groups_swept < 3600:
+            return
+        _groups_swept = time.monotonic()
+        edge = int(time.time()) - GROUP_KEEP
+        files = []
+        for gid, state in _groups().items():
+            for day in state["days"]:
+                try:
+                    files.append((day, gid, (GROUPS_DIR / gid / f"{day}.jsonl").stat().st_size))
+                except OSError:
+                    files.append((day, gid, 0))
+        total, changed = sum(size for _, _, size in files), set()
+        for day, gid, size in sorted(files):
+            if day >= _group_day(edge * 1000) and total <= GROUPS_SIZE_MAX:
+                break
+            (GROUPS_DIR / gid / f"{day}.jsonl").unlink(missing_ok=True)
+            del _groups()[gid]["days"][day]
+            total -= size
+            changed.add(gid)
+        for gid, state in list(_groups().items()):
+            folder = GROUPS_DIR / gid
+            if not state["days"] and state["at"] < edge:
+                shutil.rmtree(folder, ignore_errors=True)
+                del _groups()[gid]
+                continue
+            runs = _group_lines(folder / "runs.jsonl")
+            kept = [run for run in runs if int(run.get("at") or 0) >= edge][-5000:]
+            if len(kept) < len(runs):
+                _group_write(folder / "runs.jsonl", "".join(json.dumps(run) + "\n" for run in kept))
+            spans = [span for span in state["spans"] if group_time(span[1]) >= edge * 1000]
+            if len(spans) < len(state["spans"]) or gid in changed:
+                state["spans"] = spans
+                _group_write(folder / "group.json", json.dumps(state, ensure_ascii=False, separators=(",", ":")))
+
+
+def groups_sweeper() -> None:
+    """In the background: the old days go on time, even when nothing comes any more."""
+    while True:
+        try:
+            groups_sweep()
+        except Exception as exc:
+            print(f"رسائل القروبات: تعذّر حذف القديم ({exc})", flush=True)
+        time.sleep(3600)
+
+
+def groups_delete(gid: str = "") -> None:
+    """What is kept of one group goes, or of all of them."""
+    with GROUPS_LOCK:
+        for one in [gid] if gid else list(_groups()):
+            if one in _groups():
+                shutil.rmtree(GROUPS_DIR / one, ignore_errors=True)
+                del _groups()[one]
+
+
+def group_name(gid: str, state: dict) -> str:
+    return state["names"][-1][1] if state["names"] else f"قروب {gid[-6:]}"
+
+
+def groups_rows() -> list[dict]:
+    """Each group kept, for the panel: the latest written in first."""
+    with GROUPS_LOCK:
+        rows = [{"id": gid, "name": group_name(gid, state), "messages": sum(day[1] for day in state["days"].values()),
+                 "first": min((day[2] for day in state["days"].values()), default=0), "last": max((day[3] for day in state["days"].values()), default=0),
+                 "users": len(state["users"]), "at": state["at"]} for gid, state in _groups().items()]
+    return sorted(rows, key=lambda row: -row["last"])
+
+
+def counted(n: int, one: str, two: str, few: str, many: str) -> str:
+    """A number with its noun, as Arabic counts."""
+    return one if n == 1 else two if n == 2 else f"{n:,} {few if 3 <= n % 100 <= 10 else many}"
+
+
+def groups_panel() -> dict:
+    """The panel's card that opens the page: how much is kept, and since when nothing came."""
+    rows = groups_rows()
+    return {"on": groups_on(), "groups": counted(len(rows), "قروب واحد", "قروبان", "قروبات", "قروبًا") if rows else "",
+            "messages": counted(sum(row["messages"] for row in rows), "رسالة واحدة", "رسالتان", "رسائل", "رسالة"),
+            "when": seen_text({"last_seen": max((row["at"] for row in rows), default=0)})}
+
+
+GROUP_WEEK = ("الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد")
+GROUP_GUIDE = ("كل سطر يبدأ بوقته، وبعده «|» لرسالة، و«*» لما يحدث في القروب نفسه (دخول، خروج، صلاحيات، اسم…)، و«#» لتنفيذ من التطبيق "
+               "(جمع تغريداته ثم العمل عليها)، و«~» لمدة لم تُقرأ رسائلها.\nالأعضاء بأرقام ثابتة في هذا القروب، و«مشرف» من عُرف أنه مشرف فيه.")
+
+
+def group_text(gid: str, since: int, tz: int):
+    """A group's record as text, from `since` (ms; 0: all of it), the oldest first, in the time of whoever reads it (tz:
+    minutes east of UTC). Given as it is read, a day at a time."""
+    with GROUPS_LOCK:
+        state = _groups().get(gid)
+        if state is None:
+            return
+        state = json.loads(json.dumps(state))        # (as it is at this moment)
+    folder = GROUPS_DIR / gid
+    admins = {person[0] for person in state["people"].values() if person[1]}
+    local = lambda at: time.gmtime(at / 1000 + tz * 60)
+    clock = lambda at: time.strftime("%H:%M:%S", local(at))
+    date = lambda at: time.strftime("%Y-%m-%d", local(at))
+    who = lambda number: ("مشرف " if number in admins else "عضو ") + str(number) if number else "غير معروف"
+    names = lambda numbers: "، ".join(who(number) for number in numbers) or "غير معروف"
+    theirs = lambda seq: (who(whose[seq]) + " " if whose.get(seq) else "") + f"({clock(group_time(seq))})"      # (a message, by whose and when)
+    short = lambda text, most=80: (lambda one: one[:most] + ("…" if len(one) > most else ""))(" ".join(str(text or "").split()))
+    days = [day for day in sorted(state["days"]) if not since or day >= _group_day(since)]
+
+    def rows_of(day: str) -> list:
+        return sorted((row for row in _group_lines(folder / f"{day}.jsonl") if row.get("s") and int(row.get("at") or 0) >= since),
+                      key=lambda row: row["s"])
+
+    # A first look: how much there is, and what later rows say of earlier messages (reactions, edits, deletions).
+    messages, writers, first, last = 0, set(), 0, 0
+    reacted: dict[int, set] = {}
+    whose: dict[int, int] = {}
+    for day in days:
+        for row in rows_of(day):
+            first, last = first or row["at"], max(last, row["at"])
+            if row["k"] == "m":
+                messages += 1
+                writers.add(row.get("u"))
+            elif row["k"] == "r":
+                one = (row.get("u"), row.get("m"))
+                (reacted.setdefault(row["r"], set()).discard if row.get("x") else reacted.setdefault(row["r"], set()).add)(one)
+            else:
+                whose.update({seq: 0 for seq in row.get("d") or [row.get("r")]})
+    runs = sorted((run for run in _group_lines(folder / "runs.jsonl") if int(run.get("at") or 0) * 1000 >= since), key=lambda run: run["at"])
+    zone = f"UTC{'+' if tz >= 0 else '-'}{abs(tz) // 60}" + (f":{abs(tz) % 60:02d}" if tz % 60 else "")
+    yield f"قروب: {group_name(gid, state)}\n"
+    if len(state["names"]) > 1:
+        yield "أسماء سابقة: " + "، ".join(f"{name}" for _, name in state["names"][:-1]) + "\n"
+    if not first:
+        yield "لا رسائل محفوظة في هذه المدة.\n"
+        return
+    yield (f"من {date(first)} {clock(first)} إلى {date(last)} {clock(last)} (التوقيت {zone})\n"
+           f"الرسائل: {messages:,} · الأعضاء الذين كتبوا: {len(writers):,} · مرات التنفيذ: {len(runs):,}\n{GROUP_GUIDE}\n")
+
+    # What is not a message of the group, by its time: the runs, and what no one read.
+    marks = []
+    for run in runs:
+        until = f" حتى التغريدة المحددة https://x.com/i/web/status/{run['stop']}" if run.get("stop") else ""
+        marks.append((int(run["at"]) * 1000, f"# تنفيذ من التطبيق: جُمعت {int(run.get('tweets') or 0)} تغريدة{until}" + ("" if run.get("found") else " (لم يصل الجمع إليها)")))
+    for (_, end), (start, _) in zip(state["spans"], state["spans"][1:]):
+        began, ended = group_time(end), group_time(start)
+        if ended - began >= 60000 and ended > since:
+            marks.append((max(began, since) + 1, f"~ من هنا إلى {date(ended)} {clock(ended)} لم تُقرأ الرسائل (لم يصل إليها جمع)"))
+    marks.sort(key=lambda mark: -mark[0])            # (taken from its end)
+
+    rules: dict = {}                                 # (what may be done in the group, as last said)
+    shown = ""
+
+    def dated(at: int) -> str:                       # (a day's heading, when it is a new day where the file is read)
+        nonlocal shown
+        if date(at) == shown:
+            return ""
+        shown = date(at)
+        return f"\n===== {GROUP_WEEK[local(at).tm_wday]} {shown} =====\n"
+
+    def allowed(now: dict) -> str:
+        return " · ".join(f"{GROUP_RULES[number]}: {'مفعّل' if now[number] else 'غير مفعّل'}" + (" (تغيّر)" if number in rules and rules[number] != now[number] else "")
+                          for number in GROUP_RULES if number in now)
+
+    def spoken(row: dict) -> str:
+        parts = []
+        if row.get("q"):
+            parts.append(f"(رد على {who(row['q'].get('u'))}" + (f": «{short(row['q']['t'])}»" if row["q"].get("t") else "") + ")")
+        if row.get("x"):
+            kinds = "، ".join({"link": "رابط", "text": "نص", "media": "صورة أو ملف"}.get(kind, "") for kind in row.get("w") or [])
+            parts.append("(رسالة محذوفة" + (f": كان فيها {kinds}" if kinds else "") + ")")
+        if row.get("t"):
+            parts.append(row["t"])
+        if row.get("f"):
+            parts.append("(رسالة محوّلة) " + row["f"])
+        kinds = [GROUP_MEDIA.get(kind, "مرفق") for kind in row.get("a") or []]
+        parts += [f"[{kind}{f' ×{kinds.count(kind)}' if kinds.count(kind) > 1 else ''}]" for kind in dict.fromkeys(kinds)]
+        parts += row.get("l") or []
+        return " ".join(parts) or "(رسالة فارغة)"
+
+    def happened(row: dict) -> str:
+        change, by, people, text = row.get("c"), who(row.get("u")), row.get("p") or [], short(row.get("t"), 300)
+        alone = people == [row.get("u")]
+        now = f" (الأعضاء الآن {row['n']})" if row.get("n") else ""
+        which = f"رسالة {theirs(row['r'])}" if row.get("r") else "رسالة"
+        said = {"new": f"أُنشئ القروب، أنشأه {by}" + (f"، باسم «{text}»" if text else "") + now,
+                "name": f"{by} غيّر اسم القروب" + (f" إلى «{text}»" if text else ""),
+                "about": f"{by} غيّر وصف القروب" + (f" إلى «{text}»" if text else ""),
+                "pic": f"{by} غيّر صورة القروب", "admin": f"{by} جعل {names(people)} من المشرفين",
+                "unadmin": f"{by} أزال الإشراف عن {names(people)}",
+                "in": (f"انضم {by}" if alone else f"{by} أضاف {names(people)}") + now,
+                "out": f"غادر {by}" if alone else f"{by} أخرج {names(people)}",
+                "ask": f"{names(people) if people else by} طلب الانضمام", "deny": f"{by} رفض انضمام {names(people)}",
+                "link": f"{by} فتح رابط الدعوة", "unlink": f"{by} أغلق رابط الدعوة",
+                "rules": f"{by} غيّر صلاحيات القروب", "timer": f"{by} جعل الرسائل تُحذف وحدها بعد {text}", "untimer": f"{by} أوقف حذف الرسائل وحدها",
+                "shots": f"{by} غيّر إعداد تصوير الشاشة ({text})", "grok": f"{by} غيّر إعداد Grok في القروب ({text})",
+                "pin": f"{by} ثبّت {which}", "unpin": f"{by} ألغى تثبيت {which}", "closed": f"حُذف حساب {names(people)}"}.get(change)
+        return said or f"حدث غير معروف في القروب ({row.get('v') or '؟'})، من {by}" + (f": {text}" if text else "")
+
+    for day in days:
+        out = []
+        for row in rows_of(day):
+            at = row["at"]
+            while marks and marks[-1][0] <= at:
+                moment, text = marks.pop()
+                out.append(dated(moment) + f"{clock(moment)} {text}\n")
+            if row["k"] == "r":
+                continue                             # (shown under its message)
+            line = f"{dated(at)}{clock(at)} "
+            if row["k"] == "m":
+                if row["s"] in whose:
+                    whose[row["s"]] = row.get("u") or 0
+                line += f"| {who(row.get('u'))} | " + spoken(row).replace("\n", "\n         ")
+                count: dict = {}
+                for _, emoji in reacted.pop(row["s"], ()):
+                    count[emoji] = count.get(emoji, 0) + 1
+                if count:
+                    line += "\n         تفاعل: " + " · ".join(f"{emoji} {n}" for emoji, n in sorted(count.items(), key=lambda one: -one[1]))
+            elif row["k"] == "e":
+                line += f"* {who(row.get('u'))} عدّل رسالته ({clock(group_time(row['r']))})" + (": " + row["t"].replace("\n", "\n         ") if row.get("t") else "")
+            elif row["k"] == "d":
+                line += f"* {who(row.get('u'))} حذف {len(row['d'])} رسالة: " + "، ".join(theirs(seq) for seq in row["d"][:20]) + ("…" if len(row["d"]) > 20 else "")
+            else:
+                line += "* " + happened(row)
+                now = row.get("o") or {}
+                if now and now != rules:
+                    line += (": " if row.get("c") == "rules" else ". الصلاحيات الآن: ") + allowed(now)
+                    rules = now
+            out.append(line + "\n")
+        yield "".join(out)
+    yield "".join(dated(moment) + f"{clock(moment)} {text}\n" for moment, text in reversed(marks))
+
+
 # ----------------------------------------------------------------------------- writing one reply (ported from the app)
 REPLY_MAX_CHARS = 100
 REPLY_TWEET_TEXT = 1200
@@ -3614,11 +4190,14 @@ h3{font-size:16px;font-weight:600;line-height:1.45}
 .ib{width:42px;height:42px;padding:0;border:1px solid var(--line);background:var(--card);border-radius:12px;display:grid;place-items:center;color:var(--mut);flex:none}
 .ib:hover{color:var(--ink);background:var(--soft)}
 .th .s{display:none}[data-theme=dark] .th .s{display:block}[data-theme=dark] .th .m{display:none}
-.nav{position:fixed;inset-inline:0;bottom:0;z-index:30;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:var(--sb)}
-.nav button{position:relative;flex:1;height:var(--nav);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:0;background:none;color:var(--mut);font-size:12px;font-weight:500}
+.nav{position:fixed;inset-inline:0;bottom:0;z-index:30;display:flex;border-top:1px solid var(--line);padding-bottom:var(--sb);overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;
+background:linear-gradient(90deg,var(--card) 35%,transparent) left/30px 100% no-repeat local,linear-gradient(-90deg,var(--card) 35%,transparent) right/30px 100% no-repeat local,
+linear-gradient(90deg,var(--ring),transparent) left/16px 100% no-repeat,linear-gradient(-90deg,var(--ring),transparent) right/16px 100% no-repeat,var(--card)}
+.nav::-webkit-scrollbar{display:none}
+.nav button{position:relative;flex:1 0 auto;padding:0 8px;height:var(--nav);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:0;background:none;color:var(--mut);font-size:12px;font-weight:500}
 .nav .i{width:22px;height:22px}
 .nav [aria-current]{color:var(--pri);font-weight:600}
-.nav [aria-current]::before{content:"";position:absolute;top:-1px;inset-inline:30%;height:3px;border-radius:0 0 4px 4px;background:var(--pri)}
+.nav [aria-current]::before{content:"";position:absolute;top:0;inset-inline:30%;height:3px;border-radius:0 0 4px 4px;background:var(--pri)}
 .nav .dot{position:absolute;top:9px;inset-inline-start:calc(50% + 7px);width:8px;height:8px;border-radius:50%;background:var(--bad);box-shadow:0 0 0 2px var(--card)}
 main{padding-bottom:calc(var(--nav) + var(--sb) + 28px)}
 .panel{display:none}.panel.on{display:block}
@@ -3804,6 +4383,7 @@ html.loading .ldpill{display:flex}
 .fsum{display:flex;flex-wrap:wrap;gap:6px}.fsum span{border:1px solid var(--line);border-radius:9px;padding:3px 10px;font-size:12.5px;color:var(--mut)}.fsum b{color:var(--ink)}.fsum .bad,.fsum .bad b{color:var(--bad)}
 .fl{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px;font-size:12.5px}.fl li{padding:6px 10px;border-radius:8px;background:var(--soft);overflow-wrap:anywhere}
 .prc{padding:0 16px}.prc summary{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;min-height:54px;list-style:none;cursor:pointer}
+.grl{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;min-height:54px;color:inherit;text-decoration:none}.grl>.i{order:1;margin-inline-start:auto;width:18px;height:18px;color:var(--mut);transform:rotate(90deg)}
 .prc summary::-webkit-details-marker{display:none}.prc summary>.i{order:1;margin-inline-start:auto;width:18px;height:18px;color:var(--mut);transition:transform .2s}
 .prc[open]>summary>.i{transform:rotate(180deg)}.prc-h{display:flex;gap:8px;align-items:center}.prc-h .i{width:18px;height:18px;color:var(--pri)}
 .prc-s{order:2;display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12.5px;color:var(--mut);flex-basis:100%;margin-top:-6px;padding-bottom:12px}.prc form{padding-bottom:16px}.prc .mut{margin:0 0 4px;font-size:13px}
@@ -3937,7 +4517,7 @@ dialog[open]{animation:pop .22s cubic-bezier(.2,.8,.2,1)}
 @media(min-width:900px){
 .wrap{padding-inline:24px}
 .topin{min-height:64px}
-.nav{position:static;gap:4px;margin-inline-start:20px;padding:0;border:0;background:none}
+.nav{position:static;gap:4px;margin-inline-start:20px;padding:0;border:0;background:none;overflow:visible}
 .nav button{flex:none;flex-direction:row;gap:8px;height:40px;padding:0 14px;border-radius:10px;font-size:14.5px}
 .nav .i{width:19px;height:19px}
 .nav [aria-current]{background:var(--prisoft)}
@@ -4037,6 +4617,7 @@ main{padding-bottom:56px}
 </dl>
 </section>
 {% set pn = {'comment': 'تعليق', 'like': 'إعجاب', 'repost': 'إعادة نشر', 'bookmark': 'مرجعية'} %}
+<a class="card prc grl" href="/{{admin}}/groups"><span class="prc-h">{{ic('msg')}}<b>رسائل القروبات</b></span><span class="prc-s">{% if not grp.on %}<span>الحفظ متوقف</span>{% endif %}{% if grp.groups %}<span>{{grp.groups}}</span><span>{{grp.messages}}</span><span>آخرها {{grp.when}}</span>{% elif grp.on %}<span>لا رسائل محفوظة بعد</span>{% endif %}</span>{{ic('chev')}}</a>
 <details class="card prc setg" id="setg"><summary><span class="prc-h">{{ic('sliders')}}<b>الإعدادات</b></span><span class="prc-s"><span>الأسعار</span><span>الدفع</span><span>سرعة التنفيذ</span><span>الأجهزة</span><span>البرومبت</span></span>{{ic('chev')}}</summary>
 <div class="setb">
 <details class="card prc" id="pz-card"><summary><span class="prc-h">{{ic('key')}}<b>أسعار الخدمات</b></span><span class="prc-s">{% for k in ['comment', 'like', 'repost', 'bookmark'] %}<span>{{pn[k]}} <bdi dir="ltr">${{ '%g'|format(prices[k]) }}</bdi></span>{% endfor %}<span>حساب جديد <bdi dir="ltr">${{ '%g'|format(welcome) }}</bdi></span></span>{{ic('chev')}}</summary>
@@ -4132,7 +4713,7 @@ if(j.ok){show(j.comment,false,'\u2066'+j.chars+' / '+j.limit+'\u2069 حرف',j.t
 <p class="alh">حسابات X ({{c.usage.accounts|length}})</p><ul class="al">
 {% for a in c.usage.accounts %}<li><b><bdi>{{ ('@' ~ a.name) if a.name else ('#' ~ a.id[:8]) }}</bdi></b><span>{{ '{:,}'.format(a.n) }} تعليق</span><span>${{ '%.2f'|format(a.cost) }}</span><div class="pg"><i style="width:{{ ((a.n * 100 / c.usage.total)|round|int) if c.usage.total else 0 }}%"></i></div></li>{% endfor %}
 </ul></details>{% else %}<div class="facts">{{facts}}</div>{% endif %}
-<details class="led" data-led="/{{admin}}/ledger/{{c.id}}"><summary>سجل الرصيد</summary><ul class="lel"></ul><p class="lew mut" hidden></p><div class="lea"><button type="button" class="btn sm ghost" data-ledmore hidden>المزيد</button><a class="btn sm ghost" href="/{{admin}}/ledger-csv/{{c.id}}">تنزيل السجل كاملًا</a></div></details>
+<details class="led" data-led="/{{admin}}/ledger/{{c.id}}"><summary>سجل الرصيد</summary><ul class="lel"></ul><p class="lew mut" hidden></p><div class="lea"><button type="button" class="btn sm ghost" data-ledmore hidden>المزيد</button><a class="btn sm ghost" href="/{{admin}}/ledger-csv/{{c.id}}" data-file="ledger-{{c.id}}.csv">تنزيل السجل كاملًا</a></div></details>
 {% if c.acts.at %}<div class="ax" role="group" aria-label="التنفيذ في تطبيق {{ c.label or 'المستخدم' }}">
 <div><b>{{ '{:,}'.format(c.acts.repost) }}</b><span>الرتويت</span></div>
 <div><b>{{ '{:,}'.format(c.acts.like) }}</b><span>الإعجاب</span></div>
@@ -4514,6 +5095,7 @@ var TABS=['users','keys','notices','chat','support','failures','script','link'];
 function tab(n,byUser){if(TABS.indexOf(n)<0)n='users';
 $$('.panel').forEach(function(p){p.classList.toggle('on',p.id==='p-'+n)});
 $$('.nav button').forEach(function(b){if(b.dataset.t===n)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+var nv=$('.nav'),cr=$('.nav [aria-current]').getBoundingClientRect();if(nv.scrollWidth>nv.clientWidth)nv.scrollBy(cr.left+cr.width/2-innerWidth/2,0);
 lset('tab',n);if(byUser)window.scrollTo(0,0)}
 $$('[data-t]').forEach(function(b){b.addEventListener('click',function(){tab(b.dataset.t,true)})});
 tab((location.hash||'').slice(1)||lget('tab'));
@@ -4665,6 +5247,12 @@ if(cd.indexOf('attachment')<0){location.reload();throw 0}var m=cd.match(/filenam
 R.classList.remove('loading');$$('.busy').forEach(function(b){b.classList.remove('busy')});f.reset();toast(ok?'حُفظت النسخة في «التنزيلات»':'تعذّر حفظ النسخة')};rd.readAsDataURL(x[1])})
 .catch(function(x){if(x!==0){R.classList.remove('loading');toast('تعذّر تنزيل النسخة')}})},true);
 
+/* there too: the files its links give */
+if(window.OwnerApp)D.addEventListener('click',function(e){var a=e.target.closest('a[data-file]');if(!a)return;e.preventDefault();if(a.classList.contains('busy'))return;a.classList.add('busy');
+fetch(a.href,{credentials:'same-origin'}).then(function(r){if((r.headers.get('Content-Disposition')||'').indexOf('attachment')<0){location.reload();throw 0}return r.blob()})
+.then(function(b){var rd=new FileReader();rd.onload=function(){a.classList.remove('busy');toast(OwnerApp.saveFile(a.dataset.file,String(rd.result).split(',')[1]||'')?'حُفظ الملف في «التنزيلات»':'تعذّر حفظ الملف')};rd.readAsDataURL(b)})
+.catch(function(x){a.classList.remove('busy');if(x!==0)toast('تعذّر تنزيل الملف')})});
+
 /* every change is a form post; risky ones ask first */
 var cf=$('#cf'),pending=null;
 function keep(f){if(f.dataset.toast)leave('toast',f.dataset.toast);leave('open',$$('.u.open').map(function(u){return u.dataset.id}).join(','));leave('setg',$$('#setg,#setg details,#idle').filter(function(d){return d.open}).map(function(d){return d.id}).join(','));
@@ -4786,7 +5374,7 @@ def dashboard():
     all_messages = load_support()["items"]
     return render_template_string(
         DASHBOARD, admin=ADMIN, app_link=app_link(), codes=rows, stats=stats,
-        chat=chat_panel(codes),
+        chat=chat_panel(codes), grp=groups_panel(),
         notices=notices, notice_kinds=NOTICE_KINDS, messages=messages,
         unread=sum(1 for m in all_messages if not m.get("read")), messages_total=len(all_messages),
         failures=failures, failures_new=sum(1 for f in all_failures if not f.get("read")), failures_total=len(all_failures),
@@ -5747,6 +6335,214 @@ def analytics_data():
     except ValueError:
         tz = 0
     return jsonify(ok=True, **analytics_query(str(request.args.get("range") or "30d"), tz, str(request.args.get("user") or "")))
+
+
+GROUPS_PAGE = r"""<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow"><meta name="format-detection" content="telephone=no">
+<title>رسائل القروبات</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Readex+Pro:wght@300..700&display=swap" media="print" onload="this.media='all'">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('th')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}catch(e){}</script>
+<style>
+/* the panel's tokens */
+:root{--bg:#eef2f1;--card:#fff;--soft:#f3f6f5;--line:#dce4e2;--ink:#10201f;--mut:#566664;--pri:#0f6b66;--prih:#0b5651;--prik:#fff;--prisoft:#def0ed;
+--bad:#b42318;--badk:#fff;--badsoft:#fdeae7;--warn:#7a4f00;--warnsoft:#fbefd2;--off:#a6b4b1;--pop:0 18px 48px rgba(12,32,30,.22);color-scheme:light}
+[data-theme=dark]{--bg:#0a1211;--card:#111b1a;--soft:#182423;--line:#243432;--ink:#e3eeec;--mut:#8c9e9b;--pri:#56c8bf;--prih:#74d6ce;--prik:#05201e;--prisoft:#12322f;
+--bad:#f6817a;--badk:#2b0a08;--badsoft:#3a1b19;--warn:#f1c35c;--warnsoft:#33290f;--off:#3b4d4a;--pop:0 18px 48px rgba(0,0,0,.55);color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.65 "Readex Pro","IBM Plex Sans Arabic","Segoe UI",system-ui,-apple-system,"Noto Sans Arabic",Tahoma,sans-serif;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
+h1,h2,h3,p,ul{margin:0}form{margin:0}
+:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+svg{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.wrap{max-width:760px;margin:0 auto;padding-inline:16px}
+.bar{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line)}
+.barin{display:flex;align-items:center;gap:10px;min-height:56px}
+.back{display:inline-flex;align-items:center;gap:6px;height:38px;padding:0 10px 0 12px;border:1px solid var(--line);border-radius:10px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:500;flex:none}
+.back svg{width:18px;height:18px}
+.bar h1{font-size:17px;font-weight:600;white-space:nowrap}
+main{padding-bottom:44px}
+.note{display:flex;gap:10px;background:var(--prisoft);color:var(--pri);border-radius:14px;padding:12px 14px;font-size:14px;margin-top:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-top:14px;min-width:0}
+.card h2{font-size:16px;font-weight:600}
+.sub{font-size:13px;color:var(--mut);margin-top:4px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sw{position:relative;width:52px;height:32px;padding:0;border:0;border-radius:99px;background:var(--off);flex:none;transition:background .2s}
+.sw::after{content:"";position:absolute;inset:-7px -5px}
+.sw i{position:absolute;top:3px;inset-inline-start:3px;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:inset-inline-start .2s}
+.sw.on{background:var(--pri)}.sw.on i{inset-inline-start:23px}
+.facts{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:13px;color:var(--mut)}
+.facts b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.seg{display:flex;gap:2px;padding:4px;margin-top:12px;border-radius:12px;background:var(--soft);border:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+.seg::-webkit-scrollbar{display:none}
+.seg button{flex:1 0 auto;height:36px;padding:0 10px;border:0;border-radius:9px;background:none;color:var(--mut);font-size:13.5px;font-weight:600;white-space:nowrap}
+.seg button[aria-checked=true]{background:var(--prisoft);color:var(--pri)}
+.list{list-style:none;padding:0;margin-top:12px;display:grid;gap:10px}
+.g{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--soft)}
+.g h3{font-size:15px;font-weight:600;line-height:1.5;overflow-wrap:anywhere}
+.g p{font-size:12.5px;color:var(--mut);line-height:1.7}
+.g .n{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.ga{display:flex;gap:8px;align-items:center}
+.btn{display:inline-flex;gap:7px;align-items:center;justify-content:center;min-height:42px;padding:0 14px;border:0;border-radius:12px;font-weight:600;font-size:14px;white-space:nowrap;text-decoration:none;color:var(--prik);background:var(--pri)}
+.btn:hover{background:var(--prih)}
+.btn svg{width:17px;height:17px}
+.btn.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}.btn.ghost:hover{background:var(--soft)}
+.btn.danger{background:var(--bad);color:var(--badk)}
+.btn.wide{width:100%;margin-top:12px;min-height:46px}
+.btn.del{color:var(--bad)}
+.ib{width:42px;height:42px;padding:0;border:1px solid var(--line);background:var(--card);border-radius:12px;display:grid;place-items:center;color:var(--mut);flex:none}
+.ib svg{width:18px;height:18px}
+.busy{position:relative;color:transparent!important;pointer-events:none}
+.busy::after{content:"";position:absolute;top:50%;left:50%;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;animation:spin .7s linear infinite}
+.btn.ghost.busy::after{border-color:var(--line);border-top-color:var(--pri)}
+@keyframes spin{to{transform:rotate(360deg)}}
+.empty{text-align:center;padding:30px 12px;color:var(--mut);font-size:13.5px}.empty b{display:block;color:var(--ink);font-size:15px;font-weight:600;margin-bottom:4px}
+.foot{margin-top:14px;font-size:12.5px;color:var(--mut);line-height:1.8}
+dialog{width:min(420px,calc(100vw - 32px));padding:20px;border:1px solid var(--line);border-radius:20px;background:var(--card);color:var(--ink);box-shadow:var(--pop)}
+dialog::backdrop{background:rgba(6,14,13,.5)}
+dialog h3{font-size:16px;font-weight:600}dialog p{margin-top:6px;font-size:14px;color:var(--mut)}
+.da{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:20;max-width:calc(100vw - 32px);padding:10px 16px;border-radius:12px;background:var(--ink);color:var(--card);font-size:14px;font-weight:500;box-shadow:var(--pop)}
+@media(max-width:430px){.g{grid-template-columns:minmax(0,1fr)}.ga .btn{flex:1}.ga{margin-top:6px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style></head>
+<body data-admin="{{admin}}">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M4 19.5h16"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+</defs></svg>
+<header class="bar"><div class="wrap barin">
+<a class="back" href="/{{admin}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><span>اللوحة</span></a>
+<h1>رسائل القروبات</h1>
+</div></header>
+<main class="wrap">
+{% if flash %}<p class="note" role="status">{{flash.text}}</p>{% endif %}
+<section class="card" aria-labelledby="h-keep">
+<div class="top"><h2 id="h-keep">حفظ رسائل القروبات</h2>
+<form method="post" action="/{{admin}}/groups/switch"><input type="hidden" name="on" value="{{ 0 if on else 1 }}"><button class="sw{{ ' on' if on }}" role="switch" aria-checked="{{ 'true' if on else 'false' }}" aria-labelledby="h-keep"><i></i></button></form></div>
+<p class="sub">{% if on %}عندما ينفّذ مستخدم على قروب تُحفظ هنا رسائل ذلك القروب: نص كل رسالة ووقتها، ومتى تغيّرت صلاحيات القروب أو اسمه أو أعضاؤه، ومتى بدأ التنفيذ. يُسأل كل مستخدم مرة واحدة في تطبيقه، ولا يُحفظ شيء ممن لم يوافق.{% else %}الحفظ متوقف: لا تُرسل التطبيقات أي رسالة، وما حُفظ من قبل باقٍ هنا.{% endif %}</p>
+<p class="facts"><span>وافق <b>{{yes}}</b></span><span>لم يوافق <b>{{no}}</b></span></p>
+</section>
+<section class="card" aria-labelledby="h-files">
+<h2 id="h-files">ملفات القروبات</h2>
+{% if groups %}<p class="sub">كل قروب في ملف نص مرتّب بالوقت. اختر المدة، ثم نزّل الملف.</p>
+<div class="seg" id="seg" role="radiogroup" aria-label="مدة الملف">
+<button type="button" role="radio" data-d="1" aria-checked="false">24 ساعة</button>
+<button type="button" role="radio" data-d="7" aria-checked="false">7 أيام</button>
+<button type="button" role="radio" data-d="30" aria-checked="false">30 يومًا</button>
+<button type="button" role="radio" data-d="0" aria-checked="true">الكل</button>
+</div>
+<ul class="list">{% for g in groups %}
+<li class="g"><div><h3><bdi>{{g.name}}</bdi></h3>
+<p><span class="n">{{g.count}}</span> · من {{g.from}}</p>
+{% if g.last %}<p>من <span data-at="{{g.first}}"></span> إلى <span data-at="{{g.last}}"></span></p>{% endif %}</div>
+<div class="ga"><a class="btn" href="/{{admin}}/groups/file/{{g.id}}" data-file="{{g.file}}"><svg aria-hidden="true"><use href="#i-file"/></svg>ملف نص</a>
+<form method="post" action="/{{admin}}/groups/delete" data-title="حذف رسائل هذا القروب؟" data-confirm="تُحذف كل الرسائل المحفوظة من «&#x2068;{{g.name}}&#x2069;» من هذا الخادم. ما يُقرأ بعد ذلك يُحفظ من جديد."><input type="hidden" name="id" value="{{g.id}}"><button class="ib" aria-label="حذف رسائل {{g.name}}"><svg aria-hidden="true"><use href="#i-trash"/></svg></button></form></div></li>{% endfor %}</ul>
+{% if groups|length > 1 %}<a class="btn wide" href="/{{admin}}/groups/file/all" data-file="{{all_file}}"><svg aria-hidden="true"><use href="#i-file"/></svg>كل القروبات في ملف واحد</a>{% endif %}
+{% else %}<p class="empty"><b>لا رسائل محفوظة بعد</b>تصل مع أول تنفيذ على قروب عند مستخدم وافق على الحفظ.</p>{% endif %}
+</section>
+<p class="foot">لا تصل أسماء الأعضاء ولا حساباتهم: يظهر كل عضو برقم ثابت في قروبه، والمشرف باسم «مشرف». الرسائل نفسها تُحفظ كما كُتبت، ومعها روابط التغريدات التي فيها. ما يُحذف في القروب يُحذف نصه هنا، وكل رسالة تبقى {{keep}} يومًا ثم تُحذف وحدها. لا تدخل هذه الرسائل في النسخة الاحتياطية.</p>
+{% if groups|length > 1 %}<form method="post" action="/{{admin}}/groups/delete" data-title="حذف رسائل كل القروبات؟" data-confirm="تُحذف كل الرسائل المحفوظة من كل القروبات من هذا الخادم. ما يُقرأ بعد ذلك يُحفظ من جديد."><input type="hidden" name="id" value="all"><button class="btn ghost wide del">حذف رسائل كل القروبات</button></form>{% endif %}
+</main>
+<dialog id="cf" aria-labelledby="cft"><h3 id="cft"></h3><p id="cfm"></p><div class="da"><button type="button" class="btn ghost" id="cfno">إلغاء</button><button type="button" class="btn danger" id="cfok">حذف</button></div></dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+<script>{% raw %}
+(function(){
+'use strict';
+var D=document,$=function(id){return D.getElementById(id)},all=function(s){return [].slice.call(D.querySelectorAll(s))};
+var toastAt=0;function toast(text){var t=$('toast');t.textContent=text;t.hidden=false;clearTimeout(toastAt);toastAt=setTimeout(function(){t.hidden=true},3200)}
+function pad(n){return (n<10?'0':'')+n}
+function when(at){var d=new Date(at),n=new Date(),y=new Date(),t=pad(d.getHours())+':'+pad(d.getMinutes());y.setDate(n.getDate()-1);
+if(d.toDateString()===n.toDateString())return 'اليوم '+t;if(d.toDateString()===y.toDateString())return 'أمس '+t;
+return d.getDate()+'/'+(d.getMonth()+1)+(d.getFullYear()!==n.getFullYear()?'/'+d.getFullYear():'')+' '+t}
+all('[data-at]').forEach(function(e){e.textContent=when(+e.dataset.at)});
+
+/* the files: for the period chosen (kept for the next time), in this phone's own time */
+var links=all('a[data-file]');links.forEach(function(a){a._to=a.getAttribute('href')});
+function period(d){all('#seg button').forEach(function(b){b.setAttribute('aria-checked',String(b.dataset.d===d))});
+links.forEach(function(a){a.href=a._to+'?days='+d+'&tz='+(-new Date().getTimezoneOffset())})}
+var kept='0';try{kept=localStorage.getItem('gdays')||'0'}catch(e){}
+if(!D.querySelector('#seg [data-d="'+kept+'"]'))kept='0';period(kept);
+all('#seg button').forEach(function(b){b.onclick=function(){period(b.dataset.d);try{localStorage.setItem('gdays',b.dataset.d)}catch(e){}}});
+
+/* in «تطبيق المالك» a file is saved by the app, in «التنزيلات» */
+if(window.OwnerApp)D.addEventListener('click',function(e){var a=e.target.closest('a[data-file]');if(!a)return;e.preventDefault();if(a.classList.contains('busy'))return;a.classList.add('busy');
+fetch(a.href,{credentials:'same-origin'}).then(function(r){if((r.headers.get('Content-Disposition')||'').indexOf('attachment')<0){location.reload();throw 0}return r.blob()})
+.then(function(b){if(b.size>40*1048576)throw 1;return new Promise(function(done,fail){var f=new FileReader();f.onload=function(){done(String(f.result).split(',')[1]||'')};f.onerror=fail;f.readAsDataURL(b)})})
+.then(function(data){a.classList.remove('busy');toast(OwnerApp.saveFile(a.dataset.file,data)?'حُفظ الملف في «التنزيلات»':'تعذّر حفظ الملف')})
+.catch(function(x){a.classList.remove('busy');if(x!==0)toast(x===1?'الملف كبير. اختر مدة أقصر.':'تعذّر تنزيل الملف. أعد المحاولة.')})});
+
+/* deleting asks first */
+var cf=$('cf'),pending=null;
+D.addEventListener('submit',function(e){var f=e.target;if(!f.dataset.confirm)return;e.preventDefault();pending=f;$('cft').textContent=f.dataset.title;$('cfm').textContent=f.dataset.confirm;cf.showModal()});
+$('cfno').onclick=function(){cf.close()};cf.addEventListener('click',function(e){if(e.target===cf)cf.close()});
+$('cfok').onclick=function(){var f=pending;cf.close();if(f)f.submit()};
+})();
+{% endraw %}</script>
+</body></html>"""
+
+
+@app.get(f"/{ADMIN}/groups")
+def groups_page():
+    """«رسائل القروبات»: the switch, and each group's file."""
+    if not logged_in():
+        return redirect(f"/{ADMIN}")
+    setting, day = load_groups_setting(), time.strftime("%Y-%m-%d")
+    said = list(setting["said"].values())
+    return render_template_string(
+        GROUPS_PAGE, admin=ADMIN, on=setting["on"], yes=said.count("yes"), no=said.count("no"), keep=GROUP_KEEP // 86400,
+        groups=[{**row, "file": f"group-{row['id'][-6:]}-{day}.txt", "count": counted(row["messages"], "رسالة واحدة", "رسالتان", "رسائل", "رسالة"),
+                 "from": counted(row["users"], "مستخدم واحد", "مستخدمين اثنين", "مستخدمين", "مستخدمًا")} for row in groups_rows()],
+        all_file=f"groups-{day}.txt",
+        flash=session.pop("flash", None))
+
+
+@app.get(f"/{ADMIN}/groups/file/<gid>")
+def groups_file(gid: str):
+    """A group's messages (or every group's: «all») as a text file, for the last days asked for (0: all that is kept)."""
+    if not logged_in():
+        return redirect(f"/{ADMIN}")
+    try:
+        days, tz = max(0, int(request.args.get("days") or 0)), max(-840, min(840, int(request.args.get("tz") or 0)))
+    except ValueError:
+        days, tz = 0, 0
+    rows = [row for row in groups_rows() if gid in ("all", row["id"])]
+    if not rows:
+        return "لا رسائل محفوظة من هذا القروب.", 404
+    since = (int(time.time()) - days * 86400) * 1000 if days else 0
+
+    def text():
+        yield "\ufeff"
+        for place, row in enumerate(rows):
+            yield "\n\n\n" if place else ""
+            yield from group_text(row["id"], since, tz)
+
+    name = re.sub(r"[^\w.-]+", "-", rows[0]["name"]).strip("-")[:50] if gid != "all" else ""
+    name = f"رسائل-{name or gid if gid != 'all' else 'القروبات'}-{time.strftime('%Y-%m-%d')}.txt"
+    return app.response_class(text(), mimetype="text/plain; charset=utf-8", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@app.post(f"/{ADMIN}/groups/switch")
+def groups_set():
+    if not logged_in():
+        return redirect(f"/{ADMIN}")
+    groups_switch(request.form.get("on") == "1")
+    return redirect(f"/{ADMIN}/groups")
+
+
+@app.post(f"/{ADMIN}/groups/delete")
+def groups_forget():
+    if not logged_in():
+        return redirect(f"/{ADMIN}")
+    gid = request.form.get("id") or ""
+    if gid == "all" or GROUP_ID.fullmatch(gid):
+        groups_delete("" if gid == "all" else gid)
+        flash("ok", "حُذفت رسائل كل القروبات." if gid == "all" else "حُذفت رسائل القروب.")
+    return redirect(f"/{ADMIN}/groups")
 
 
 @app.post(f"/{ADMIN}/pace")
@@ -7188,7 +7984,9 @@ def api_usage():
     row = code_from_token(body.get("token"))
     if not row:
         return api_err("انتهت صلاحية الدخول أو أوقِف الرمز أو نُقل لجهاز آخر. أعد إدخال الرمز.", 200)
-    return api_ok(**usage_by_account(row["id"], row), pay=pay_of(row), balance=round(balance_of(row), 4), payment=public_payment())
+    group_choice(row["id"], body.get("group_log"))
+    return api_ok(**usage_by_account(row["id"], row), pay=pay_of(row), balance=round(balance_of(row), 4), payment=public_payment(),
+                  group_log=groups_on())
 
 
 @app.post(f"/{API}/topup")
@@ -7290,7 +8088,7 @@ def api_task_start():
     if pay_of(row) == PAY_PREPAID and paid and balance + 1e-9 < min(paid):
         return api_err(f"رصيدك {money(balance)} لا يكفي لبدء مهمة جديدة. قم بشحن رصيدك.")
     return api_ok(**{"pass": make_task_pass(row["id"]), "pay": pay_of(row), "balance": round(balance, 4), "prices": prices,
-                     "free": free_for_app(row, base), "pace": load_pace()})
+                     "free": free_for_app(row, base), "pace": load_pace(), "group_log": groups_on()})
 
 
 @app.post(f"/{API}/charge")
@@ -7494,6 +8292,37 @@ def api_failure():
         save_failures(data)
     drop_failure_details(dropped)
     return api_ok(kept=True)
+
+
+@app.post(f"/{API}/group-messages")
+def api_group_messages():
+    """«رسائل القروبات»: what an app read of a group as it collected its tweets there (see group_take), compressed. It
+    first asks («ask») which of these messages are kept already, so as to send only the others. on: false when the
+    owner stopped it: the app then drops what it has."""
+    if (request.content_length or 0) > GROUP_SENT_MAX:
+        return api_err("المرسل أكبر من المسموح.")
+    body = request.get_json(silent=True) or {}
+    row = code_from_token(body.get("token"))
+    if not row:
+        return api_err("انتهت صلاحية الدخول أو أوقِف الرمز أو نُقل لجهاز آخر. أعد إدخال الرمز.", 200)
+    gid = str(body.get("group") or "")
+    if not GROUP_ID.fullmatch(gid):
+        return api_err("قروب غير معروف.")
+    if not groups_on():
+        return api_ok(on=False)
+    if body.get("ask"):
+        return api_ok(on=True, have=group_have(gid, _whole(body.get("low")), _whole(body.get("high"))))
+    now = time.time()
+    with GROUPS_LOCK:
+        sends = [at for at in _group_sends.get(row["id"], []) if now - at < 3600]
+        if len(sends) >= GROUP_SENDS_PER_HOUR:
+            return api_ok(on=True, kept=False)          # (too many this hour: it comes again later)
+        _group_sends[row["id"]] = sends + [now]
+    try:
+        given = group_unpack(body.get("z"))
+    except ValueError:
+        return api_err("بيانات غير مفهومة.")
+    return api_ok(on=True, kept=True, new=group_take(row["id"], gid, given))
 
 
 @app.post(f"/{API}/script-latest")
@@ -7879,6 +8708,7 @@ def run() -> None:
     ensure_certificate()
     migrate_heavy_records()
     threading.Thread(target=republish_moves_in_background, name="move-republish", daemon=True).start()
+    threading.Thread(target=groups_sweeper, name="groups-sweep", daemon=True).start()
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(str(CERT_PATH), str(CERT_KEY_PATH))
     print("=" * 70, flush=True)

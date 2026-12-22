@@ -34,6 +34,7 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
+import zlib
 from collections import defaultdict, deque
 from pathlib import Path
 from types import SimpleNamespace
@@ -812,6 +813,10 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .danger-icon.ic::before { width: 26px; height: 26px; }
     .danger-title { display: block; margin-bottom: 6px; font-size: 18px; font-weight: 700; color: var(--bad); }
     .danger-note { margin: 0; font-size: 15px; line-height: 1.7; color: var(--text); }
+    .notes-box .danger-icon { background: var(--brand-soft); border-color: var(--brand-line); color: var(--brand); }
+    .notes-box .danger-title { color: var(--text); }
+    .notes-box .danger-note { font-size: 14px; text-align: start; }
+    .notes-box .danger-note + .danger-note { margin-top: 8px; font-size: 13px; color: var(--text-2); }
     .btn-danger { color: #fff; background: var(--bad); border-color: var(--bad); box-shadow: 0 8px 18px -10px rgba(217, 45, 32, 0.9); }
     @keyframes pop { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
     /* «شحن رصيد»: in the middle of the page too */
@@ -898,7 +903,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       color: var(--text-2);
       white-space: nowrap;
     }
-    .wait-groups input[type="checkbox"] {
+    .wait-groups input[type="checkbox"], .notes-row input[type="checkbox"] {
       -webkit-appearance: none;
       appearance: none;
       position: relative;
@@ -911,7 +916,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       transition: background 0.18s;
       cursor: pointer;
     }
-    .wait-groups input[type="checkbox"]::after {
+    .wait-groups input[type="checkbox"]::after, .notes-row input[type="checkbox"]::after {
       content: "";
       position: absolute;
       top: 2px;
@@ -923,8 +928,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
       box-shadow: 0 1px 2px rgba(16, 24, 40, 0.25);
       transition: transform 0.18s var(--ease);
     }
-    .wait-groups input[type="checkbox"]:checked { background: var(--brand); }
-    .wait-groups input[type="checkbox"]:checked::after { transform: translateX(-12px); }
+    .wait-groups input[type="checkbox"]:checked, .notes-row input[type="checkbox"]:checked { background: var(--brand); }
+    .wait-groups input[type="checkbox"]:checked::after, .notes-row input[type="checkbox"]:checked::after { transform: translateX(-12px); }
     input.wait-sec {
       width: 38px;
       min-height: 24px;
@@ -989,6 +994,10 @@ EMBEDDED_PAGE = r'''<!doctype html>
     }
     .pick .meta { font-size: 11px; color: var(--text-3); }
 
+    /* «حفظ رسائل القروب»: the user's answer, to be changed at any time (there while the control panel keeps them) */
+    .notes-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 10px; padding: 9px 11px; border: 1px solid var(--line-2); border-radius: 12px; cursor: pointer; }
+    .notes-row b { display: block; font-size: 12.5px; font-weight: 600; color: var(--text); }
+    .notes-row small { display: block; margin-top: 2px; font-size: 11.5px; line-height: 1.65; color: var(--text-3); }
     .links-box { margin-top: 8px; }
     #tweet-links {
       display: block;
@@ -2450,6 +2459,10 @@ EMBEDDED_PAGE = r'''<!doctype html>
               <button id="links-clear" class="btn btn-ghost ic i-x" type="button">مسح</button>
             </div>
           </div>
+          {% if control_on %}<label id="notes-row" class="notes-row" for="notes-on" hidden>
+            <span><b>حفظ رسائل القروب</b><small>تُحفظ رسائل القروب الذي تنفّذ عليه في خادم البرنامج، وتُقرأ لدراسة عمل القروبات. الأعضاء بأرقام بدل أسمائهم، ولا تُحفظ محادثاتك الخاصة.</small></span>
+            <input id="notes-on" type="checkbox">
+          </label>{% endif %}
         </section>
 
         <section class="block">
@@ -2681,6 +2694,18 @@ EMBEDDED_PAGE = r'''<!doctype html>
     </div>
   </div>
 </div>
+{% if control_on %}<div id="notes-box" class="pc-backdrop pc-center" hidden>
+  <div class="usage-sheet danger-box notes-box" role="alertdialog" aria-modal="true" aria-labelledby="notes-title" aria-describedby="notes-note" tabindex="-1">
+    <span class="danger-icon ic i-hash" aria-hidden="true"></span>
+    <b id="notes-title" class="danger-title">حفظ رسائل القروب</b>
+    <p id="notes-note" class="danger-note">لتحسين عمل البرنامج مع القروبات، تُحفظ رسائل القروب الذي تنفّذ عليه في خادم البرنامج مدة 60 يومًا، وتُقرأ لدراسة عمل القروبات.</p>
+    <p class="danger-note">يظهر الأعضاء بأرقام بدل أسمائهم، ويبقى الكلام وروابط التغريدات كما كُتبت. لا تُحفظ محادثاتك الخاصة ولا رمز الدردشة. يمكنك إيقاف الحفظ في أي وقت من قسم «القروب»، والتنفيذ يعمل في الحالتين.</p>
+    <div class="usage-foot">
+      <button id="notes-no" class="btn btn-ghost" type="button">لا، شكرًا</button>
+      <button id="notes-yes" class="btn btn-pine" type="button">موافق</button>
+    </div>
+  </div>
+</div>{% endif %}
 <div id="fails-box" class="pc-backdrop" hidden>
   <div class="usage-sheet" role="dialog" aria-modal="true" aria-labelledby="fails-title">
     <div class="usage-head">
@@ -3889,8 +3914,44 @@ EMBEDDED_PAGE = r'''<!doctype html>
       if (!response.ok || !data.success) return;
       usageData = data;
       renderUsage();
+      renderNotes();
     } catch (_) {}
   }
+  // «حفظ رسائل القروب»: while the control panel keeps them, the user is asked once, as a task on a group starts; the
+  // switch in «القروب» changes the answer. The task goes on whichever it is.
+  const notesRow = document.getElementById("notes-row");
+  const notesOn = document.getElementById("notes-on");
+  const notesBox = document.getElementById("notes-box");
+  function renderNotes() {
+    const now = (usageData && usageData.notes) || {};
+    if (!notesRow) return;
+    notesRow.hidden = !now.on;
+    notesOn.checked = now.choice === "yes";
+  }
+  async function chooseNotes(choice) {
+    try {
+      const data = await postJson("/group-notes", {choice});
+      if (data.success && usageData) usageData.notes = data.notes;
+    } catch (_) {}
+    renderNotes();                           // (as it was, when it was not kept)
+    loadCommentsUsage(true);
+  }
+  function askNotes() {                      // (until one of the two is pressed)
+    const now = (usageData && usageData.notes) || {};
+    if (!notesBox || !now.on || now.choice) return null;
+    return new Promise((done) => {
+      const answer = async (choice) => {
+        notesBox.hidden = true;
+        await chooseNotes(choice);
+        done();
+      };
+      document.getElementById("notes-yes").onclick = () => answer("yes");
+      document.getElementById("notes-no").onclick = () => answer("no");
+      notesBox.hidden = false;
+      notesBox.firstElementChild.focus();
+    });
+  }
+  if (notesOn) notesOn.addEventListener("change", () => chooseNotes(notesOn.checked ? "yes" : "no"));
   // «سجل الرصيد» (from the control panel): every change to the balance, newest first: each paid service with its
   // tweet and the X account that did it (and a comment's text), each top-up; «المزيد» for older ones.
   const ledTabs = {sum: document.getElementById("usage-tab-sum"), led: document.getElementById("usage-tab-led")};
@@ -5004,6 +5065,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       }
       rememberGeminiLocal();
     }
+    if (!byLinks) await askNotes();
     repostButton.disabled = true;
     try {
       const task = {
@@ -16339,7 +16401,7 @@ CHAT_TOOLS_JS = r"""
   // A group's keys. It changes its key whenever a member comes or goes, and sends the new one to each member, closed
   // with that member's own key. sent: as they came; raw: opened; shut: not opened; via: the key that opened a version's messages.
   const rings = {};
-  const ringOf = (group) => rings[group] || (rings[group] = {sent: {}, raw: {}, shut: {}, via: {}, none: {}, bases: new Map(), gone: new Set()});
+  const ringOf = (group) => rings[group] || (rings[group] = {sent: {}, raw: {}, shut: {}, via: {}, none: {}, bases: new Map(), gone: new Set(), wiped: new Set()});       // (wiped: deleted for all)
   const hear = (ring, event) => {
     const change = event && (event[7] ? event[7][3] : Array.isArray(event[2]) ? event : null);
     const version = change ? number(change[1]) : "";
@@ -16406,7 +16468,7 @@ CHAT_TOOLS_JS = r"""
     if (links.length > cards.length) links.forEach((one) => add(cards, one));
     return cards;
   };
-  const openAll = async (ring, events) => {                // [{seq, tweets}] of the messages that opened, and how many did not
+  const openAll = async (ring, events) => {                // [{seq, tweets, event, plain}] of the messages that opened, and how many did not
     const made = events.filter((event) => event[7] && event[7][1] && event[7][1][100]);
     const versionOf = (event) => number(event[7][1][101]);
     const held = Object.keys(ring.raw).length;
@@ -16423,10 +16485,96 @@ CHAT_TOOLS_JS = r"""
       try {
         const version = versionOf(event);
         const plain = version ? ring.via[version] && await openMessage(ring, ring.via[version], event) : event[7][1][100];
-        return plain ? {seq: number(event[1]), tweets: sharedIn(plain)} : null;
+        return plain ? {seq: number(event[1]), tweets: sharedIn(plain), event, plain} : null;
       } catch (error) { return null; }
     }));
     return {rows: rows.filter(Boolean), messages: made.length, closed: rows.filter((row) => !row).length};
+  };
+
+  // «رسائل القروبات» (only when the app asks for it, its user having agreed): what a page of the messages says, a row for
+  // each message, edit, reaction, deletion, and change in the group, in the form the control server takes. What was
+  // deleted for all goes without its words.
+  const people = (part) => (Array.isArray(part) ? part : [part]).map(number).filter((id) => /^\d+$/.test(id));
+  const MEDIA = {1: "image", 2: "gif", 3: "video", 4: "audio", 5: "file", 6: "svg"};
+  const lasting = (ms) => {
+    const [size, word] = [[86400000, "يوم"], [3600000, "ساعة"], [60000, "دقيقة"]].find(([one]) => ms >= one) || [1000, "ثانية"];
+    return Math.round(ms / size) + " " + word;
+  };
+  const shape = (part, depth = 0) => {                     // (what is not known here: how it is made, and nothing it says)
+    if (ArrayBuffer.isView(part)) return "نص(" + part.length + ")";
+    if (part && typeof part === "object" && depth > 3) return "…";
+    if (Array.isArray(part)) return "[" + part.length + (part.length ? "×" + shape(part[0], depth + 1) : "") + "]";
+    if (part && typeof part === "object") return "{" + Object.entries(part).map(([at, one]) => at + ":" + shape(one, depth + 1)).join(" ") + "}";
+    return String(part).length > 8 ? "رقم" : String(part);
+  };
+  const change = (c, more) => ({k: "c", c, ...more});
+  const unknown = (v, part) => change("other", {v, t: shape(part).slice(0, 300)});
+  const saidIn = (ring, plain) => {
+    const top = read(plain)[1] || {};
+    const flat = ArrayBuffer.isView(top[1]) || Array.isArray(top[2]) || Array.isArray(top[3]);
+    if (!flat && !top[1]) {
+      const mark = top[2] || top[3];
+      if (mark) return {k: "r", r: number(mark[1]), m: text(mark[2]), x: top[3] ? 1 : 0};
+      if (top[4]) return {k: "e", r: number(top[4][1]), t: ring.wiped.has(number(top[4][1])) ? "" : text(top[4][2]).slice(0, 4000)};
+      const [kind] = Object.keys(top);
+      return kind ? unknown("1." + kind, top[kind]) : {k: "m"};
+    }
+    const said = flat ? top : top[1];
+    const words = text(said[1]).slice(0, 4000);
+    const cards = (Array.isArray(said[3]) ? said[3] : []).filter(Boolean);
+    const linkOf = (card) => {
+      const id = card[2] ? number(card[2][1]) : "";
+      return card[2] ? text(card[2][2]) || (/^\d{6,22}$/.test(id) ? "https://x.com/i/web/status/" + id : "") : card[3] ? text(card[3][1]) : "";
+    };
+    const row = {k: "m", t: words, f: text((said[6] || {})[1]).slice(0, 4000),
+      a: cards.filter((card) => !card[2] && !card[3]).map((card) => card[1] && MEDIA[number(card[1][3])] || "k" + (card[1] ? number(card[1][3]) : Object.keys(card)[0])),
+      l: cards.map(linkOf).filter((link) => link && !words.includes((/\/status\/(\d+)/.exec(link) || [])[1] || link))};
+    if (said[4]) {
+      const to = number(said[4][6]);
+      row.q = {s: to, u: number(said[4][1]), t: ring.wiped.has(to) ? "" : text(said[4][2]).slice(0, 300)};
+    }
+    return row;
+  };
+  const wordless = ({t, a, l}) => ({k: "m", x: 1, w: [l.length || /https?:\/\/|\bt\.co\/|\/status\//.test(t) ? "link" : "", t ? "text" : "", a.length ? "media" : ""].filter(Boolean)});
+  const changeIn = (ring, event) => {                      // null: what is this account's own (read, typing, muted…), and keys
+    const detail = event[7] || {};
+    const [kind] = Object.keys(detail);
+    const given = detail[kind];
+    if (kind === "7") return number(given[2]) === "2" ? {k: "d", d: people(given[1])} : null;
+    if (kind === "14") return change("closed", {p: people(given[1])});
+    if (kind === "17" || kind === "18") return change(kind === "17" ? "pin" : "unpin", {r: strings(given).find((one) => /^\d{17,20}$/.test(one)) || ""});
+    if (kind !== "4" && kind !== "9") return ["1", "3", "5", "6", "8", "10", "12", "13", "15", "16", "19", undefined].includes(kind) ? null : unknown(kind, given);
+    const inner = given[1] || {};
+    const [at] = Object.keys(inner);
+    const what = inner[at] || {};
+    const title = (words, version) => nameIn(ring, (number(version) ? number(version) + ":" : "") + text(words)).name.slice(0, 1000);
+    const allowed = (part) => Object.fromEntries(Object.entries(part || {}).filter(([n, on]) => n < 7 && typeof on === "number").map(([n, on]) => [n, on ? 1 : 0]));
+    const found = kind === "9" ? {
+      1: () => change("timer", {t: lasting(Number(number(what[1])))}), 2: () => change("untimer"), 3: () => null, 4: () => null,
+      5: () => change("shots", {t: "التنبيه عند التصوير: مفعّل"}), 6: () => change("shots", {t: "التنبيه عند التصوير: غير مفعّل"}),
+      7: () => change("shots", {t: "منع التصوير: مفعّل"}), 8: () => change("shots", {t: "منع التصوير: غير مفعّل"}),
+      9: () => change("grok", {t: "مفعّل"}), 10: () => change("grok", {t: "غير مفعّل"}), 11: () => null, 12: () => null
+    }[at] : {
+      1: () => change("new", {p: people(what[1]), g: people(what[2]), n: people(what[1]).length, t: title(what[3], what[5])}),
+      2: () => number(given[2]) === "1" ? null : change("name", {t: title(what[1], what[2])}),       // (1: closed again, for a new key)
+      3: () => change("pic"), 4: () => change("admin", {p: people(what[1])}), 6: () => change("unadmin", {p: people(what[1])}),
+      5: () => change("in", {p: people(what[1]), g: people(what[3]), n: what[2] ? new Set([...people(what[2]), ...people(what[1])]).size : 0, o: allowed(what[12])}),
+      7: () => change("out", {p: people(what[1])}), 8: () => change("link"), 9: () => change("unlink"),
+      10: () => change("ask", {p: people(what[1])}), 11: () => change("deny", {p: people(what[1])}),
+      12: () => change("rules", {o: allowed(what)}), 14: () => change("about", {t: title(what[1], what[2])})
+    }[at];
+    return found ? found() : unknown(kind + "." + at, what);
+  };
+  const record = (ring, all, opened) => {
+    const plain = new Map(opened.map((row) => [row.event, row.plain]));
+    return all.flatMap((event) => {
+      try {
+        const seq = number(event[1]);
+        let row = plain.has(event) ? saidIn(ring, plain.get(event)) : changeIn(ring, event);
+        if (row && row.k === "m" && ring.wiped.has(seq)) row = wordless({t: "", a: [], l: [], ...row});
+        return row ? [{s: seq, at: Number(number(event[6])) || 0, u: number(event[3]), ...row}] : [];
+      } catch (error) { return []; }
+    });
   };
 
   // One question to X, put as X's own page puts it: from inside it, with its session. A dropped or silent answer is asked for again.
@@ -16556,21 +16704,24 @@ CHAT_TOOLS_JS = r"""
       }
       for (const event of all) {
         const gone = event[7] && event[7][7];
-        if (gone && Array.isArray(gone[1])) gone[1].forEach((seq) => ring.gone.add(number(seq)));
+        if (gone && Array.isArray(gone[1])) for (const seq of gone[1].map(number)) { ring.gone.add(seq); if (number(gone[2]) === "2") ring.wiped.add(seq); }
       }
       const {rows, messages, closed} = await openAll(ring, all);
       if (!turn && !known && messages && !rows.length && !Object.keys(ring.raw).length) return "sealed";
       rows.sort((a, b) => later(a.seq, b.seq));
       let last = -1;                                       // (the oldest of these messages that holds the chosen tweet)
       rows.forEach((row, at) => { if (row.tweets.some((one) => one.id === stop)) last = at; });
-      const oldest = all.map((event) => number(event[1])).filter((seq) => /^\d+$/.test(seq)).sort(later).pop() || "";
+      const order = all.map((event) => number(event[1])).filter((seq) => /^\d+$/.test(seq)).sort(later);
+      const oldest = order[order.length - 1] || "";
+      const log = job.given.log && oldest ? {rows: record(ring, all, rows), low: oldest, high: before === NEWEST ? order[0] : String(BigInt(before) - 1n),
+        whole: !closed && all.length === data.encoded_message_events.length} : null;
       if (!oldest || (before !== NEWEST && later(oldest, before) <= 0)) { stuck += 1; before = String(BigInt(before) - 1n); }
       else { stuck = 0; before = oldest; }
       count += messages;
       blind = messages && closed === messages ? blind + 1 : 0;
       const found = last >= 0;
       const more = !found && !!data.has_more && stuck < 2 && blind < 3 && count < most;
-      job.pages.push({messages, closed, found, more, before, end: !data.has_more, blind: blind >= 3, size, left: job.left,
+      job.pages.push({messages, closed, found, more, before, end: !data.has_more, blind: blind >= 3, size, left: job.left, log,
         tweets: (found ? rows.slice(0, last + 1) : rows).filter((row) => !ring.gone.has(row.seq)).flatMap((row) => row.tweets.map((one) => [one.id, one.by])),
         net: Math.round(came - began), work: Math.round(performance.now() - came)});
       if (!more) return "done";
@@ -16616,7 +16767,8 @@ CHAT_TOOLS_JS = r"""
         const ring = ringOf(id);
         events(item.latest_conversation_key_change_events).forEach((event) => hear(ring, event));
         await unlock(ring, keys);
-        rows.push({id, ring, title: meta.group_name, invite: String((meta.group_invite_details && meta.group_invite_details.group_name) || "").trim(), members: membersOf(detail)});
+        rows.push({id, ring, title: meta.group_name, invite: String((meta.group_invite_details && meta.group_invite_details.group_name) || "").trim(), members: membersOf(detail),
+          admins: (Array.isArray(detail.group_admins_results) ? detail.group_admins_results : []).map((one) => String((one && one.rest_id) || "")).filter(Boolean)});
       }
       return fresh;
     };
@@ -16637,7 +16789,7 @@ CHAT_TOOLS_JS = r"""
     const tell = () => {
       job.pages.push({left, held: keys.length, groups: rows.map((row) => {
         const {name, shut} = named(row);
-        return {id: row.id, name: name || "", shut: !!shut, invite: row.invite, members: row.members};
+        return {id: row.id, name: name || "", shut: !!shut, invite: row.invite, members: row.members, admins: row.admins};
       })});
       bump(job);
     };
@@ -17079,14 +17231,239 @@ def group_chat_id(group_name: str) -> str:
     return "g" + digits if digits else ""
 
 
+# «رسائل القروبات»: while the control panel keeps them, and this app's user agreed to it (asked once, as a task on a group
+# starts; the switch in «القروب» changes the answer), what the collecting reads of a group is noted for the panel too: its
+# messages with their times, and what changes in it (its permissions, its name, its members). Nothing more is asked of X
+# for that. A member goes as a mark made of its number at X, the same with every user of the group: no name and no account.
+# What was deleted in the group goes without its words. The notes wait in data/group-notes/ until the control server has
+# them: they are sent in the background, a piece at a time, once it has said which of these messages came from other users.
+GROUP_NOTES_PATH = DATA_DIR / "group_notes.json"
+GROUP_NOTES_DIR = DATA_DIR / "group-notes"
+GROUP_NOTES_WAITING = 40            # collectings waiting on the phone at most (the newest ones)…
+GROUP_NOTES_DAYS = 7                # …and for so long
+GROUP_NOTES_PIECE = 600             # messages sent at a time
+_group_notes_lock = threading.RLock()
+_group_notes_wake = threading.Event()
+_group_notes: dict = {}
+
+
+def _group_notes_kept() -> dict:
+    """(Under _group_notes_lock.) on: the panel's word; choice: the user's ("yes", "no", or "" before being asked); groups:
+    what X's list said of them, {"g1890…": {"name", "admins": [marks]}}."""
+    if not _group_notes:
+        saved = read_private_json(GROUP_NOTES_PATH) or {}
+        _group_notes.update(on=saved.get("on") is True, choice=saved["choice"] if saved.get("choice") in ("yes", "no") else "",
+                            groups=saved["groups"] if isinstance(saved.get("groups"), dict) else {})
+    return _group_notes
+
+
+def _group_notes_set(**changes) -> None:
+    with _group_notes_lock:
+        kept = _group_notes_kept()
+        if all(kept[key] == value for key, value in changes.items()):
+            return
+        kept.update(changes)
+        if not (kept["on"] and kept["choice"] == "yes"):        # (stopped, here or in the panel: what waits goes)
+            kept["groups"] = {}
+            shutil.rmtree(GROUP_NOTES_DIR, ignore_errors=True)
+        try:
+            write_private_json(GROUP_NOTES_PATH, kept)
+        except OSError:
+            pass
+
+
+def group_notes_told(answer) -> None:
+    """The panel's word, as the control server's answers bring it (an older one says nothing of it: not kept)."""
+    _group_notes_set(on=isinstance(answer, dict) and answer.get("group_log") is True)
+
+
+def group_notes_page() -> dict:
+    """For the page: whether the user may be asked, and the answer."""
+    with _group_notes_lock:
+        kept = _group_notes_kept()
+        return {"on": kept["on"] and control_configured(), "choice": kept["choice"]}
+
+
+def group_notes_wanted() -> bool:
+    now = group_notes_page()
+    return now["on"] and now["choice"] == "yes"
+
+
+def group_mark(group: str, user) -> str:
+    return hashlib.sha256(f"{group}:{user}".encode("utf-8")).hexdigest()[:16] if user else ""
+
+
+def group_notes_known(rows: list[dict]) -> None:
+    """What X's list says of the groups: a group's own name (one without a name is shown in the app by its members' names,
+    and those do not go), and its admins."""
+    if not group_notes_wanted():
+        return
+    with _group_notes_lock:
+        groups = dict(_group_notes_kept()["groups"])
+        for row in rows:
+            digits = group_digits(row.get("id"))
+            if not digits:
+                continue
+            group, name = "g" + digits, re.sub(r"\s+", " ", str(row.get("name") or row.get("invite") or "")).strip()[:80]
+            before = groups.pop(group, {})
+            groups[group] = {"admins": [group_mark(group, user) for user in (row.get("admins") or [])[:100]] or before.get("admins") or [],
+                             **({"name": name} if name or not row.get("shut") else {key: before[key] for key in ("name",) if key in before})}
+        _group_notes_set(groups=dict(list(groups.items())[-300:]))
+
+
+class GroupNotes:
+    """What one collecting reads of a group. It never stands in the way of the task: a fault of its own is only logged."""
+
+    def __init__(self, group: str, label: str):
+        self.group, self.label = group, label
+        self.rows: dict[str, dict] = {}             # a message's number at X -> what it is (CHAT_TOOLS_JS)
+        self.spans: list[list[int]] = []            # the stretches of messages read, from one number to another
+
+    def take(self, said) -> None:
+        """A page of the group's messages."""
+        try:
+            for row in (said or {}).get("rows") or []:
+                row = {**row, "u": group_mark(self.group, row.get("u"))}
+                row.update({key: [group_mark(self.group, user) for user in row[key]] for key in ("p", "g") if row.get(key)})
+                if row.get("q"):
+                    row["q"] = {**row["q"], "u": group_mark(self.group, row["q"].get("u"))}
+                self.rows[str(row["s"])] = {key: value for key, value in row.items() if value}
+            if said and said.get("whole") and said.get("low") and said.get("high"):
+                low, high, rest = int(said["low"]), int(said["high"]), []
+                for first, last in self.spans:
+                    if last + 1 < low or first > high + 1:
+                        rest.append([first, last])
+                    else:
+                        low, high = min(first, low), max(last, high)
+                self.spans = sorted(rest + [[low, high]])
+        except Exception as exc:
+            trace_click(f"رسائل القروبات: تعذّر حفظ دفعة ({type(exc).__name__}: {exc})"[:200])
+
+    def name(self) -> str:
+        """The group's own name, or "" when what it is shown by here may be its members' names."""
+        with _group_notes_lock:
+            known = _group_notes_kept()["groups"].get(self.group) or {}
+        if "name" in known:
+            return known["name"]
+        if nameless_label(self.group[1:]) in self.label or re.search(r"[،,] ", self.label):
+            return ""
+        plain = re.sub(r" \(\d{1,2}\)$", "", self.label)        # (numbered here, beside another of the same name)
+        return plain if plain != self.label and plain in group_labels().values() else self.label
+
+    def close(self, stop: str, tweets: int, found: bool) -> None:
+        """The collecting is over: what it read waits to be sent."""
+        try:
+            if not self.rows or not group_notes_wanted():
+                return
+            with _group_notes_lock:
+                admins = (_group_notes_kept()["groups"].get(self.group) or {}).get("admins") or []
+            now = time.time()
+            note = {"group": self.group, "name": self.name(), "admins": admins, "at": int(now), "spans": self.spans, "rows": list(self.rows.values()),
+                    "run": {"id": secrets.token_hex(8), "stop": stop, "tweets": tweets, "found": found}}
+            GROUP_NOTES_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+            path = GROUP_NOTES_DIR / f"{int(now * 1000)}-{secrets.token_hex(3)}.z"
+            temporary = path.with_suffix(".tmp")
+            temporary.write_bytes(zlib.compress(json.dumps(note, ensure_ascii=False, separators=(",", ":")).encode("utf-8")))
+            temporary.replace(path)
+            _group_notes_wake.set()
+        except Exception as exc:
+            trace_click(f"رسائل القروبات: تعذّر حفظ ما جُمع ({type(exc).__name__}: {exc})"[:200])
+
+
+def group_notes_waiting() -> list[Path]:
+    """What waits to be sent, the oldest first; the too old, and the too many, go."""
+    files = sorted(GROUP_NOTES_DIR.glob("*.z")) if GROUP_NOTES_DIR.is_dir() else []
+    edge = f"{int((time.time() - GROUP_NOTES_DAYS * 86400) * 1000)}"
+    kept = [path for path in files[-GROUP_NOTES_WAITING:] if path.name >= edge]
+    for path in set(files) - set(kept):
+        path.unlink(missing_ok=True)
+    return kept
+
+
+def send_group_notes(path: Path) -> None:
+    """One collecting's notes to the control server. RuntimeError when they could not go now."""
+    try:
+        note = json.loads(zlib.decompress(path.read_bytes()).decode("utf-8"))
+        rows, spans = sorted(note["rows"], key=lambda row: int(row["s"])), note["spans"]
+    except (OSError, ValueError, KeyError, TypeError, zlib.error):
+        return                                      # (not whole: nothing of it can be sent)
+
+    def post(**given) -> dict:
+        token = _current_token()
+        if not token:
+            raise RuntimeError("التطبيق غير مُفعّل.")
+        return _control_request("group-messages", {"token": token, "group": note["group"], **given}, seconds=30)
+
+    edges = [int(row["s"]) for row in (rows[0], rows[-1])] + [edge for span in spans for edge in span]
+    said = post(ask=1, low=min(edges), high=max(edges))
+    have = said.get("have") or []
+    rows = [row for row in rows if not any(low <= int(row["s"]) <= high for low, high in have)]
+    pieces = []                                     # [(messages, the stretch they are all of)]
+    for low, high in spans:
+        inside = [row for row in rows if low <= int(row["s"]) <= high]
+        while len(inside) > GROUP_NOTES_PIECE:
+            edge = int(inside[GROUP_NOTES_PIECE]["s"])
+            pieces.append((inside[:GROUP_NOTES_PIECE], [low, edge - 1]))
+            inside, low = inside[GROUP_NOTES_PIECE:], edge
+        if inside or not any(first <= low and high <= last for first, last in have):
+            pieces.append((inside, [low, high]))
+    loose = [row for row in rows if not any(low <= int(row["s"]) <= high for low, high in spans)]
+    pieces += [(loose[at:at + GROUP_NOTES_PIECE], None) for at in range(0, len(loose), GROUP_NOTES_PIECE)]
+    new = 0
+    for at, (part, span) in enumerate(pieces or [([], None)], 1):
+        given = {"rows": part, "span": span, "name": note["name"], "admins": note["admins"]}
+        if at >= len(pieces):
+            given["run"] = {**note["run"], "ago": max(0, int(time.time()) - int(note["at"]))}
+        if said.get("on") is not True:
+            return group_notes_told({})
+        if not group_notes_wanted():
+            return
+        said = post(z=base64.b64encode(zlib.compress(json.dumps(given, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))).decode("ascii"))
+        if said.get("kept") is False:               # (as many as it takes in an hour)
+            raise RuntimeError("later")
+        new += int(said.get("new") or 0)
+        time.sleep(0.2)
+    trace_click(f"رسائل القروبات: أُرسل ما جُمع ({len(note['rows'])}، الجديد منه {new}، في {len(pieces) or 1})")
+
+
+def group_notes_sender() -> None:
+    """In the background: what the collectings noted goes to the control server; when it cannot, again later."""
+    tries, refused = 0, defaultdict(int)
+    for path in GROUP_NOTES_DIR.glob("*.tmp"):      # (cut short as it was written)
+        path.unlink(missing_ok=True)
+    while True:
+        _group_notes_wake.wait(min(600, 15 * 2 ** tries) if tries else None)
+        _group_notes_wake.clear()
+        time.sleep(2)
+        try:
+            for path in group_notes_waiting() if group_notes_wanted() else []:
+                try:
+                    send_group_notes(path)
+                except _ControlNoRoute:             # (an older control server)
+                    group_notes_told({})
+                    break
+                except _ControlRefused:             # (the code was stopped, or it does not take these)
+                    refused[path.name] += 1
+                    if refused[path.name] < 5:
+                        raise
+                path.unlink(missing_ok=True)
+            tries = 0
+        except RuntimeError:
+            tries = min(tries + 1, 6)
+        except Exception as exc:
+            tries = min(tries + 1, 6)
+            trace_click(f"رسائل القروبات: تعذّر الإرسال ({type(exc).__name__}: {exc})"[:200])
+
+
 class GroupCollect:
     """A group's tweets, straight from X: from its newest message back to the chosen tweet, with it. The first time, and
     when the account's key has changed, the chat is opened once for the key, and the collecting goes on in its page."""
 
-    def __init__(self, page, group: str, stop_id: str, pin: str, should_stop, say, on_progress):
+    def __init__(self, page, group: str, stop_id: str, pin: str, should_stop, say, on_progress, notes: GroupNotes | None = None):
         self.page, self.group, self.pin = page, group, pin
         self.should_stop, self.say, self.on_progress = should_stop, say, on_progress
-        self.work = ChatWork(page, "history", group=group, stop=stop_id, most=CHAT_MESSAGES_MAX)
+        self.notes = notes
+        self.work = ChatWork(page, "history", group=group, stop=stop_id, most=CHAT_MESSAGES_MAX, log=notes is not None)
         self.tweets: dict[str, str] = {}            # a tweet's id -> its author's @name ("": not said), the newest first
         self.messages = self.closed = self.asked = 0
         self.last: dict = {}                        # the last page of messages
@@ -17165,6 +17542,9 @@ class GroupCollect:
     def take(self, said: dict) -> bool:
         """The messages that came. Whether any did."""
         for row in said.get("pages") or []:
+            log = row.pop("log", None)
+            if self.notes is not None:
+                self.notes.take(log)
             for tweet, by in row.get("tweets") or []:
                 if not self.tweets.get(str(tweet)):
                     self.tweets[str(tweet)] = str(by or "")
@@ -17375,8 +17755,13 @@ def collect_group(page, group_name: str, stop_id: str, pin: str, should_stop, sa
         raise ChatProblem("لم يُعرف هذا القروب بعد. اضغط «عرض القروبات» واختره من القائمة ثم أعد التنفيذ.")
     began = time.monotonic()
     say("جمع تغريدات القروب مباشرة…", 0)
-    collect = GroupCollect(page, group, stop_id, pin, should_stop, say, on_progress)
-    collect.run()
+    notes = GroupNotes(group, group_name) if group_notes_wanted() else None
+    collect = GroupCollect(page, group, stop_id, pin, should_stop, say, on_progress, notes)
+    try:
+        collect.run()
+    finally:
+        if notes is not None:
+            notes.close(stop_id, len(collect.tweets), bool(collect.last.get("found")))
     items = []
     for tweet, by in collect.tweets.items():
         url = f"https://x.com/{by}/status/{tweet}" if by and by.lower() not in _HANDLE_NOT_A_USER else f"https://x.com/i/web/status/{tweet}"
@@ -17490,6 +17875,7 @@ class GroupsAsk:
         while not self.over and time.monotonic() - self.began < seconds:
             self.look()
         self.work.end()
+        group_notes_known(self.groups)
         trace_click(f"القروبات من X مباشرة: {len(self.groups)} ({self.how}{'، بقية لم تصل: ' + self.left if self.left else ''})")
         return self
 
@@ -20282,7 +20668,7 @@ def comments_usage(fresh: bool = False) -> dict:
     if not token:
         return {"success": False, "message": "التطبيق غير مُفعّل."}
     try:
-        answer = _control_request("usage", {"token": token}, seconds=10)
+        answer = _control_request("usage", {"token": token, "group_log": group_notes_page()["choice"]}, seconds=10)
     except RuntimeError as exc:                  # (unreachable too: the last numbers read are shown, marked old)
         with _comments_usage_lock:
             cached = _comments_usage_cache["data"]
@@ -20290,6 +20676,7 @@ def comments_usage(fresh: bool = False) -> dict:
             return {**cached, "stale": True}
         return {"success": False, "message": str(exc)}
     billing_update(answer)
+    group_notes_told(answer)
     accounts = []
     for row in answer.get("accounts") or []:
         if isinstance(row, dict):
@@ -20330,7 +20717,22 @@ def comments_usage_endpoint(access_path: str):
         abort(404)
     if not csrf_matches(request.headers.get("X-CSRF-Token", "")):
         return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
-    return jsonify(**comments_usage(fresh=request.args.get("fresh") == "1"))
+    return jsonify(**comments_usage(fresh=request.args.get("fresh") == "1"), notes=group_notes_page())
+
+
+@app.post("/<access_path>/group-notes")
+def group_notes_endpoint(access_path: str):
+    """The user's answer to «حفظ رسائل القروب» (see group_notes_page), given once and changed at will."""
+    if not hmac.compare_digest(access_path, ACCESS_PATH):
+        abort(404)
+    data = request.get_json(silent=True) or {}
+    if not csrf_ok(data):
+        return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
+    if data.get("choice") not in ("yes", "no"):
+        return jsonify(success=False, message="اختيار غير معروف."), 400
+    _group_notes_set(choice=data["choice"])
+    forget_comments_usage()                         # (the panel hears of it with the next look at the numbers)
+    return jsonify(success=True, notes=group_notes_page())
 
 
 def clean_ledger_row(row: dict) -> dict | None:
@@ -22582,6 +22984,8 @@ def charges_sender() -> None:
 
 
 threading.Thread(target=charges_sender, name="charges", daemon=True).start()
+_group_notes_wake.set()                       # (what waits from before)
+threading.Thread(target=group_notes_sender, name="group-notes", daemon=True).start()
 
 
 COMMENT_PRICE_FALLBACK = 0.01
@@ -22620,6 +23024,7 @@ def task_may_start(account: str, services: list) -> str:
         return f"رصيدك {shown} لا يكفي لبدء مهمة جديدة. قم بشحن رصيدك."
     billing_update(answer)
     pace_update(answer)
+    group_notes_told(answer)
     forget_comments_usage()
     with _task_passes_lock:
         _task_passes[account] = str(answer.get("pass") or "")

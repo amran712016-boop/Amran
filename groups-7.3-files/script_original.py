@@ -36,7 +36,7 @@ import urllib.request
 from collections import defaultdict, deque
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from flask import Flask, abort, jsonify, make_response, redirect, render_template_string, request, session
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -2299,7 +2299,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
         <section id="session-block" class="block">
           <div class="block-head">
             <h2 id="session-title"><span class="sec" aria-hidden="true"><i class="i i-user"></i></span>الجلسة</h2>
-            <p>سجّل الدخول من المتصفح، ثم اضغط تحقق. تُحفظ الجلسة مع اسم الحساب على هذا الجهاز.</p>
+            <p>{% if in_app %}سجّل الدخول من المتصفح، فيُكتشف دخولك ويُحفظ حسابك باسمه تلقائيًا على هذا الجهاز.{% else %}سجّل الدخول من المتصفح، ثم اضغط تحقق. تُحفظ الجلسة مع اسم الحساب على هذا الجهاز.{% endif %}</p>
           </div>
           <div class="token-row">
             <input id="account-name" type="text" readonly tabindex="-1" dir="auto" placeholder="الحساب" aria-label="الحساب">
@@ -2475,7 +2475,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     <ol class="guide-steps">
       <li><b>1</b><div><strong>سجّل الدخول إلى حسابك في X</strong><span>في تبويب «المتصفح»، بحسابك واسم المستخدم وكلمة المرور كالمعتاد.</span></div></li>
       <li><b>2</b><div><strong>ادخل على الدردشة وأدخل رمز الدردشة</strong><span>افتح الرسائل (الدردشة) في X، وأدخل رمز الدردشة (٤ أرقام) حين يطلبه منك، حتى تُفتح المحادثات.</span></div></li>
-      <li><b>3</b><div><strong>ارجع واضغط «تحقق»</strong><span>عُد إلى تبويب «اللوحة»، ثم اضغط «تحقق» ليُحفظ الحساب.</span></div></li>
+      <li><b>3</b><div><strong>ارجع إلى «اللوحة»</strong><span>يُكتشف دخولك ويُحفظ حسابك باسمه تلقائيًا، دون الضغط على «تحقق».</span></div></li>
     </ol>
     <div class="usage-foot">
       <button id="guide-cancel" class="btn btn-ghost" type="button">إلغاء</button>
@@ -3415,7 +3415,9 @@ EMBEDDED_PAGE = r'''<!doctype html>
     filterTaskCards();
     pushScreen();
     setAccountPanel(true);
-    showNotice("سجّل الدخول بالحساب الجديد من «تسجيل الدخول»، ثم اضغط «تحقق».", true);
+    showNotice(document.getElementById("browser-login")
+      ? "سجّل الدخول بالحساب الجديد من «تسجيل الدخول»، ويُحفظ تلقائيًا."
+      : "سجّل الدخول بالحساب الجديد من «تسجيل الدخول»، ثم اضغط «تحقق».", true);
     const block = document.getElementById("session-block");
     if (block) block.scrollIntoView({block: "start", behavior: "smooth"});
   }
@@ -4647,13 +4649,25 @@ EMBEDDED_PAGE = r'''<!doctype html>
 
   accountSettings.addEventListener("click", () => setAccountPanel(accountPanel.hidden));
 
+  // This account is the one on the panel from now on, with what the panel holds (its chat code, its groups).
+  function takeAccount(token) {
+    flushScreen();
+    snapshotActive();
+    activeToken = token;
+    tokenField.value = token;
+    lockToken(true);
+    snapshotActive();
+    pushScreen();
+    saveAccountPin();
+  }
   async function verifySession() {
+    const shown = tokenField.value.trim();
     try {
-      const pulled = await postJson("/browser-session", {});
-      if (pulled.success && pulled.auth_token) tokenField.value = pulled.auth_token;
+      const pulled = await postJson("/browser-session", {auth_token: shown});
+      if (pulled.success && pulled.auth_token && pulled.auth_token !== shown && tokenField.value.trim() === shown) takeAccount(pulled.auth_token);
     } catch (_) {}
     const authToken = tokenField.value.trim();
-    if (!authToken) { showNotice("اضغط تسجيل الدخول، ثم ارجع واضغط تحقق.", false); return; }
+    if (!authToken) { showNotice("سجّل الدخول أولًا من «تسجيل الدخول».", false); return; }
     if (loginButton) loginButton.disabled = true;
     quickVerify.disabled = true;
     showNotice("جارٍ التحقق من الجلسة…", true);
@@ -4673,16 +4687,72 @@ EMBEDDED_PAGE = r'''<!doctype html>
   }
   if (loginButton) loginButton.addEventListener("click", verifySession);
   quickVerify.addEventListener("click", verifySession);
-  // «تسجيل الدخول»: first the steps (sign in, open the chat and enter its code, come back and press «تحقق»),
-  // then the browser opens when the user says so.
+  // An account the sign-in browser gave, saved by the program already: the panel shows it, unless another account
+  // was chosen meanwhile (it then only joins the list). Signed in to with another X account in an account's own
+  // browser: it gets a panel of its own.
+  async function signedIn(account) {
+    const before = tokenField.value.trim();
+    const old = sessionRows.find((row) => row.token === before);
+    await loadSessions();
+    const shown = tokenField.value.trim();
+    if (account.shown && shown !== account.token && (!shown || shown === account.was)) {
+      const other = shown && account.username && old && old.username && old.username.toLowerCase() !== account.username.toLowerCase();
+      if (other) selectAccount(account.token); else takeAccount(account.token);
+    }
+    renderAccounts();
+    if (tokenField.value.trim() !== account.token) return;
+    showAccount(account.username ? "الحساب: @" + account.username : "");
+    loadActionCounts();
+    filterTaskCards();
+  }
+  // While the sign-in browser is open the program looks for the sign-in in it by itself: the account shows here with
+  // nothing to press. What is said of it waits until this page is looked at.
+  let signInKnown = -1;           // the last account of the sign-in browser this page knows of (-1: not asked yet)
+  let signInWatched = false;
+  async function watchSignIn() {
+    if (signInWatched) return;
+    signInWatched = true;
+    let say = "";
+    let waiting = false;
+    for (let misses = 0; misses < 30;) {
+      let data = null;
+      try {
+        const response = await fetchWithTimeout(apiRoot + "/sign-in?after=" + signInKnown, {headers: {"X-CSRF-Token": csrf}, cache: "no-store"});
+        data = await response.json();
+      } catch (_) {}
+      if (data && data.success) {
+        misses = 0;
+        signInKnown = data.n;
+        if (data.account) {
+          await signedIn(data.account);
+          say = data.account.username ? "تم حفظ الحساب \u2068@" + data.account.username + "\u2069 تلقائيًا." : "تم حفظ دخولك تلقائيًا. يظهر اسم الحساب حين يُعرف.";
+        }
+        if (!document.hidden && !say && waiting !== data.looking) {
+          waiting = data.looking;
+          if (waiting) showNotice("تم اكتشاف دخولك، يُقرأ اسم الحساب…", true); else hideNotice();
+        }
+      } else misses += 1;
+      if (say && !document.hidden) { showNotice(say, true); say = ""; waiting = false; }
+      if (data && data.success && !data.open && !say) break;
+      await nap(document.hidden ? 4000 : 2000);
+    }
+    signInWatched = false;
+  }
+  // «تسجيل الدخول»: first the steps (sign in, open the chat and enter its code, come back), then the browser opens
+  // when the user says so.
   const loginGuide = document.getElementById("login-guide");
   async function openLoginBrowser() {
     const button = document.getElementById("browser-login");
     if (button) button.disabled = true;
     showNotice("يُفتح المتصفح لتسجيل الدخول…", true);
     try {
-      const data = await postJson("/browser-login", {}, 120000);
+      flushScreen();
+      const data = await postJson("/browser-login", {auth_token: tokenField.value.trim()}, 120000);
       showNotice(data.message, Boolean(data.success));
+      if (data.success) {
+        signInKnown = Math.max(signInKnown, data.sign_in);
+        watchSignIn();
+      }
     } catch (_) {
       showNotice("تعذّر فتح المتصفح.", false);
     } finally {
@@ -4732,7 +4802,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     }
     const authToken = tokenField.value.trim();
     const pin = pinField.value.trim();
-    if (!authToken) { showNotice("سجّل الدخول ثم اضغط تحقق أولًا.", false); return; }
+    if (!authToken) { showNotice("سجّل الدخول أولًا.", false); return; }
     if (!/^\d{4,8}$/.test(pin)) { showNotice("رمز الدردشة ٤ إلى ٨ أرقام.", false); revealField(pinField); return; }
     groupsButton.disabled = true;
     const settle = !!waitGroups.checked;
@@ -4789,7 +4859,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     const actions = selectedActions();
     const byLinks = linksMode;
     const links = byLinks ? pastedTweets(linksField.value) : [];
-    if (!authToken) { showNotice("سجّل الدخول ثم اضغط تحقق أولًا.", false); return; }
+    if (!authToken) { showNotice("سجّل الدخول أولًا.", false); return; }
     if (byLinks) {
       // No chat and no group: only the tweets are needed (the chat PIN is not).
       if (!links.length) { showNotice("الصق رابط تغريدة واحدًا على الأقل.", false); linksField.focus(); return; }
@@ -4989,6 +5059,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
   });
 
   restoreScreen();
+  if (document.getElementById("browser-login")) watchSignIn();      // (its browser may be open already)
 
   // Updates. A user's copy shows «تحديث» when the owner offers a newer version; the owner's
   // copy shows «توزيع البرنامج», which opens g.py's page.
@@ -10829,7 +10900,15 @@ _MANUAL_LOGIN_AGENT = (
 
 def _login_worker() -> None:
     while True:
-        fn, box = _login_jobs.get()
+        try:
+            # (while a sign-in window is open, it is looked at between the jobs: see _look_for_sign_in)
+            fn, box = _login_jobs.get(timeout=SIGN_IN_LOOK_SECONDS if _login_state.get("page") is not None else None)
+        except queue.Empty:
+            try:
+                _look_for_sign_in()
+            except Exception as exc:
+                trace_click(f"نافذة تسجيل الدخول: {type(exc).__name__}: {str(exc)[:120]}")
+            continue
         try:
             box["result"] = fn()
         except Exception as exc:
@@ -11013,10 +11092,10 @@ def _drop_idle_task_browsers() -> None:
 
 def _open_login_browser() -> str:
     """«تسجيل الدخول». With no account shown (a new account is being added): a new browser with a profile of its
-    own (data/profiles/login-…), kept open so «تحقق» can read its session; then it is that account's own
-    browser, for its tasks and everything else. With an account shown: that account's own browser, not a new
-    sign-in (shown as it is when it is open or in a task; opened on X otherwise, where it is signed in, or
-    signs in again if its session ended). Returns what the panel says."""
+    own (data/profiles/login-…), looked at until the user has signed in there (_look_for_sign_in); then it is that
+    account's own browser, for its tasks and everything else. With an account shown: that account's own browser,
+    not a new sign-in (shown as it is when it is open or in a task; opened on X otherwise, where it is signed in,
+    or signs in again if its session ended). Returns what the panel says."""
     token = active_token
     shown = valid_auth_token(token)
     if shown:
@@ -11026,9 +11105,15 @@ def _open_login_browser() -> str:
             _prepare_manual_browser()
             return "متصفح هذا الحساب مفتوح في تبويب «المتصفح»."
         if _login_page_open() and str(_login_state.get("folder") or MANUAL_BROWSER) != folder:
+            _keep_sign_in()
             _close_login_browser()           # (a sign-in begun for a new account is left for this one)
     else:
         folder = "login-" + secrets.token_hex(6)
+        if _login_page_open() and valid_auth_token(_read_login_token()[0]):
+            if _keep_sign_in():
+                _show_manual_browser()
+                return "تم تسجيل دخولك وحفظ حسابك."
+            _close_login_browser()           # (an account saved already: that browser is its own, not the new one's)
     if not _login_page_open():
         with _task_browsers_lock:
             crowded = len(_task_browsers) >= MAX_ACCOUNTS
@@ -11040,14 +11125,16 @@ def _open_login_browser() -> str:
             user_agent=_MANUAL_LOGIN_AGENT, viewport={"width": 412, "height": 820},
         )
         allow_media(page)
-        _login_state.update(playwright=playwright, context=context, page=page, folder=folder)
+        # (account: whose own browser this window is; "" while a new account signs in there)
+        _login_state.update(playwright=playwright, context=context, page=page, folder=folder, account=token if shown else "")
     page = _login_state["page"]
     _show_manual_browser()
     page.goto("https://x.com/i/flow/login", wait_until="domcontentloaded", timeout=60_000)
     _show_manual_browser()
     if shown:
-        return "فُتح متصفح هذا الحساب في تبويب «المتصفح». إن ظهرت صفحة تسجيل الدخول فجلسته انتهت: سجّل الدخول ثم اضغط تحقق."
-    return "سجّل الدخول في تبويب المتصفح، ثم ارجع إلى اللوحة واضغط تحقق."
+        return ("فُتح متصفح هذا الحساب في تبويب «المتصفح». إن ظهرت صفحة تسجيل الدخول فجلسته انتهت: سجّل الدخول، "
+                "ويُحفظ دخولك تلقائيًا.")
+    return SIGN_IN_SAID
 
 
 def start_manual_login() -> str:
@@ -11069,11 +11156,18 @@ def _read_login_token() -> tuple[str, str]:
     return "", folder
 
 
-def manual_login_token() -> str:
+def manual_login_token(shown: str = "") -> str:
+    """The session signed in to in the open sign-in window, for the account the panel shows (shown; "" while a new
+    one is being added): "" when that window is another account's."""
     if not _login_worker_started:
         return ""
+
+    def read() -> tuple[str, str]:
+        token, folder = _read_login_token()
+        return (token, folder) if not shown or shown in (token, _login_state.get("account")) else ("", "")
+
     try:
-        token, folder = _on_login_thread(_read_login_token, timeout=20) or ("", "")
+        token, folder = _on_login_thread(read, timeout=20) or ("", "")
         token = str(token or "")
     except Exception:
         return ""
@@ -11082,12 +11176,174 @@ def manual_login_token() -> str:
     return token
 
 
+# The first sign-in needs no press of «تحقق»: while the sign-in window is open its session is looked for in it, X is
+# asked from inside it whose it is (probe_session, the page left as it is: the user may be entering the chat's code),
+# and the account is saved with its @name and shown on the panel, which asks for it («/sign-in»). When X does not
+# give the name soon, the session is saved without it and its name follows.
+SIGN_IN_LOOK_SECONDS = 2.0
+SIGN_IN_NAME_SECONDS = 20           # the name is waited for this long before the session is saved without it
+SIGN_IN_ASK_SECONDS = 600           # and asked for this long after (then with the account's next task)
+SIGN_IN_SAID = "سجّل الدخول في تبويب «المتصفح»، ويُحفظ حسابك باسمه تلقائيًا. ثم ارجع إلى «اللوحة»."
+# The last account the sign-in window gave: n grows with each (and from one run of the program to the next); shown:
+# the panel shows it now (not when another account was chosen there meanwhile).
+_sign_in_news: dict = {"n": 0, "token": "", "username": "", "was": "", "shown": False}
+
+SIGN_IN_NOTE_JS = r"""
+(text) => {
+  document.getElementById("gg-signed-in")?.remove();
+  const note = document.createElement("div");
+  note.id = "gg-signed-in";
+  note.dir = "rtl";
+  note.textContent = text;
+  note.style.cssText = "position:fixed;left:12px;right:12px;top:12px;z-index:2147483647;padding:12px 16px;border-radius:12px;"
+    + "background:#0b6e5a;color:#fff;font:600 15px/1.7 system-ui,sans-serif;text-align:center;"
+    + "box-shadow:0 8px 24px rgba(0,0,0,.28);pointer-events:none";
+  document.documentElement.appendChild(note);
+  setTimeout(() => note.remove(), 10000);
+}
+"""
+
+
+def saved_session(auth_token: str) -> dict | None:
+    """A copy of this session's row among the saved accounts, or None."""
+    digest = hashlib.sha256(auth_token.encode("utf-8")).hexdigest()
+    with sessions_lock:
+        return next((dict(row) for row in saved_sessions if hmac.compare_digest(row["digest"], digest)), None)
+
+
+def app_on_screen() -> bool:
+    """Whether the app is on the phone's screen now (its browsers rest while it is not)."""
+    if not IN_APP:
+        return True
+    try:
+        from java import jclass
+        return bool(jclass("app.tg.groups.BrowserHost").awaitVisible(0))
+    except Exception:
+        return True
+
+
+def _look_for_sign_in() -> None:
+    """(On the login thread, every SIGN_IN_LOOK_SECONDS while the sign-in window is open.) Find the session the user
+    signed in with there, and save its account. The window stays open after it (the chat may be opened in it yet);
+    once left alone for KEPT_BROWSER_IDLE_SECONDS it is closed, as an account's browser is after its last task."""
+    if not _login_page_open():                      # (gone by itself: nothing is held for it any more)
+        _close_login_browser()
+        show_active_browser()
+        return
+    if not app_on_screen():                         # (the user went to another app, for the sign-in code maybe)
+        return
+    token, folder = _read_login_token()
+    now = time.monotonic()
+    look = _login_state.setdefault("look", {"last": now, "used": now})
+    back = now - look["last"] > 30                  # (the app was off the screen meanwhile: used again now)
+    look["last"] = now
+    if not valid_auth_token(token):
+        return
+    if look.get("token") != token:
+        look.update(token=token, since=now, tries=0, next=now, done=False, used=now)
+    if look["done"]:
+        _close_unused_sign_in(look, now, back)
+    elif now >= look["next"]:
+        _ask_sign_in(look, token, folder)
+
+
+def _ask_sign_in(look: dict, token: str, folder: str) -> None:
+    saved = saved_session(token)
+    if saved and saved.get("username"):             # (an account's own window, or «تحقق» was pressed)
+        look["done"] = True
+        return
+    look["tries"] += 1
+    gap = min(30, 2 ** look["tries"])
+    look["next"] = time.monotonic() + gap           # (set first: the question itself may fail)
+    with as_account(profile_key(token)):
+        status, name = probe_session(_login_state["page"], stay=True)
+    now = time.monotonic()
+    look.update(said=status, next=now + gap)
+    if name and _read_login_token()[0] != token:    # (another session came meanwhile: the next look is its own)
+        return
+    if saved is None:                               # (no later than when it is saved without its name)
+        look["next"] = min(look["next"], max(now + 1, look["since"] + SIGN_IN_NAME_SECONDS))
+    if name:
+        look["done"] = True
+        _save_sign_in(token, folder, name)
+    elif saved is None and status != "out" and now - look["since"] >= SIGN_IN_NAME_SECONDS:
+        _save_sign_in(token, folder, "")
+    elif now - look["since"] >= SIGN_IN_ASK_SECONDS:
+        look["done"] = True
+
+
+def _save_sign_in(token: str, folder: str, name: str) -> None:
+    """Keep the account signed in to in this window: this browser is its own from now on, its session is among the
+    saved accounts, and the panel shows it (unless another account was chosen there meanwhile). Also called when the
+    name of one saved without it is known."""
+    was = str(_login_state.get("account") or "")
+    _login_state["account"] = token
+    new = saved_session(token) is None
+    if new:
+        remember_manual_profile(token, folder)
+        if was and was != token:
+            drop_replaced_session(was)
+    remember_session(token, name)
+    with screen_lock:
+        shown = active_token
+    if new and (not valid_auth_token(shown) or shown == was):        # (was: the account whose window it was before)
+        save_screen(auth_token=token)
+        shown = token
+    if _sign_in_news["token"] == token:             # (its name only: the same news, completed)
+        was = _sign_in_news["was"]
+    _sign_in_news.update(n=max(_sign_in_news["n"] + 1, int(time.time() * 1000)), token=token, username=name, was=was,
+                         shown=shown == token)
+    with as_account(profile_key(token)):
+        trace_click("تسجيل الدخول: اكتُشف وحُفظ تلقائيًا" + (f" @{name}" if name else " (اسمه لم يُعرف بعد)"))
+    try:
+        _login_state["page"].evaluate(SIGN_IN_NOTE_JS, (
+            f"تم حفظ الحساب \u2068@{name}\u2069 في التطبيق. " if name else "تم حفظ دخولك في التطبيق. ")
+            + "بعد فتح الدردشة ورمزها، ارجع إلى «اللوحة».")
+    except Exception:
+        pass
+
+
+def drop_replaced_session(auth_token: str) -> None:
+    """This account's session ended and its own browser was signed in anew: with the accounts already at their most,
+    the ended session is the one that makes room, never another account's."""
+    digest = hashlib.sha256(auth_token.encode("utf-8")).hexdigest()
+    with sessions_lock:
+        if len(saved_sessions) >= MAX_ACCOUNTS:
+            saved_sessions[:] = [row for row in saved_sessions if not hmac.compare_digest(row["digest"], digest)]
+
+
+def _keep_sign_in() -> bool:
+    """A session signed in to in the window a moment ago and not saved yet is saved now, before its name is known.
+    Whether there was one."""
+    token, folder = _read_login_token()
+    if not valid_auth_token(token) or saved_session(token) is not None:
+        return False
+    _save_sign_in(token, folder, "")
+    return True
+
+
+def _close_unused_sign_in(look: dict, now: float, back: bool) -> None:
+    """The window of an account already saved: closed once its page was neither touched nor moved for
+    KEPT_BROWSER_IDLE_SECONDS (its session is kept; an open page of X uses the battery, and holds the updates)."""
+    page = _login_state["page"]
+    try:
+        seen = page.evaluate("() => [location.href, !!(navigator.userActivation && navigator.userActivation.isActive)]") or ["", False]
+    except Exception:
+        seen = [look.get("url"), True]
+    if back or seen[1] or seen[0] != look.get("url"):
+        look.update(url=seen[0], used=now)
+    elif now - look["used"] >= KEPT_BROWSER_IDLE_SECONDS:
+        _close_login_browser()
+        show_active_browser()
+        trace_click(f"أُغلقت نافذة تسجيل الدخول بعد {KEPT_BROWSER_IDLE_SECONDS // 60} دقائق بلا استعمال (الجلسة محفوظة).")
+
+
 def _close_login_browser() -> None:
     """Close the login window without deleting its profile, so a task can open that same browser."""
     context = _login_state.pop("context", None)
     playwright = _login_state.pop("playwright", None)
-    _login_state.pop("page", None)
-    _login_state.pop("folder", None)
+    for part in ("page", "folder", "account", "look"):
+        _login_state.pop(part, None)
     if context is not None:
         try:
             context.close()
@@ -11108,6 +11364,12 @@ def release_manual_browser() -> None:
     except Exception:
         pass
     show_active_browser()
+
+
+def close_sign_in_window_of(auth_token: str) -> None:
+    """The sign-in window closes when it is open on this account's own browser."""
+    if _login_state.get("page") is not None and str(_login_state.get("folder") or MANUAL_BROWSER) == manual_profile_folder(auth_token):
+        release_manual_browser()
 
 
 MANUAL_BROWSER = "manual-login"
@@ -11281,8 +11543,7 @@ def _run_on_account_browser(auth_token: str, work):
     """
     folder = manual_profile_folder(auth_token)
     signed_by_hand = folder == MANUAL_BROWSER or folder.startswith("login-")
-    if _login_state.get("page") is not None and str(_login_state.get("folder") or MANUAL_BROWSER) == folder:
-        release_manual_browser()            # (its sign-in window closes: the same browser opens for the work)
+    close_sign_in_window_of(auth_token)     # (the same browser opens for the work)
     slot_name = acquire_profile_slot(folder)
     same_browser = signed_by_hand
     try:
@@ -11422,222 +11683,633 @@ def goto_x(page, url: str) -> None:
         page.wait_for_timeout(1500)
 
 
-# The session, checked on X's settings list (a light page: no timeline). X sends a signed-out session to its
-# sign-in page at once; a signed-in one gets the list, with its @name within a few seconds. A few seconds,
-# against 5 to 15 for x.com/home and the wait for its account button. (X's internal API is not asked: it
-# refuses requests that do not come from its own web app.)
-SESSION_PROBE_SECONDS = 6
+# The session is asked of X from inside it: whose is it? It is the question X's own page asks as it opens
+# («viewerQuery»; «Viewer» in X's older interface), asked with that page's own session, and X's answer names the
+# account. The account's settings page is not opened, and a page already on X is not moved: the question goes out from
+# the page as it stands. A new browser opens x.com/home first (as a person does) and is asked there. What the
+# question needs (its id, X's web key, the words it takes) changes with X's versions, so it is read each time from the
+# page itself: from the request the page made, its scripts, or x.com/home read behind it.
+# "Signed out" is said only on X's own word: no session in the browser, or its sign-in page in place of the account's.
+HOME_URL = "https://x.com/home"
+SESSION_PROBE_SECONDS = 12         # x.com/home was just opened: how long X's word is waited for (it comes in 1 to 3)
+SESSION_ASK_MS = 9000              # one question, with all it reads to put it
+SESSION_ASK_QUICK_MS = 4000        # (one from what the page that just opened holds, and its scripts)
 SIGN_IN_URL = re.compile(r"/i/flow/(?:login|signup)|/i/jf/onboarding|/login(?:[/?#]|$)")
-SIGNED_OUT_JS = """() => !!document.querySelector('a[href*="/i/flow/login"], a[href*="/i/flow/signup"], [data-testid="loginButton"], [data-testid="signupButton"]')"""
+# What only a signed-in page of X shows: in its older interface (the phone's layout has no side menu: its avatar button
+# and the Home tab), and in its newer one, whose pages carry no data-testid (the links a visitor is not given).
+SIGNED_IN_MARKS = (
+    'button[aria-label="Account menu"], '
+    '[data-testid="SideNav_AccountSwitcher_Button"], '
+    'a[data-testid="AppTabBar_Profile_Link"], '
+    '[data-testid="DashButton_ProfileIcon_Link"], '
+    'a[data-testid="AppTabBar_Home_Link"], '
+    'html[data-app-version] a[href="/notifications"], '
+    'html[data-app-version] a[href="/compose/post"]'
+)
+SIGNED_OUT_JS = """(marks) => {
+      const entries = [...document.scripts].map((script) => script.src + script.textContent).join(" ").match(/entry-client-(?:logged-out-)?/g) || [];
+      if (entries.length && entries.every((entry) => entry.endsWith("logged-out-"))) return true;      // (the newer interface's own word)
+      return !document.querySelector(marks) && !!document.querySelector('a[href*="/i/flow/login"], a[href*="/i/flow/signup"], a[href="/login"], a[href^="/i/jf/onboarding"], [data-testid="loginButton"], [data-testid="signupButton"]');
+    }"""
+VIEWER_REQUEST = re.compile(r"/graphql/[\w-]+/(viewerQuery|Viewer|earlyActiveUserRequestQuery)(?![\w-])")
+
+ASK_VIEWER_JS = r"""
+async ({bearer, fresh, deep, ms}) => {
+  const began = Date.now();
+  const left = () => ms - (Date.now() - began);
+  if (!/(^|\.)(x|twitter)\.com$/.test(location.hostname)) return {how: "elsewhere"};
+  const cookie = (name) => {
+    const found = document.cookie.match(new RegExp("(?:^|;\\s*)" + name + "=([^;]*)"));
+    try { return found ? decodeURIComponent(found[1]).replace(/^"|"$/g, "") : ""; } catch (error) { return ""; }
+  };
+  const me = (cookie("twid").match(/^u=(\d{1,20})$/) || [])[1] || "";
+  if (!cookie("ct0")) return {how: "early", me};             // (X has not set this session up in the page yet)
+  const newer = document.documentElement.hasAttribute("data-app-version");
+  const NAMES = newer ? ["viewerQuery", "earlyActiveUserRequestQuery", "Viewer"] : ["Viewer", "viewerQuery", "earlyActiveUserRequestQuery"];
+  // (used only when the page gives nothing better)
+  const KNOWN_IDS = {viewerQuery: "Ouqgpqn9ihXpKGhjVeQPoQ", Viewer: "okNaf-6AQWu2DD2H_MAoVw"};
+  const OLD_KEY = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";
+  const SIGN_IN = /\/i\/flow\/(?:login|signup)|\/i\/jf\/onboarding|\/login(?:[/?#]|$)/;
+  // What this page was found to hold, kept in it for the next time it is asked.
+  const held = window.__ggAsk || (window.__ggAsk = {ids: {}, words: {}, keys: [], bad: [], read: []});
+  const {ids, words, keys} = held;       // the question's name -> its id in this page, the words it takes; X's web keys
+  const made = {};                       // the question's name -> the very request X's page made of it
+  if (bearer && !keys.includes(bearer)) keys.unshift(bearer);
+  let base = "";
+
+  const hear = (address) => {
+    const found = String(address).match(/^(https:\/\/[^/]+(?:\/i\/api)?\/graphql\/)([\w-]{10,100})\/(\w+)/);
+    if (!found) return;
+    base = base || found[1];
+    if (!NAMES.includes(found[3]) || held.bad.includes(found[2])) return;
+    ids[found[3]] = found[2];
+    if (String(address).includes("variables=")) made[found[3]] = String(address);
+  };
+  const learn = (text) => {
+    if (!text) return;
+    // X's web key, as the page holds it: a long run of A, and «=» inside it (first), or a long run with none
+    for (const shape of [/\bA{12,}[A-Za-z0-9%_-]{20,200}(?:%3D|=)[A-Za-z0-9%_-]{20,120}/g, /\bA{15,}[A-Za-z0-9%_-]{60,250}/g]) {
+      for (const found of text.matchAll(shape)) {
+        if (keys.length < 5 && !keys.some((key) => key.startsWith(found[0]))) keys.push(found[0]);
+      }
+    }
+    for (const name of NAMES) {
+      for (let at = text.indexOf(name); at >= 0 && !ids[name]; at = text.indexOf(name, at + name.length)) {
+        if (/[\w$]/.test(text[at + name.length] || "")) continue;
+        const before = text.slice(Math.max(0, at - 500), at);
+        const found = before.match(/\/graphql\\?\/([\w-]{10,100})\\?\/$/)
+          || before.match(/\bqueryId\\?["']?\s*:\s*\\?["'`]([\w-]{10,100})\\?["'`]\s*,\s*\\?["']?operationName\\?["']?\s*:\s*\\?["'`]$/)
+          // (nothing but this question's own words between its id and its name: never the id of the one before it)
+          || before.match(/\bid\\?["']?\s*:\s*\\?["'`]([\w-]{10,100})\\?["'`](?:(?!\b(?:id|name)\\?["']?\s*:)[^])*\bname\\?["']?\s*:\s*\\?["'`]$/);
+        if (!found || held.bad.includes(found[1])) continue;
+        ids[name] = found[1];
+        const own = text.slice(at, at + 1500).split(/\bparams\\?["']?\s*:\s*\{/)[0];         // (up to the next question)
+        const list = (word) => ((own.match(new RegExp(word + "\\\\?[\"']?\\s*:\\s*\\[([^\\]]*)\\]")) || [])[1] || "").match(/\w+/g) || [];
+        const flags = own.match(/__relay_internal__pv__\w+/g) || [];
+        words[name] = {
+          variables: Object.fromEntries(flags.map((flag) => [flag, /loggedin/i.test(flag)])),
+          features: Object.fromEntries(list("featureSwitches").map((word) => [word, true])),
+          toggles: Object.fromEntries(list("fieldToggles").map((word) => [word, true]))
+        };
+      }
+    }
+  };
+  // The @name inside the record of this very user id (never one of another record beside it).
+  const nameBeside = (text) => {
+    if (!me) return "";
+    for (const plain of [text, text.replace(/\\(["\\/])/g, "$1")]) {
+      const record = new RegExp("\\b(?:rest_id|id_str)[\"']?\\s*:\\s*[\"']" + me + "[\"']", "g");
+      for (let found = record.exec(plain), n = 0; found && n < 30; found = record.exec(plain), n += 1) {
+        const from = record.lastIndex;
+        let depth = 0;
+        let i = from;
+        while (i < plain.length && i - from < 20000 && depth >= 0) {
+          const c = plain[i];
+          if (c === '"') { for (i += 1; i < plain.length && plain[i] !== '"'; i += 1) if (plain[i] === "\\") i += 1; }
+          else if (c === "{" || c === "[") depth += 1;
+          else if (c === "}" || c === "]") depth -= 1;
+          i += 1;
+        }
+        const inside = plain.slice(from, i).split(/\b(?:rest_id|id_str)["']?\s*:/)[0];
+        const name = inside.match(/\bscreen_name["']?\s*:\s*["']([A-Za-z0-9_]{1,15})["']/);
+        if (name) return name[1];
+      }
+    }
+    return "";
+  };
+
+  const read = async (address, most) => {
+    const control = new AbortController();
+    const timer = setTimeout(() => control.abort(), Math.max(300, Math.min(most, left())));
+    const out = {url: "", status: 0, text: "", whole: false};
+    try {
+      const response = await fetch(address, {credentials: address.startsWith("/") ? "include" : "omit", signal: control.signal});
+      out.url = response.url;
+      out.status = response.status;
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      while (out.text.length < 8000000) {
+        const {done, value} = await reader.read();
+        if (done) { out.whole = response.ok; break; }
+        out.text += decoder.decode(value, {stream: true});
+      }
+    } catch (error) {                       // (what came before the time ran out is still read)
+    } finally { clearTimeout(timer); }
+    return out;
+  };
+  const get = async (address, key) => {
+    const control = new AbortController();
+    const timer = setTimeout(() => control.abort(), Math.max(300, Math.min(5000, left())));
+    try {
+      const response = await fetch(address, {credentials: "include", signal: control.signal, headers: {
+        "authorization": "Bearer " + key, "x-csrf-token": cookie("ct0"),
+        "x-twitter-auth-type": "OAuth2Session", "x-twitter-active-user": "yes"}});
+      const raw = await response.text();
+      let body = null;
+      try { body = JSON.parse(raw); } catch (error) {}
+      const errors = body && Array.isArray(body.errors) ? body.errors : [];
+      const codes = errors.map((row) => Number(row && (row.code || (row.extensions && row.extensions.code))) || 0).filter(Boolean);
+      return {status: response.status, body, raw, codes};
+    } catch (error) {
+      return {status: 0, body: null, raw: "", codes: []};
+    } finally { clearTimeout(timer); }
+  };
+  const refuses = (got) => got.status === 401 || got.codes.some((code) => code === 32 || code === 89 || code === 239);
+  const named = (got) => got.status === 200 && got.body && got.body.data && /"screen_name"\s*:\s*"\w/.test(got.raw)
+    && (!me || got.raw.includes('"' + me + '"') || !/"(?:rest_id|id_str)"/.test(got.raw));        // (others' names only: not it)
+  const question = async (name, key) => {
+    let got = null;
+    if (made[name]) {
+      got = await get(made[name], key);                      // (word for word what X's page asked)
+      if (named(got) || refuses(got) || got.status === 429) return got;
+    }
+    const own = words[name] || {variables: {}, features: {}, toggles: {}};
+    const variables = {...own.variables};
+    const features = {...own.features};
+    if (name === "Viewer") variables.withCommunitiesMemberships = true;
+    const here = location.origin + "/i/api/graphql/";
+    for (const root of new Set([base, newer ? "https://api.x.com/graphql/" : here, here].filter(Boolean))) {
+      for (let turn = 0; turn < 3 && left() > 300; turn += 1) {
+        const query = new URLSearchParams({variables: JSON.stringify(variables)});
+        if (Object.keys(features).length) query.set("features", JSON.stringify(features));
+        if (Object.keys(own.toggles).length) query.set("fieldToggles", JSON.stringify(own.toggles));
+        got = await get(root + ids[name] + "/" + name + "?" + query, key);
+        if (got.status !== 400 && got.status !== 422) break;
+        // X names what the question lacks: given, and asked again.
+        const lacks = [...got.raw.matchAll(/\$([A-Za-z_]\w*)/g)].map((row) => row[1]).filter((word) => !(word in variables));
+        const wants = (((got.raw.match(/features cannot be null:\s*([\w,\s]+)/) || [])[1] || "").match(/\w+/g) || []).filter((word) => !(word in features));
+        if (!lacks.length && !wants.length) break;
+        lacks.forEach((word) => { variables[word] = true; });
+        wants.forEach((word) => { features[word] = true; });
+      }
+      if (got && got.status !== 404 && got.status !== 0) break;
+    }
+    return got;
+  };
+  const tried = new Set();
+  let refused = false;
+  let last = {status: 0, codes: []};
+  const ask = async () => {
+    for (const name of NAMES) {
+      if (!ids[name]) continue;
+      for (const key of [...keys]) {
+        const mark = name + " " + ids[name] + " " + key;
+        if (tried.has(mark) || left() < 300) continue;
+        tried.add(mark);
+        const got = await question(name, key);
+        if (!got) continue;
+        last = {status: got.status, codes: got.codes};
+        if (named(got)) return {how: "answer", name, me, data: got.body.data};
+        if (got.status === 404) {                            // (no such question there: its id is looked for again)
+          held.bad.push(ids[name]);
+          held.read.length = 0;
+          delete ids[name];
+          delete words[name];
+        }
+        if (!refuses(got)) break;                            // (another key would be told the same)
+        if (!newer || key !== OLD_KEY) refused = true;       // (the newer interface refuses the older one's key to all)
+      }
+    }
+    return null;
+  };
+
+  // Where the page may hold it, the nearest first; X is asked after each one that added something.
+  const fromPage = async () => {
+    for (const entry of performance.getEntriesByType("resource")) hear(entry.name);
+    for (const script of document.scripts) if (!script.src) learn(script.textContent);
+    if (newer) return null;
+    if (!keys.includes(OLD_KEY)) keys.push(OLD_KEY);
+    for (const chunk of self.webpackChunk_twitter_responsive_web || []) {
+      if (ids.Viewer) break;
+      for (const part of Object.values((chunk && chunk[1]) || {})) {
+        let source = "";
+        try { source = Function.prototype.toString.call(part); } catch (error) { continue; }
+        if (source.includes('"Viewer"')) learn(source);
+        if (ids.Viewer) break;
+      }
+    }
+    return null;
+  };
+  const fromState = async () => {                            // (what X's server wrote in the page that just opened)
+    if (!fresh) return null;
+    for (const script of document.scripts) {
+      const screen_name = script.src ? "" : nameBeside(script.textContent);
+      if (screen_name) return {how: "page", screen_name, me};
+    }
+    try {
+      const state = window.__INITIAL_STATE__;
+      const id = String(state.session.user_id || "");
+      const user = id && (!me || id === me) ? state.entities.users.entities[id] : null;
+      if (user && /^[A-Za-z0-9_]{1,15}$/.test(user.screen_name || "")) return {how: "page", screen_name: user.screen_name, me: id};
+    } catch (error) {}
+    return null;
+  };
+  let more = [];
+  const scriptsIn = (text) => (text.replace(/\\\//g, "/").match(/(?:https?:)?\/\/abs\.twimg\.com\/[\w./~%@+-]+\.js\b/g) || [])
+    .map((address) => address.replace(/^(?:https?:)?/, "https:"));
+  const fromHome = async () => {                             // (x.com/home as X gives it to this session now)
+    const home = await read("/home", 6000);
+    if (home.url && SIGN_IN.test(home.url)) return {how: "out", me};
+    if (/entry-client-logged-out-/.test(home.text) && !/entry-client-(?!logged-out-)/.test(home.text)) return {how: "out", me};
+    more = scriptsIn(home.text);
+    learn(home.text);
+    const screen_name = nameBeside(home.text);
+    return screen_name ? {how: "page", screen_name, me} : null;
+  };
+  const fromScripts = async () => {                          // (the scripts the page runs, from the browser's own store)
+    if (self.webpackChunk_twitter_responsive_web) return null;                       // (read already: fromPage)
+    const all = more.concat([...document.querySelectorAll('script[src], link[rel="modulepreload"][href]')].map((node) => node.src || node.href),
+      ...[...document.scripts].map((script) => script.src ? [] : scriptsIn(script.textContent)),
+      performance.getEntriesByType("resource").map((entry) => entry.name));
+    const rows = [...new Set(all)].filter((address) => /^https:\/\/abs\.twimg\.com\/.+\.js(?:$|\?)/.test(address) && !held.read.includes(address));
+    rows.sort((a, b) => Number(/entry-client|\/main\./.test(b)) - Number(/entry-client|\/main\./.test(a)));
+    const wanted = () => (newer ? ids.viewerQuery || ids.earlyActiveUserRequestQuery : ids.Viewer) && keys.length;
+    for (let i = 0; i < Math.min(rows.length, 120) && !wanted() && left() > 1500; i += 6) {
+      const files = await Promise.all(rows.slice(i, i + 6).map((address) => read(address, 4000)));
+      files.forEach((file, n) => { if (file.whole) held.read.push(rows[i + n]); learn(file.text); });
+    }
+    return null;
+  };
+  const fromKnown = async () => {
+    for (const name of Object.keys(KNOWN_IDS)) if (!ids[name] && !held.bad.includes(KNOWN_IDS[name])) ids[name] = KNOWN_IDS[name];
+    if (!keys.includes(OLD_KEY)) keys.push(OLD_KEY);
+    return null;
+  };
+  for (const look of deep ? [fromPage, fromScripts, fromState, fromHome, fromScripts, fromKnown] : [fromPage, fromScripts, fromState]) {
+    if (left() < 300 && look !== fromState) continue;        // (what is in the page takes no time)
+    const said = (await look()) || (await ask());
+    if (said) return said;
+  }
+  return {how: refused ? "refused" : "none", me, status: last.status, codes: last.codes};
+}
+"""
 
 
-def probe_session(page) -> tuple[str, str]:
-    """("in", @name) signed in · ("out", "") X sent the session to sign in · ("unknown", "") neither showed in
-    SESSION_PROBE_SECONDS (the session is then checked the usual way)."""
-    try:
-        goto_x(page, SETTINGS_URL)
-    except Exception:
-        return "unknown", ""
-    deadline = time.monotonic() + SESSION_PROBE_SECONDS
-    while True:
-        url = page.url or ""
-        if SIGN_IN_URL.search(url):
-            trace_click("الجلسة: X أحالها إلى تسجيل الدخول")
-            return "out", ""
+def clean_x_name(value) -> str:
+    """An X @name without its @, or "" when this is not one."""
+    name = str(value or "").strip().lstrip("@")
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,15}", name) or name.lower() in {"unknown", "undefined", "null", "none", "user"}:
+        return ""
+    return name
+
+
+def viewer_name(data, user_id: str = "") -> str:
+    """The @name of the signed-in account in X's answer to «viewerQuery» (or «Viewer»), or "". user_id: the
+    session's own user id, when known: a record of another user in the answer is never taken for it."""
+    def named(row) -> str:
+        if not isinstance(row, dict):
+            return ""
+        found = str(row.get("rest_id") or row.get("id_str") or "")
+        if user_id and found and found != user_id:
+            return ""
+        parts = (row.get("core"), row.get("legacy"), row)
+        return next((name for part in parts if isinstance(part, dict) and (name := clean_x_name(part.get("screen_name")))), "")
+
+    if not isinstance(data, dict):
+        return ""
+    if user_id:                                     # (its record, wherever X's version puts it)
+        rows, looked = deque([data]), 0
+        while rows and looked < 5000:
+            row = rows.popleft()
+            looked += 1
+            if isinstance(row, dict):
+                if str(row.get("rest_id") or row.get("id_str") or "") == user_id and named(row):
+                    return named(row)
+                rows.extend(value for value in row.values() if isinstance(value, (dict, list)))
+            else:
+                rows.extend(value for value in row if isinstance(value, (dict, list)))
+    for place in ("viewer", "viewer_v2", "activeUser", "active_user", "user"):       # (the asker's own record)
+        holder = data.get(place)
+        for path in (("user_results", "result", "user"), ("user_results", "result"), ("result", "user"), ("result",), ("user",), ()):
+            row = holder
+            for step in path:
+                row = row.get(step) if isinstance(row, dict) else None
+            if named(row):
+                return named(row)
+    return ""
+
+
+class ViewerHeard:
+    """What X's page asks X by itself while it opens: its own «viewerQuery», whose answer names the account, and
+    the web key its requests carry (for the question asked from inside it)."""
+
+    def __init__(self, page):
+        self.page = page
+        self.got: list = []
+        self.bearer = ""
         try:
-            if page.evaluate(SIGNED_OUT_JS):
-                trace_click("الجلسة: صفحة X تعرض تسجيل الدخول")
-                return "out", ""
+            page.on("requestfinished", self._finished)
         except Exception:
             pass
+
+    def _finished(self, request) -> None:
+        address = str(getattr(request, "url", "") or "")
+        if "/graphql/" not in address:
+            return
+        carried = str((getattr(request, "headers", None) or {}).get("authorization") or "")
+        if carried.startswith("Bearer ") and not self.bearer:
+            self.bearer = carried[7:]
+        if VIEWER_REQUEST.search(address):
+            self.got.append(request)
+
+    def name(self, user_id: str) -> str:
+        """The account's @name in the answers that came (each read once), or ""."""
+        while self.got:
+            try:
+                response = self.got.pop(0).response()
+                body = response.json() if response else None
+            except Exception:
+                continue
+            found = viewer_name(body.get("data") if isinstance(body, dict) else None, user_id)
+            if found:
+                return found
+        return ""
+
+    def stop(self) -> None:
         try:
-            name = str(page.evaluate(SETTINGS_NAME_JS) or "").strip().lstrip("@")
+            self.page.remove_listener("requestfinished", self._finished)
         except Exception:
-            name = ""
-        if re.fullmatch(r"[A-Za-z0-9_]{1,15}", name):
-            trace_click(f"الجلسة من قائمة الإعدادات: @{name}")
-            return "in", name
-        if time.monotonic() >= deadline:
-            trace_click("الجلسة: لم تتبيّن من قائمة الإعدادات في الوقت؛ تُفحص بالطريقة المعتادة")
-            return "unknown", ""
-        page.wait_for_timeout(300)
+            pass
 
 
-def ensure_logged_in(page) -> bool:
-    """Whether the browser's session is signed in: from the page it is on when it shows the account, else asked
-    of X directly (probe_session), and only when that gives no answer by opening x.com/home."""
-    probe = page.locator(
-        'button[aria-label="Account menu"], '
-        '[data-testid="SideNav_AccountSwitcher_Button"], '
-        'a[data-testid="AppTabBar_Profile_Link"], '
-        # X's phone layout (narrow screens) has no side menu: its avatar button and the Home tab.
-        '[data-testid="DashButton_ProfileIcon_Link"], '
-        'a[data-testid="AppTabBar_Home_Link"]'
-    )
+def on_x(page) -> bool:
+    return bool(re.match(r"https?://(?:[\w-]+\.)*(?:x|twitter)\.com(?:[:/?#]|$)", str(page.url or "")))
+
+
+def session_cookies(page) -> tuple[bool | None, str]:
+    """(whether this browser holds a session of X (None: its cookies could not be read), the session's user id)."""
     try:
-        if "x.com" in (page.url or "") and probe.first.is_visible(timeout=1500):
-            return True
-    except Exception:
-        pass
-    status, name = probe_session(page)
-    if status == "in":
-        page._session_name = name          # (read_session_username gives it back without a page to read it from)
-        return True
-    if status == "out":
+        rows = [row for row in page.context.cookies(["https://x.com", "https://twitter.com"])
+                if re.fullmatch(r"(?:.*\.)?(?:x|twitter)\.com", str(row.get("domain") or ""))]
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
+        return None, ""
+    held = any(row.get("name") == "auth_token" and row.get("value") for row in rows)
+    marks = [re.fullmatch(r'"?u=(\d{1,20})"?', unquote(str(row.get("value") or ""))) for row in rows if row.get("name") == "twid"]
+    return held, next((mark.group(1) for mark in marks if mark), "")
+
+
+def ask_viewer(page, bearer: str = "", fresh: bool = False, deep: bool = True) -> dict:
+    """Ask X, from inside the page now open on it, whose session this is. {"name": the @name or "", "out": X sent it
+    to sign in, "refused": X did not take the session, "why": the words for the log}. fresh: the page was just
+    loaded (what X's server wrote in it is of now); deep: when the page and its scripts are not enough, read
+    x.com/home behind it, without moving it."""
+    try:
+        said = page.evaluate(ASK_VIEWER_JS, {"bearer": bearer, "fresh": bool(fresh), "deep": bool(deep),
+                                             "ms": SESSION_ASK_MS if deep else SESSION_ASK_QUICK_MS}) or {}
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
+        said = {"how": type(exc).__name__}
+    how = str(said.get("how") or "none")
+    if how == "answer":
+        name, by = viewer_name(said.get("data"), str(said.get("me") or "")), str(said.get("name") or "viewerQuery")
+    else:
+        name, by = clean_x_name(said.get("screen_name")), "صفحة X نفسها"
+    codes = "، ".join(str(code) for code in [said.get("status") or 0] + list(said.get("codes") or []) if code)
+    return {"name": name, "by": by, "out": how == "out", "refused": how == "refused", "why": how + (f" {codes}" if codes else "")}
+
+
+def account_shown(page) -> bool:
+    """Whether the page shows what only a signed-in page of X does (its account's buttons)."""
+    try:
+        return bool(page.locator(SIGNED_IN_MARKS).first.is_visible())
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
         return False
-    goto_x(page, "https://x.com/home")
-    return session_is_logged_in(page)
+
+
+def signed_out_shown(page) -> bool:
+    """Whether X's page is its sign-in page, or what it shows a visitor."""
+    if SIGN_IN_URL.search(page.url or ""):
+        return True
+    try:
+        return on_x(page) and bool(page.evaluate(SIGNED_OUT_JS, SIGNED_IN_MARKS))
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
+        return False
+
+
+def probe_session(page, stay: bool = False) -> tuple[str, str]:
+    """("in", @name) signed in · ("out", "") signed out · ("unknown", "") X did not say · ("unreached", "") X did
+    not open. A page already on X is asked as it stands; when that gives no answer, x.com/home is opened and asked.
+    stay: the page is never moved (someone may be using it): asked as it stands only."""
+    page._session_name = ""
+
+    def signed_in(name: str, by: str) -> tuple[str, str]:
+        page._session_name = name                   # (read_session_username gives it back)
+        trace_click(f"الجلسة: أكدها X من داخلها ({by}): @{name}" if name else f"الجلسة: مسجّلة الدخول ({by})، ولم يُعرف اسمها بعد")
+        return "in", name
+
+    held, user_id = session_cookies(page)
+    if held is False:
+        trace_click("الجلسة: لا توجد جلسة دخول في هذا المتصفح")
+        return "out", ""
+    if on_x(page) and (stay or not SIGN_IN_URL.search(page.url or "")):
+        said = ask_viewer(page)
+        if said["name"]:
+            return signed_in(said["name"], said["by"])
+        if said["out"]:
+            trace_click("الجلسة: X أحالها إلى تسجيل الدخول")
+            return "out", ""
+        if not said["refused"] and account_shown(page):
+            name = name_on_page(page)
+            if name or not stay:
+                return signed_in(name, "أزرار الحساب ظاهرة")
+        trace_click(f"الجلسة: لم يُعرف صاحبها من داخل الصفحة ({said['why']})" + ("" if stay else "؛ تُفتح صفحة X الرئيسية"))
+    if stay:
+        return "unknown", ""
+    heard = ViewerHeard(page)
+    try:
+        for attempt in range(2):                     # (a weak connection: once more)
+            try:
+                goto_x(page, HOME_URL)
+                break
+            except Exception as exc:
+                if browser_closed_error(exc):
+                    raise
+                trace_click("الجلسة: لم تُفتح صفحة X: " + (str(exc).splitlines() or [type(exc).__name__])[0][:120])
+                if attempt:
+                    return "unreached", ""
+                page.wait_for_timeout(1500)
+        opened = time.monotonic()
+        asked = 0
+        while True:
+            if signed_out_shown(page):
+                trace_click("الجلسة: X أحالها إلى تسجيل الدخول")
+                return "out", ""
+            user_id = user_id or session_cookies(page)[1]
+            name = heard.name(user_id)
+            if name:
+                return signed_in(name, "viewerQuery التي طلبتها صفحته")
+            said = ask_viewer(page, heard.bearer, fresh=True, deep=asked >= 2)
+            asked += 1
+            if said["name"]:
+                return signed_in(said["name"], said["by"])
+            if said["out"]:
+                trace_click("الجلسة: X أحالها إلى تسجيل الدخول")
+                return "out", ""
+            # (X gave this page to the session just now: its account's buttons are X's word too)
+            if (asked >= 2 or time.monotonic() - opened > 3) and account_shown(page):
+                return signed_in(name_on_page(page), "أزرار الحساب ظاهرة")
+            if time.monotonic() - opened >= SESSION_PROBE_SECONDS:
+                trace_click(f"الجلسة: لم يُجب X عن صاحبها ({said['why']})")
+                return "unknown", ""
+            page.wait_for_timeout(500)
+    finally:
+        heard.stop()
+
+
+class SessionUnanswered(Exception):
+    """X did not say whose session this is (or did not open): neither signed in nor signed out."""
+
+
+def session_status(page) -> str:
+    """"in", "out", "unknown" or "unreached" (see probe_session), its account's buttons waited for when X did not say."""
+    status, _name = probe_session(page)
+    if status == "unknown" and session_is_logged_in(page):
+        return "in"
+    return status
+
+
+# What is said when a session is not "in".
+SESSION_PROBLEMS = {
+    "out": "الجلسة غير مسجّلة الدخول.",
+    "unknown": "لم يؤكد X الجلسة الآن. أعد المحاولة بعد قليل.",
+    "unreached": "تعذّر فتح X. تأكد من اتصال الإنترنت ثم أعد المحاولة.",
+}
 
 
 def session_is_logged_in(page) -> bool:
     try:
-        page.locator(
-            'button[aria-label="Account menu"], '
-            '[data-testid="SideNav_AccountSwitcher_Button"], '
-            'a[data-testid="AppTabBar_Profile_Link"], '
-            # X's phone layout (narrow screens) has no side menu: its avatar button and the Home tab.
-            '[data-testid="DashButton_ProfileIcon_Link"], '
-            'a[data-testid="AppTabBar_Home_Link"]'
-        ).first.wait_for(state="visible", timeout=20_000)
+        page.locator(SIGNED_IN_MARKS).first.wait_for(state="visible", timeout=20_000)
         return True
     except PlaywrightTimeoutError:
         return False
 
 
-def read_session_username(page) -> str:
-    """The logged-in handle. The phone has no side menu, so the desktop profile link is
-    often missing; the avatar button and the session itself still carry the name."""
-    try:
-        handle = page.evaluate(
-            """async () => {
-              const reserved = new Set(["home","explore","search","settings","messages","notifications","i","compose","unknown","undefined","null","none","user","profile","guest"]);
-              const clean = (value) => {
-                const name = String(value || "").trim().replace(/^@/, "");
-                if (!/^[A-Za-z0-9_]{1,15}$/.test(name) || reserved.has(name.toLowerCase())) return "";
-                return name;
-              };
-              const fromHref = (node) => {
-                if (!node) return "";
-                const match = (node.getAttribute("href") || "").match(/^\\/([A-Za-z0-9_]{1,15})\\/?$/);
-                return match ? clean(match[1]) : "";
-              };
-              const fromAvatar = (node) => {
-                if (!node) return "";
-                const tagged = node.getAttribute && (node.getAttribute("data-testid") || "").startsWith("UserAvatar-Container-")
-                  ? node
-                  : node.querySelector('[data-testid^="UserAvatar-Container-"]');
-                if (!tagged) return "";
-                return clean((tagged.getAttribute("data-testid") || "").slice("UserAvatar-Container-".length));
-              };
-              const profile = document.querySelector('a[data-testid="AppTabBar_Profile_Link"]');
-              const dash = document.querySelector('[data-testid="DashButton_ProfileIcon_Link"]');
-              const visible = fromHref(profile) || fromAvatar(profile) || fromHref(dash) || fromAvatar(dash);
-              if (visible) return {name: visible, source: "page"};
-              const nodes = document.querySelectorAll('[data-testid="SideNav_AccountSwitcher_Button"], [data-testid="UserName"], [data-testid="DashButton_ProfileIcon_Link"]');
-              for (const node of nodes) {
-                const match = ((node.innerText || node.textContent || "")).match(/@([A-Za-z0-9_]{1,15})/);
-                if (match && clean(match[1])) return {name: match[1], source: "text"};
-              }
-              const dig = (value, depth, seen) => {
-                if (!value || depth > 8 || typeof value !== "object") return "";
-                if (seen.has(value)) return "";
-                seen.add(value);
-                const direct = clean(value.screen_name || value.screenName || "");
-                if (direct) return direct;
-                for (const key of ["legacy", "core", "user", "viewer", "result", "data", "next", "memoizedState"]) {
-                  if (value[key]) {
-                    const found = dig(value[key], depth + 1, seen);
-                    if (found) return found;
-                  }
-                }
-                return "";
-              };
-              const root = dash || profile;
-              if (root) {
-                const fiberKey = Object.keys(root).find((key) => key.startsWith("__reactFiber$"));
-                let fiber = fiberKey ? root[fiberKey] : null;
-                for (let step = 0; fiber && step < 40; step++, fiber = fiber.return) {
-                  const found = dig(fiber.memoizedProps, 0, new Set()) || dig(fiber.memoizedState, 0, new Set());
-                  if (found) return {name: found, source: "account"};
-                }
-              }
-              return {name: "", source: "empty"};
-            }"""
-        ) or {}
-    except Exception as exc:
-        handle = ""
-        trace_click("قراءة الاسم فشلت: " + type(exc).__name__)
-    else:
-        if isinstance(handle, dict):
-            trace_click(f"قراءة الاسم {handle}")
-            handle = str(handle.get("name") or "")
-        else:
-            handle = str(handle or "")
-    handle = handle.strip().lstrip("@")
-    if handle.lower() in {"unknown", "undefined", "null", "none", "user"}:
-        handle = ""
-    if re.fullmatch(r"[A-Za-z0-9_]{1,15}", handle):
-        return handle
-    try:
-        if "settings" not in (page.url or ""):
-            goto_x(page, SETTINGS_URL)
-        found = read_settings_username(page, 6)
-        trace_click(f"قراءة الاسم من الإعدادات: {found or 'فارغ'}")
-        if found:
-            return found
-    except Exception as exc:
-        trace_click("قراءة الاسم من الإعدادات فشلت: " + type(exc).__name__)
-    return str(getattr(page, "_session_name", "") or "")
-
-
-SETTINGS_URL = "https://x.com/settings/account"
-
-
-SETTINGS_NAME_JS = """() => {
-      const reserved = new Set(["home","explore","search","settings","messages","notifications","i","compose","unknown","undefined","null","none","user","profile","guest","account","premium"]);
+NAME_ON_PAGE_JS = r"""() => {
+      const reserved = new Set(["home","explore","search","settings","messages","notifications","i","compose","unknown","undefined","null","none","user","profile","guest"]);
       const clean = (value) => {
         const name = String(value || "").trim().replace(/^@/, "");
         if (!/^[A-Za-z0-9_]{1,15}$/.test(name) || reserved.has(name.toLowerCase())) return "";
         return name;
       };
-      const text = (document.body && document.body.innerText) || "";
-      const match = text.match(/@([A-Za-z0-9_]{1,15})/);
-      return match ? clean(match[1]) : "";
+      const fromHref = (node) => {
+        if (!node) return "";
+        const match = (node.getAttribute("href") || "").match(/^\/([A-Za-z0-9_]{1,15})\/?$/);
+        return match ? clean(match[1]) : "";
+      };
+      const fromAvatar = (node) => {
+        if (!node) return "";
+        const tagged = node.getAttribute && (node.getAttribute("data-testid") || "").startsWith("UserAvatar-Container-")
+          ? node
+          : node.querySelector('[data-testid^="UserAvatar-Container-"]');
+        if (!tagged) return "";
+        return clean((tagged.getAttribute("data-testid") || "").slice("UserAvatar-Container-".length));
+      };
+      const profile = document.querySelector('a[data-testid="AppTabBar_Profile_Link"]');
+      const dash = document.querySelector('[data-testid="DashButton_ProfileIcon_Link"]');
+      const icon = document.querySelector('html[data-app-version] nav a[href] svg[data-icon="icon-person"]');   // (the newer interface)
+      const visible = fromHref(profile) || fromAvatar(profile) || fromHref(dash) || fromAvatar(dash) || fromHref(icon && icon.closest("a"));
+      if (visible) return {name: visible, source: "page"};
+      const nodes = document.querySelectorAll('[data-testid="SideNav_AccountSwitcher_Button"], [data-testid="UserName"], [data-testid="DashButton_ProfileIcon_Link"]');
+      for (const node of nodes) {
+        const match = ((node.innerText || node.textContent || "")).match(/@([A-Za-z0-9_]{1,15})/);
+        if (match && clean(match[1])) return {name: match[1], source: "text"};
+      }
+      const dig = (value, depth, seen) => {
+        if (!value || depth > 8 || typeof value !== "object") return "";
+        if (seen.has(value)) return "";
+        seen.add(value);
+        const direct = clean(value.screen_name || value.screenName || "");
+        if (direct) return direct;
+        for (const key of ["legacy", "core", "user", "viewer", "result", "data", "next", "memoizedState"]) {
+          if (value[key]) {
+            const found = dig(value[key], depth + 1, seen);
+            if (found) return found;
+          }
+        }
+        return "";
+      };
+      const root = dash || profile;
+      if (root) {
+        const fiberKey = Object.keys(root).find((key) => key.startsWith("__reactFiber$"));
+        let fiber = fiberKey ? root[fiberKey] : null;
+        for (let step = 0; fiber && step < 40; step++, fiber = fiber.return) {
+          const found = dig(fiber.memoizedProps, 0, new Set()) || dig(fiber.memoizedState, 0, new Set());
+          if (found) return {name: found, source: "account"};
+        }
+      }
+      return {name: "", source: "empty"};
     }"""
 
 
-def read_settings_username(page, wait_s: float = 6.0) -> str:
-    """The @handle shown under «الإعدادات». Empty when the page is not the settings list."""
-    script = SETTINGS_NAME_JS
-    deadline = time.monotonic() + wait_s
-    while time.monotonic() < deadline:
-        url = page.url or ""
-        if "/login" in url or "/i/flow" in url:
-            return ""
-        try:
-            found = str(page.evaluate(script) or "").strip().lstrip("@")
-        except Exception:
-            found = ""
-        if re.fullmatch(r"[A-Za-z0-9_]{1,15}", found):
-            return found
-        page.wait_for_timeout(300)
-    return ""
+def name_on_page(page) -> str:
+    """The signed-in @name from what X's page shows, or "". The phone has no side menu, so the profile link is often
+    missing there; the avatar button and the session itself still carry the name."""
+    try:
+        found = page.evaluate(NAME_ON_PAGE_JS) or {}
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
+        trace_click("قراءة الاسم فشلت: " + type(exc).__name__)
+        return ""
+    trace_click(f"قراءة الاسم {found}")
+    return clean_x_name(found.get("name")) if isinstance(found, dict) else ""
+
+
+def read_session_username(page) -> str:
+    """The signed-in @name: as X just gave it (probe_session), else as its page shows it, else asked again from
+    inside it."""
+    return clean_x_name(getattr(page, "_session_name", "")) or name_on_page(page) or probe_session(page, stay=True)[1]
 
 
 def verify_x_login(auth_token: str) -> tuple[bool, str]:
-    """«تحقق»: the session from X's settings list (probe_session, given more time when it is slow). The handle
-    under «الإعدادات» is the session."""
+    """«تحقق»: whether X takes this session, and its @name (see probe_session). While its sign-in window is open it is
+    asked right there: nothing closes and nothing opens."""
+    def in_window() -> tuple[str, str]:
+        if not _login_page_open() or _read_login_token()[0] != auth_token:
+            return "", ""
+        with as_account(profile_key(auth_token)):
+            return probe_session(_login_state["page"], stay=True)
+
     def work(page):
-        status, name = probe_session(page)
-        if status == "in":
+        status = session_status(page)
+        if status in ("unknown", "unreached"):
+            raise SessionUnanswered(SESSION_PROBLEMS[status])
+        return status == "in", read_session_username(page) if status == "in" else ""
+
+    if _login_state.get("page") is not None:
+        try:
+            status, name = _on_login_thread(in_window, timeout=30)
+        except Exception:
+            status, name = "", ""
+        if status == "in" and name:
             return True, name
-        if status == "out":
-            return False, ""
-        username = read_settings_username(page)      # (the page is the settings list already: given more time)
-        url = page.url or ""
-        logged_in = bool(username) and "/login" not in url and "/i/flow" not in url
-        trace_click(f"التحقق من الإعدادات: {username or 'غير معروف'}")
-        return logged_in, username
     return run_on_browser(auth_token, work)
 
 
@@ -14843,8 +15515,9 @@ def visit_and_apply(page, items: list[dict], task_actions: list[str], on_progres
 
 def fetch_group_names(auth_token: str, pin: str, settle: bool = False, settle_seconds: int = 10) -> tuple[list[str], str | None]:
     def work(page):
-        if not ensure_logged_in(page):
-            return [], "الجلسة غير مسجّلة الدخول."
+        status = session_status(page)
+        if status != "in":
+            return [], SESSION_PROBLEMS[status]
         handle = read_session_username(page)
         if handle:
             remember_session(auth_token, handle, pin)
@@ -15063,17 +15736,19 @@ def run_group_job(job_id: str, auth_token: str, pin: str, group_name: str, reque
         def sign_in_problem() -> str:
             """"" when the session is signed in, else why not. With the internet gone, it is waited for first (as
             during the actions), then the session is checked again."""
-            if ensure_logged_in(page):
+            status = session_status(page)
+            if status == "in":
                 return ""
-            if net_down():
+            if status != "out" and net_down():          # ("out" is X's own answer: the internet is there)
                 said = wait_for_internet(lambda: job_cancelled(job_id), on_progress)
                 if said == "stopped":
                     return "تم إيقاف التنفيذ."
                 if said == "gone":
                     return f"لا يوجد اتصال بالإنترنت منذ {NET_WAIT_MAX_SECONDS // 60} دقيقة. شغّل المهمة بعد عودته."
-                if ensure_logged_in(page):
+                status = session_status(page)
+                if status == "in":
                     return ""
-            return "فشل التحقق: الجلسة غير مسجّلة الدخول."
+            return "فشل التحقق: " + SESSION_PROBLEMS[status]
 
         try:
             # Pick up any change to the ignored-accounts list (the owner sets it in «توزيع البرنامج»,
@@ -15329,11 +16004,33 @@ def browser_login_endpoint(access_path: str):
     if not IN_APP:
         return jsonify(success=False, message="تسجيل الدخول من المتصفح متاح داخل التطبيق."), 400
     try:
+        known = _sign_in_news["n"]
+        shown = str(data.get("auth_token") or "").strip()
+        if "auth_token" in data and shown != active_token and (not shown or valid_auth_token(shown)):
+            save_screen(auth_token=shown)       # (the account on the panel: chosen a moment before the press)
         message = start_manual_login()
     except Exception:
         app.logger.warning("manual login browser failed", exc_info=True)
         return jsonify(success=False, message="تعذّر فتح المتصفح. أعد المحاولة."), 502
-    return jsonify(success=True, message=message or "سجّل الدخول في تبويب المتصفح، ثم ارجع إلى اللوحة واضغط تحقق.")
+    return jsonify(success=True, message=message or SIGN_IN_SAID, sign_in=known)
+
+
+@app.get("/<access_path>/sign-in")
+def sign_in_endpoint(access_path: str):
+    """The sign-in window: whether it is open, whether a sign-in was found in it and its name is being asked, and
+    the account it gave last, saved by itself (see _look_for_sign_in). after: the last one the page knows of (none
+    yet: it is told only which that is)."""
+    if not hmac.compare_digest(access_path, ACCESS_PATH):
+        abort(404)
+    if not csrf_matches(request.headers.get("X-CSRF-Token", "")):
+        return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
+    after = request.args.get("after") or ""
+    news = dict(_sign_in_news)
+    fresh = after.isdecimal() and news["n"] > int(after)
+    look = dict(_login_state.get("look") or {})
+    looking = bool(look.get("token")) and not look.get("done") and look.get("said") != "out" and saved_session(look["token"]) is None
+    return jsonify(success=True, open=_login_state.get("page") is not None, looking=looking, n=news["n"],
+                   account={key: news[key] for key in ("token", "username", "was", "shown")} if fresh else None)
 
 
 @app.post("/<access_path>/browser-session")
@@ -15343,7 +16040,7 @@ def browser_session_endpoint(access_path: str):
     data = request.get_json(silent=True) or {}
     if not csrf_ok(data):
         return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
-    token = manual_login_token()
+    token = manual_login_token(str(data.get("auth_token") or "").strip())
     if not valid_auth_token(token):
         return jsonify(success=False, message="لم تكتمل جلسة المتصفح بعد.")
     return jsonify(success=True, auth_token=token)
@@ -15372,6 +16069,8 @@ def verify_login_endpoint(access_path: str):
         else:
             message = "فشل التحقق: لم يظهر الحساب مسجّل الدخول. قد يكون الرمز غير صالح أو منتهيًا."
         return jsonify(success=success, message=message, username=handle)
+    except SessionUnanswered as exc:
+        return jsonify(success=False, message=str(exc)), 502
     except Exception:
         app.logger.warning("X login verification failed (details suppressed)")
         return jsonify(success=False, message="تعذّر إكمال التحقق بسبب مشكلة في الاتصال أو تشغيل المتصفح."), 502
@@ -17032,8 +17731,7 @@ def reset_browser_endpoint(access_path: str):
             _drop_task_browser(folder)
         except Exception:
             pass
-        if _login_state.get("page") is not None and str(_login_state.get("folder") or MANUAL_BROWSER) == folder:
-            release_manual_browser()
+        close_sign_in_window_of(token)
         return jsonify(success=True, message="تمت إعادة تعيين متصفح هذا الحساب. جلسته محفوظة.")
     release_manual_browser()
     return jsonify(success=True, message="تمت إعادة تعيين المتصفح.")
@@ -18065,9 +18763,11 @@ def delete_session_endpoint(access_path: str):
     if not csrf_ok(data):
         return jsonify(success=False, message="انتهت صلاحية الصفحة."), 400
     session_id = str(data.get("id", ""))
-    removed = None
     with sessions_lock:
-        removed = next((row for row in saved_sessions if row["id"] == session_id), None)
+        removed = next((dict(row) for row in saved_sessions if row["id"] == session_id), None)
+    if removed:
+        close_sign_in_window_of(removed["token"])        # (first: left open, it would find the account again)
+    with sessions_lock:
         if removed:
             saved_sessions[:] = [row for row in saved_sessions if row["id"] != session_id]
             persist_sessions_unlocked()

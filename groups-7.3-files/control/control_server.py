@@ -3374,7 +3374,8 @@ def group_unpack(packed) -> dict:
 # What may change in a group, as an app names it.
 GROUP_CHANGES = {"new", "name", "about", "pic", "admin", "unadmin", "in", "out", "ask", "deny", "link", "unlink", "rules",
                  "timer", "untimer", "shots", "grok", "pin", "unpin", "closed", "other"}
-# What «rules» says may be done in the group, by its number at X (send_message is how a group is closed and opened).
+# What «rules» says of who may do what in the group, by its number at X: 1 the admins only, 0 anyone in it. (Sending is how
+# a group is closed and opened.)
 GROUP_RULES = {"5": "إرسال الرسائل", "4": "إضافة الأعضاء", "1": "تعديل معلومات القروب", "2": "تغيير مدة الرسائل المؤقتة",
                "3": "منع تصوير الشاشة", "6": "بدء المكالمات"}
 GROUP_MEDIA = {"image": "صورة", "gif": "صورة متحركة", "video": "فيديو", "audio": "تسجيل صوتي", "file": "ملف", "svg": "صورة"}
@@ -3716,8 +3717,8 @@ def group_text(gid: str, since: int, tz: int):
     # What is not a message of the group, by its time: the runs, and what no one read.
     marks = []
     for run in runs:
-        until = f" حتى التغريدة المحددة https://x.com/i/web/status/{run['stop']}" if run.get("stop") else ""
-        marks.append((int(run["at"]) * 1000, f"# تنفيذ من التطبيق: جُمعت {int(run.get('tweets') or 0)} تغريدة{until}" + ("" if run.get("found") else " (لم يصل الجمع إليها)")))
+        start = f" بدءًا من https://x.com/i/web/status/{run['stop']}" + ("" if run.get("found") else " (لم يصل الجمع إليها)") if run.get("stop") else ""
+        marks.append((int(run["at"]) * 1000, f"# تنفيذ من التطبيق: جُمعت {int(run.get('tweets') or 0)} تغريدة{start}"))
     for (_, end), (start, _) in zip(state["spans"], state["spans"][1:]):
         began, ended = group_time(end), group_time(start)
         if ended - began >= 60000 and ended > since:
@@ -3735,7 +3736,7 @@ def group_text(gid: str, since: int, tz: int):
         return f"\n===== {GROUP_WEEK[local(at).tm_wday]} {shown} =====\n"
 
     def allowed(now: dict) -> str:
-        return " · ".join(f"{GROUP_RULES[number]}: {'مفعّل' if now[number] else 'غير مفعّل'}" + (" (تغيّر)" if number in rules and rules[number] != now[number] else "")
+        return " · ".join(f"{GROUP_RULES[number]}: {'للمشرفين فقط' if now[number] else 'للجميع'}" + (" (تغيّر)" if number in rules and rules[number] != now[number] else "")
                           for number in GROUP_RULES if number in now)
 
     def spoken(row: dict) -> str:

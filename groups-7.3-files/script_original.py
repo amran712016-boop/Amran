@@ -2460,7 +2460,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
             </div>
           </div>
           {% if control_on %}<label id="notes-row" class="notes-row" for="notes-on" hidden>
-            <span><b>حفظ رسائل القروب</b><small>تُحفظ رسائل القروب الذي تنفّذ عليه في خادم البرنامج، وتُقرأ لدراسة عمل القروبات. الأعضاء بأرقام بدل أسمائهم، ولا تُحفظ محادثاتك الخاصة.</small></span>
+            <span><b>حفظ رسائل القروب</b><small>تُحفظ رسائل القروبات التي تعمل عليها في خادم البرنامج، لتعليم نموذج الذكاء الاصطناعي وتطوير البرنامج. لا تُحفظ أسماء الأعضاء ولا محادثاتك الخاصة.</small></span>
             <input id="notes-on" type="checkbox">
           </label>{% endif %}
         </section>
@@ -2698,8 +2698,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
   <div class="usage-sheet danger-box notes-box" role="alertdialog" aria-modal="true" aria-labelledby="notes-title" aria-describedby="notes-note" tabindex="-1">
     <span class="danger-icon ic i-hash" aria-hidden="true"></span>
     <b id="notes-title" class="danger-title">حفظ رسائل القروب</b>
-    <p id="notes-note" class="danger-note">لتحسين عمل البرنامج مع القروبات، تُحفظ رسائل القروب الذي تنفّذ عليه في خادم البرنامج مدة 60 يومًا، وتُقرأ لدراسة عمل القروبات.</p>
-    <p class="danger-note">يظهر الأعضاء بأرقام بدل أسمائهم، ويبقى الكلام وروابط التغريدات كما كُتبت. لا تُحفظ محادثاتك الخاصة ولا رمز الدردشة. يمكنك إيقاف الحفظ في أي وقت من قسم «القروب»، والتنفيذ يعمل في الحالتين.</p>
+    <p id="notes-note" class="danger-note">السماح بحفظ رسائل القروبات التي تعمل عليها، لاستخدامها في تعليم نموذج الذكاء الاصطناعي، للمساعدة في تطوير البرنامج للقيام بجميع المهام بدلًا عنك.</p>
+    <p class="danger-note">لا تُحفظ أسماء الأعضاء، ولا محادثاتك الخاصة، ولا رمز الدردشة. يمكنك إيقاف الحفظ في أي وقت من قسم «القروب»، والتنفيذ يعمل في الحالتين.</p>
     <div class="usage-foot">
       <button id="notes-no" class="btn btn-ghost" type="button">لا، شكرًا</button>
       <button id="notes-yes" class="btn btn-pine" type="button">موافق</button>
@@ -17234,14 +17234,16 @@ def group_chat_id(group_name: str) -> str:
 # «رسائل القروبات»: while the control panel keeps them, and this app's user agreed to it (asked once, as a task on a group
 # starts; the switch in «القروب» changes the answer), what the collecting reads of a group is noted for the panel too: its
 # messages with their times, and what changes in it (its permissions, its name, its members). Nothing more is asked of X
-# for that. A member goes as a mark made of its number at X, the same with every user of the group: no name and no account.
-# What was deleted in the group goes without its words. The notes wait in data/group-notes/ until the control server has
-# them: they are sent in the background, a piece at a time, once it has said which of these messages came from other users.
+# for that. A member goes as a mark made of its number at X, the same with every user of the group: no name and no account,
+# and the accounts named in what is written are taken out of it (a tweet's link still opens it, by its number). What was
+# deleted in the group goes without its words. The notes wait in data/group-notes/ until the control server has them: they
+# are sent in the background, a piece at a time, once it has said which of these messages came from other users.
 GROUP_NOTES_PATH = DATA_DIR / "group_notes.json"
 GROUP_NOTES_DIR = DATA_DIR / "group-notes"
 GROUP_NOTES_WAITING = 40            # collectings waiting on the phone at most (the newest ones)…
 GROUP_NOTES_DAYS = 7                # …and for so long
 GROUP_NOTES_PIECE = 600             # messages sent at a time
+GROUP_NOTES_NOTICE = 2              # the notice shown to the user (notes-box in the page), counted when what it says changes
 _group_notes_lock = threading.RLock()
 _group_notes_wake = threading.Event()
 _group_notes: dict = {}
@@ -17252,7 +17254,11 @@ def _group_notes_kept() -> dict:
     what X's list said of them, {"g1890…": {"name", "admins": [marks]}}."""
     if not _group_notes:
         saved = read_private_json(GROUP_NOTES_PATH) or {}
-        _group_notes.update(on=saved.get("on") is True, choice=saved["choice"] if saved.get("choice") in ("yes", "no") else "",
+        choice = saved["choice"] if saved.get("choice") in ("yes", "no") else ""
+        if choice == "yes" and saved.get("notice") != GROUP_NOTES_NOTICE:       # (agreed to what an older notice said: asked anew)
+            choice = ""
+            shutil.rmtree(GROUP_NOTES_DIR, ignore_errors=True)
+        _group_notes.update(on=saved.get("on") is True, choice=choice,
                             groups=saved["groups"] if isinstance(saved.get("groups"), dict) else {})
     return _group_notes
 
@@ -17267,7 +17273,7 @@ def _group_notes_set(**changes) -> None:
             kept["groups"] = {}
             shutil.rmtree(GROUP_NOTES_DIR, ignore_errors=True)
         try:
-            write_private_json(GROUP_NOTES_PATH, kept)
+            write_private_json(GROUP_NOTES_PATH, {**kept, "notice": GROUP_NOTES_NOTICE})
         except OSError:
             pass
 
@@ -17291,6 +17297,24 @@ def group_notes_wanted() -> bool:
 
 def group_mark(group: str, user) -> str:
     return hashlib.sha256(f"{group}:{user}".encode("utf-8")).hexdigest()[:16] if user else ""
+
+
+# An account named in a message: in a link to it or to a tweet of its own, in a link that asks to follow it, and as @name.
+_ACCOUNT_LINK = re.compile(r"(?<![\w.@-])((?:https?://)?(?:www\.|mobile\.|m\.)?(?:x|twitter)\.com/)@?(\w{1,20})(?!\w)(?:/status(?:es)?/(\d+))?", re.I | re.A)
+_ACCOUNT_ASKED = re.compile(r"([?&](?:screen_name|via|related)=)(?:@|%40)?\w+", re.I | re.A)
+_ACCOUNT_SAID = re.compile(r"(?<![\w.+-])[@＠]\w+", re.A)
+_X_PLACES = {"hashtag", "settings", "compose", "login", "logout", "account", "jobs", "tos", "privacy", "about", "download"}      # (x.com/…, not accounts)
+
+
+def without_accounts(words: str) -> str:
+    """A message's words, the accounts named in them taken out: a tweet's link stays one, and of the others it is only seen
+    that an account was there («@…»)."""
+    def link(found) -> str:
+        site, name, tweet = found.groups()
+        if name.lower() in _HANDLE_NOT_A_USER or name.lower() in _X_PLACES:
+            return found.group(0)
+        return f"{site}i/status/{tweet}" if tweet else f"{site}…"
+    return _ACCOUNT_SAID.sub("@…", _ACCOUNT_ASKED.sub(r"\1…", _ACCOUNT_LINK.sub(link, words)))
 
 
 def group_notes_known(rows: list[dict]) -> None:
@@ -17326,7 +17350,10 @@ class GroupNotes:
                 row = {**row, "u": group_mark(self.group, row.get("u"))}
                 row.update({key: [group_mark(self.group, user) for user in row[key]] for key in ("p", "g") if row.get(key)})
                 if row.get("q"):
-                    row["q"] = {**row["q"], "u": group_mark(self.group, row["q"].get("u"))}
+                    row["q"] = {**row["q"], "u": group_mark(self.group, row["q"].get("u")), "t": without_accounts(str(row["q"].get("t") or ""))}
+                row.update({key: without_accounts(str(row[key])) for key in ("t", "f") if row.get(key)})
+                if row.get("l"):
+                    row["l"] = [without_accounts(str(one)) for one in row["l"]]
                 self.rows[str(row["s"])] = {key: value for key, value in row.items() if value}
             if said and said.get("whole") and said.get("low") and said.get("high"):
                 low, high, rest = int(said["low"]), int(said["high"]), []
@@ -17358,7 +17385,7 @@ class GroupNotes:
             with _group_notes_lock:
                 admins = (_group_notes_kept()["groups"].get(self.group) or {}).get("admins") or []
             now = time.time()
-            note = {"group": self.group, "name": self.name(), "admins": admins, "at": int(now), "spans": self.spans, "rows": list(self.rows.values()),
+            note = {"group": self.group, "name": without_accounts(self.name()), "admins": admins, "at": int(now), "spans": self.spans, "rows": list(self.rows.values()),
                     "run": {"id": secrets.token_hex(8), "stop": stop, "tweets": tweets, "found": found}}
             GROUP_NOTES_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
             path = GROUP_NOTES_DIR / f"{int(now * 1000)}-{secrets.token_hex(3)}.z"

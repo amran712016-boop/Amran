@@ -6444,7 +6444,7 @@ dialog h3{font-size:16px;font-weight:600}dialog p{margin-top:6px;font-size:14px;
 {% if groups|length > 1 %}<a class="btn wide" href="/{{admin}}/groups/file/all" data-file="{{all_file}}"><svg aria-hidden="true"><use href="#i-file"/></svg>كل القروبات في ملف واحد</a>{% endif %}
 {% else %}<p class="empty"><b>لا رسائل محفوظة بعد</b>تصل مع أول تنفيذ على قروب عند مستخدم وافق على الحفظ.</p>{% endif %}
 </section>
-<p class="foot">لا تصل أسماء الأعضاء ولا حساباتهم: يظهر كل عضو برقم ثابت في قروبه، والمشرف باسم «مشرف». الرسائل نفسها تُحفظ كما كُتبت، ومعها روابط التغريدات التي فيها. ما يُحذف في القروب يُحذف نصه هنا، وكل رسالة تبقى {{keep}} يومًا ثم تُحذف وحدها. لا تدخل هذه الرسائل في النسخة الاحتياطية.</p>
+<p class="foot">لا تصل أسماء الأعضاء ولا حساباتهم: يظهر كل عضو برقم ثابت في قروبه، والمشرف باسم «مشرف»، وروابط التغريدات والإشارات (@) بلا اسم الحساب. ما يُحذف في القروب يُحذف نصه هنا، وكل رسالة تبقى {{keep}} يومًا ثم تُحذف وحدها. لا تدخل هذه الرسائل في النسخة الاحتياطية.</p>
 {% if groups|length > 1 %}<form method="post" action="/{{admin}}/groups/delete" data-title="حذف رسائل كل القروبات؟" data-confirm="تُحذف كل الرسائل المحفوظة من كل القروبات من هذا الخادم. ما يُقرأ بعد ذلك يُحفظ من جديد."><input type="hidden" name="id" value="all"><button class="btn ghost wide del">حذف رسائل كل القروبات</button></form>{% endif %}
 </main>
 <dialog id="cf" aria-labelledby="cft"><h3 id="cft"></h3><p id="cfm"></p><div class="da"><button type="button" class="btn ghost" id="cfno">إلغاء</button><button type="button" class="btn danger" id="cfok">حذف</button></div></dialog>

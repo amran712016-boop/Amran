@@ -2416,52 +2416,64 @@ EMBEDDED_PAGE = r'''<!doctype html>
       *, *::before, *::after { animation: none !important; transition: none !important; }
     }
 
-    /* ------------------------------------------------------------------ «البوت» (a round button with two eyes that look about)
+    /* ------------------------------------------------------------------ «البوت» (a robot's head, whose eyes look about)
        It floats at a bottom corner (it can be dragged elsewhere) and opens the bot's own sheet: a short talk for what it
-       needs, then what it does. The page itself stays as it is. Everything in a face is as big as its font-size. */
+       needs, then what it does. The page itself stays as it is. Everything in a face is as big as its font-size; --x, --y and
+       --t are where it looks and how it leans (its eyes themselves are drawn by the page's script). */
+    .bot-light { position: absolute; }
     .bot-face {
-      flex: none; display: grid; place-items: center;
-      width: 1em; height: 1em; border-radius: 50%;
-      background: radial-gradient(circle at 32% 24%, #86a8ff 0%, #5b6cff 46%, #6a3df0 100%);
+      --x: 0; --y: 0; --t: 0;
+      position: relative; flex: none; display: block; width: 1em; height: 1em;
+      transform: rotate(calc(var(--t) * 1deg)); transform-origin: 50% 88%;
     }
-    .bot-eyes { display: flex; gap: 0.1em; }
-    .bot-eyes i { position: relative; width: 0.23em; height: 0.31em; border-radius: 50%; background: #fff; animation: bot-blink 5.6s linear infinite; }
-    .bot-eyes i::after {
-      content: ""; position: absolute; top: 50%; left: 50%;
-      width: 0.125em; height: 0.155em; margin: -0.0775em 0 0 -0.0625em;
-      border-radius: 50%; background: #171a45;
-      animation: bot-look 4.6s ease-in-out infinite;
+    .bot-face::before {                                    /* its ears: one bar behind the head */
+      content: ""; position: absolute; top: 0.45em; left: 0.015em; right: 0.015em; height: 0.25em; border-radius: 0.045em;
+      background: linear-gradient(180deg, #8794ff, #5a3be6);
+      transform: translateX(calc(var(--x) * -0.014em));
     }
-    @keyframes bot-look { 0%, 14% { transform: translateX(-0.048em); } 26%, 46% { transform: translateX(0.048em); } 58%, 68% { transform: translateX(-0.048em); } 78%, 90% { transform: translateX(0.048em); } 100% { transform: translateX(-0.048em); } }
-    @keyframes bot-blink { 0%, 94%, 100% { transform: none; } 97% { transform: scaleY(0.1); } }
+    .bot-lamp { position: absolute; top: 0; left: 50%; width: 0.13em; height: 0.13em; margin-left: -0.065em; border-radius: 50%; background: radial-gradient(circle at 36% 30%, #fff 8%, #7fe7ff 62%); box-shadow: 0 0 0.09em rgba(70, 205, 255, 0.85); }
+    .bot-lamp::before { content: ""; position: absolute; z-index: -1; top: 0.11em; left: 50%; width: 0.034em; height: 0.1em; margin-left: -0.017em; background: #8d97dd; }
+    .bot-shell {
+      position: absolute; top: 0.185em; right: 0.07em; bottom: 0.02em; left: 0.07em; border-radius: 0.315em;
+      background: linear-gradient(162deg, #fff 0%, #eef1ff 46%, #bcc6f6 100%);
+      box-shadow: inset 0 0.02em 0.02em #fff, inset 0 -0.04em 0.07em rgba(72, 82, 196, 0.38), 0 0.02em 0.06em rgba(16, 24, 40, 0.3), 0 0.1em 0.2em -0.04em rgba(58, 60, 170, 0.5);
+    }
+    .bot-glass {
+      position: absolute; top: 0.27em; left: 0.14em; width: 0.72em; height: 0.56em; border-radius: 0.235em; overflow: hidden;
+      background: radial-gradient(110% 90% at 50% 0%, #27307c 0%, #10154a 52%, #080a26 100%);
+      box-shadow: 0 0 0 0.012em rgba(30, 34, 110, 0.35);
+      transform: translate(calc(var(--x) * 0.016em), calc(var(--y) * 0.012em));
+    }
+    .bot-glass::after {                                    /* the light on it */
+      content: ""; position: absolute; top: -0.17em; left: -0.1em; width: 0.6em; height: 0.33em; border-radius: 50%;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.05)); transform: rotate(-14deg);
+    }
+    .bot-eyes { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+    .bot-eyes path { fill: url(#bot-lit); stroke: url(#bot-lit); stroke-width: 3; stroke-linejoin: round; }
+    .bot-eyes path:first-child { fill: none; stroke: #35c3ff; stroke-width: 12; opacity: 0.17; }
+    .bot-eyes path:nth-child(2) { fill: none; stroke: #6fe3ff; stroke-width: 7; opacity: 0.42; }
     .bot-fab {
       position: fixed; z-index: 60;
-      right: max(14px, calc(50% - 266px)); bottom: calc(18px + env(safe-area-inset-bottom));
-      display: block; width: 58px; height: 58px; padding: 0;
-      border: 0; border-radius: 50%; background: none;
-      font-size: 58px; line-height: 0;
-      box-shadow: 0 0 0 3px var(--surface), 0 8px 22px -4px rgba(76, 70, 220, 0.55), 0 3px 8px rgba(16, 24, 40, 0.22);
+      right: max(12px, calc(50% - 268px)); bottom: calc(16px + env(safe-area-inset-bottom));
+      display: block; width: 64px; height: 64px; padding: 0;
+      border: 0; border-radius: 22px; background: none;
+      font-size: 64px; line-height: 0;
       -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; touch-action: none;
       transition: transform 0.14s var(--ease);
     }
     .bot-fab:active { transform: scale(0.94); }
     .bot-fab.is-moved { right: auto; bottom: auto; }
     .bot-fab.is-dragged { transition: none; transform: scale(1.06); }
-    .bot-fab::before { content: ""; position: absolute; inset: -3px; top: -3px; right: -3px; bottom: -3px; left: -3px; border-radius: 50%; pointer-events: none; }
-    .bot-fab.is-on::before { border: 3px solid var(--ok); animation: bot-ring 1.9s ease-out infinite; }
-    .bot-fab.is-on .bot-eyes i::after { animation-duration: 2.1s; }
-    @keyframes bot-ring { 0% { transform: scale(1); opacity: 0.95; } 80%, 100% { transform: scale(1.3); opacity: 0; } }
-    .bot-dot {
-      position: absolute; top: -1px; left: 1px; width: 15px; height: 15px;
-      border-radius: 50%; border: 2.5px solid var(--surface); background: var(--ok);
-    }
-    .bot-dot[data-kind="bad"] { background: #d92d20; }
+    .is-on > .bot-face .bot-lamp { background: radial-gradient(circle at 36% 30%, #d9ffec 8%, #12b76a 62%); box-shadow: 0 0 0.1em rgba(18, 183, 106, 0.9); }
+    .is-on > .bot-face .bot-glass { box-shadow: 0 0 0 0.03em #2fe08f, 0 0 0.1em 0.02em rgba(47, 224, 143, 0.7); }
+    .is-bad > .bot-face .bot-lamp { background: radial-gradient(circle at 36% 30%, #ffe1dd 8%, #f04438 62%); box-shadow: 0 0 0.12em rgba(240, 68, 56, 0.95); }
+    .is-bad > .bot-face path { stroke: #ffb020; }
+    .is-bad > .bot-face path:last-child { fill: #ffd27a; stroke: #ffd27a; }
     body.st-open .bot-fab { visibility: hidden; }
     @media (max-height: 300px) { .bot-fab { display: none; } }
     body.bot-open { overflow: hidden; }
 
-    .bot-head .bot-face { font-size: 40px; }
-    .bot-head.is-on .bot-eyes i::after { animation-duration: 2.1s; }
+    .bot-head .bot-face { font-size: 44px; }
     .bot-body {
       flex: 1; min-height: 0; padding: 14px 12px 16px;
       overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
@@ -2583,7 +2595,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
 <body{% if in_app %} data-app="1"{% endif %}{% if control_on %} class="chat-on"{% endif %}>
   {% if owner_copy %}<button id="cost-reset" class="cost-reset" type="button" tabindex="-1" aria-hidden="true"></button>{% endif %}
   {% if control_on %}<button id="chat-open" class="chat-fab" type="button" aria-haspopup="dialog" aria-controls="chat-box" aria-label="الدردشة" title="الدردشة"><i class="i i-chats" aria-hidden="true"></i><span id="chat-badge" class="chat-badge" dir="ltr" aria-hidden="true" hidden></span></button>{% endif %}
-  <button id="bot-open" class="bot-fab" type="button" aria-haspopup="dialog" aria-controls="bot-box" aria-label="البوت" title="البوت"{% if not bot_on %} hidden{% endif %}><span class="bot-face" aria-hidden="true"><span class="bot-eyes"><i></i><i></i></span></span><span id="bot-dot" class="bot-dot" aria-hidden="true" hidden></span></button>
+  <button id="bot-open" class="bot-fab" type="button" aria-haspopup="dialog" aria-controls="bot-box" aria-label="البوت" title="البوت"{% if not bot_on %} hidden{% endif %}><span class="bot-face" aria-hidden="true"><span class="bot-lamp"></span><span class="bot-shell"></span><span class="bot-glass"><svg class="bot-eyes" viewBox="-36 -28 72 56"><path/><path/><path/></svg></span></span></button>
+  <svg class="bot-light" width="0" height="0" aria-hidden="true"><linearGradient id="bot-lit" gradientUnits="userSpaceOnUse" x1="0" y1="-12" x2="0" y2="13"><stop stop-color="#fff"/><stop offset="1" stop-color="#7debff"/></linearGradient></svg>
   <main class="page">
     <header class="mast">
       <div class="brand">
@@ -2845,7 +2858,6 @@ EMBEDDED_PAGE = r'''<!doctype html>
 <div id="bot-box" class="pc-backdrop" hidden>
   <div class="usage-sheet chat-sheet bot-sheet" role="dialog" aria-modal="true" aria-labelledby="bot-title" aria-describedby="bot-sub" tabindex="-1">
     <div id="bot-head" class="chat-head bot-head">
-      <span class="bot-face" aria-hidden="true"><span class="bot-eyes"><i></i><i></i></span></span>
       <div class="chat-titles">
         <b id="bot-title">البوت</b>
         <span id="bot-sub">يشارك تغريدتك في القروبات ويُكملها عنك</span>
@@ -7437,14 +7449,14 @@ EMBEDDED_PAGE = r'''<!doctype html>
   })();
 
   // ---------------------------------------------------------------- «البوت»
-  // A round button with two eyes. What the bot needs is asked for in a short talk: the tweet, any group that opens or some of
+  // A robot's head whose eyes look about. What the bot needs is asked for in a short talk: the tweet, any group that opens or some of
   // them, for how many periods, and what is done in the groups whose names do not say it (kept with the group, as when it is
   // chosen on the page). Then it works by itself, and its sheet shows what it does. It is apart from «تنفيذ»: a task started
   // from the page, and all that is chosen there, stays as it is.
   const botResume = (() => {
     const byId = (id) => document.getElementById(id);
     const fab = byId("bot-open"), box = byId("bot-box"), sheet = box.firstElementChild, head = byId("bot-head");
-    const body = byId("bot-body"), foot = byId("bot-foot"), sub = byId("bot-sub"), dot = byId("bot-dot");
+    const body = byId("bot-body"), foot = byId("bot-foot"), sub = byId("bot-sub");
     const mainPage = document.querySelector("main.page"), ABOUT = sub.textContent;
     const HOURS = [1, 2, 3, 4, 5, 6, 8, 12];
     const HOUR_WORDS = (n) => n === 1 ? "فترة واحدة (ساعة)" : n === 2 ? "فترتين (ساعتين)" : n + (n <= 10 ? " فترات (" + n + " ساعات)" : " فترة (" + n + " ساعة)");
@@ -7454,7 +7466,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
     // a new start is being prepared, though its last work is there to show; on: it is turned on for this user, else its button
     // is not there; due: turned off while it worked, so the button stays until what it ended with is seen)
     const b = {on: !fab.hidden, due: false, open: false, token: "", kept: null, job: null, step: "tweet", tweet: "", every: true, picked: [], off: [], but: false, back: [], hours: 2, asked: [],
-      fresh: false, busy: "", wrong: "", sure: false, timer: 0, turn: 0, drawn: {}};
+      fresh: false, busy: "", wrong: "", sure: false, timer: 0, turn: 0, drawn: {}, felt: -1, sad: ""};
+    head.prepend(fab.firstElementChild.cloneNode(true));
 
     // ---- small helpers
     const make = (tag, name, ...inside) => {
@@ -7466,7 +7479,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     const icon = (name) => { const node = make("i", "i i-" + name); node.setAttribute("aria-hidden", "true"); return node; };
     const button = (name, words, press) => { const node = make("button", name, words); node.type = "button"; node.addEventListener("click", press); return node; };
     const press = (node, on) => { node.setAttribute("aria-pressed", on ? "true" : "false"); return node; };
-    const face = () => { const node = make("span", "bot-face", make("span", "bot-eyes", make("i"), make("i"))); node.setAttribute("aria-hidden", "true"); return node; };
+    const face = () => head.firstElementChild.cloneNode(true);
     const clock = (at) => { const when = new Date(Number(at) || 0); return String(when.getHours()).padStart(2, "0") + ":" + String(when.getMinutes()).padStart(2, "0"); };
     const running = () => !!b.job && b.job.status === "running";
     const pinOk = () => /^\d{4,8}$/.test(pinField.value.trim());
@@ -7475,10 +7488,143 @@ EMBEDDED_PAGE = r'''<!doctype html>
     const most = () => (b.kept && b.kept.most) || 60;
     const seenTo = (at) => { try { if (at) localStorage.setItem("x_bot_seen", String(at)); return Number(localStorage.getItem("x_bot_seen") || 0); } catch (_) { return Number(at || 0); } };
 
+    // ---- its face
+    // Two lights on a dark glass. They look about by themselves, at the finger, and at what is being written (while a PIN is,
+    // they close), and how they look says what it does. While they rest nothing is drawn, so they cost the phone nothing.
+    const eyes = (() => {
+      // x, y: where they look; t: the head leans; o: how open they are; l, s: the upper lids, and how much lower these are at
+      // the nose; c: the lower ones; g: a smile (below 0: asleep); d: one of them is larger
+      const REST = {x: 0, y: 0, t: 0, o: 1, l: 0, s: 0, c: 0, g: 0, d: 0};
+      const LOOKS = {
+        calm: {}, watch: {l: 0.1, s: 0.16}, work: {y: 0.35, l: 0.2, s: 0.24, c: 0.12}, think: {y: -0.95, c: 0.16}, alert: {y: -0.1, l: 0.12, s: -0.45},
+        happy: {y: -0.1, g: 1}, sorry: {y: 0.4, t: -4, l: 0.16, s: -0.45}, wide: {y: -0.15, o: 1.14}, shy: {y: 0.35, o: 0}, asleep: {y: 0.4, t: 4, g: -1}
+      };
+      const any = (from, to) => from + Math.random() * (to - from), still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const now = {...REST, o: 0}, aim = {...REST}, e = {mood: "calm", rank: 0, turn: 0, timer: 0, frame: 0, last: 0, blink: -1000, more: 0, asleep: false, touched: performance.now()};
+      // (what it does by itself: where it looks next, and for how long)
+      const HABITS = {
+        calm: () => {
+          const n = Math.max(aim.x || aim.y ? 0 : 0.34, Math.random()), side = Math.random() < 0.5 ? -1 : 1;
+          return n < 0.34 ? [{}, any(1500, 3200)]                                                          // (at who looks at it)
+            : n < 0.5 ? [{x: 0.55 * side, y: -0.4, t: 6 * side, d: 0.12 * side}, any(1300, 2100)]          // (something catches its eye)
+            : n < 0.62 ? [{x: 0.85 * side, y: 0.1, l: 0.17, s: 0.2}, any(1000, 1700)]                      // (it eyes it from the side)
+            : [{x: any(-1, 1), y: any(-0.9, 0.6)}, any(800, 2000)];
+        },
+        watch: () => e.turn % 5 === 4 ? [{}, any(1400, 2400)] : [{x: (e.turn % 2 ? -1 : 1) * any(0.55, 1), y: any(-0.3, 0.2)}, any(1100, 2100)],
+        work: () => e.turn % 6 < 5 ? [{x: 0.8 - 0.4 * (e.turn % 6)}, 430] : [{y: -0.1, l: 0.08, s: 0.12, c: 0}, any(1800, 3200)],       // (it reads a line)
+        think: () => [{x: e.turn % 2 ? -0.6 : 0.6}, 800],
+        alert: () => [{}, 2600]
+      };
+      const away = () => document.hidden || (!b.open && (fab.hidden || document.body.classList.contains("st-open")));
+      const faces = () => b.open ? [...box.querySelectorAll(".bot-face")] : [fab.firstElementChild];
+
+      function outline(side, p) {
+        const size = 1 + side * (p.x * 0.1 + p.d), a = 6.1 * size * (1 + 0.24 * Math.abs(p.g)), h = 10.4 * size, left = side * 14 + p.x * 9.5, top = p.y * 6.5 + 0.5;
+        const up = [], down = [], smile = Math.abs(p.g);
+        for (let i = 0; i <= 10; i += 1) {
+          const u = Math.sin((i / 5 - 1) * Math.PI / 2), round = Math.cbrt(1 - Math.abs(u) ** 3), curve = u * u;
+          let high = Math.max(-round, 2 * p.l - 1 - side * u * p.s * 0.55) * p.o, low = Math.min(round, 1 - 2 * p.c) * p.o;
+          if (high > low) high = low = (high + low) / 2;
+          high += smile * ((p.g > 0 ? 0.78 * curve - 0.5 : 0.34 - 0.5 * curve) - high);
+          low += smile * ((p.g > 0 ? 0.62 * curve - 0.06 : 0.34 - 0.5 * curve) - low);
+          up.push((left + a * u).toFixed(1) + " " + (top + h * high).toFixed(1));
+          down.unshift((left + a * u).toFixed(1) + " " + (top + h * low).toFixed(1));
+        }
+        return "M" + up.concat(down).join("L") + "Z";
+      }
+      function draw(open) {
+        const p = {...now, o: now.o * open}, lines = outline(-1, p) + outline(1, p);
+        for (const node of faces()) {
+          for (const key of ["x", "y", "t"]) node.style.setProperty("--" + key, now[key].toFixed(3));
+          for (const line of node.querySelectorAll("path")) line.setAttribute("d", lines);
+        }
+      }
+      function step(time) {
+        const gone = Math.max(0, Math.min(60, time - e.last)), since = time - e.blink;
+        let moving = since < 170;
+        e.last = time;
+        for (const key of Object.keys(REST)) {
+          const far = aim[key] - now[key];
+          if (Math.abs(far) < (key === "t" ? 0.06 : 0.008)) now[key] = aim[key];
+          else { now[key] += far * (1 - Math.exp(-gone / (key === "t" ? 110 : key === "x" || key === "y" ? 44 : 62))); moving = true; }
+        }
+        if (!moving && e.more) { e.more -= 1; e.blink = time + 60; moving = true; }
+        draw(since < 0 || since > 170 ? 1 : since < 55 ? 1 - since / 55 : since < 85 ? 0 : (since - 85) / 85);
+        e.frame = moving ? requestAnimationFrame(step) : 0;
+      }
+      function start() {
+        if (e.frame) return;
+        e.last = performance.now();
+        e.frame = requestAnimationFrame(step);
+      }
+      function look(name, pose) {
+        Object.assign(aim, REST, LOOKS[name], pose);
+        if (still) { Object.assign(now, aim); draw(1); } else start();
+      }
+      function blink(more) {
+        if (still || performance.now() - e.blink < 400) return;
+        e.blink = performance.now();
+        e.more = more || 0;
+        start();
+      }
+      function live() {
+        clearTimeout(e.timer);
+        e.timer = e.rank = 0;
+        if (away()) {                                       // (the analytics page is over it: it only waits for that to close)
+          if (!document.hidden && !fab.hidden) e.timer = setTimeout(live, 1500);
+          return;
+        }
+        e.asleep = !still && e.mood === "calm" && !b.open && performance.now() - e.touched > 90000;
+        if (e.asleep) { look("asleep"); return; }           // (nobody has touched the page for long)
+        if (still) { look(e.mood); return; }
+        const [pose, hold] = HABITS[e.mood]();
+        look(e.mood, pose);
+        if (Math.random() < 0.3) blink(Math.random() < 0.25 ? 1 : 0);
+        const lamp = faces()[0].firstElementChild, signal = e.mood === "work" ? 6 : e.mood === "watch" ? 3 : 0;
+        if (signal && e.turn % signal === 2 && lamp.animate) lamp.animate([{boxShadow: "0 0 0 0 rgba(18, 183, 106, 0.6)"}, {boxShadow: "0 0 0 0.2em rgba(18, 183, 106, 0)"}], {duration: 900, easing: "ease-out"});
+        e.turn += 1;
+        e.timer = setTimeout(live, hold);
+      }
+      function feel(name, seconds, rank, pose) {            // (for a while; what matters more is not broken off by what matters less)
+        if (rank < e.rank || away()) return;
+        clearTimeout(e.timer);
+        e.rank = rank;
+        e.asleep = false;
+        look(name, pose);
+        e.timer = setTimeout(live, seconds * 1000);
+      }
+      function toward(x, y) {
+        const seat = faces()[0].getBoundingClientRect(), right = x - seat.left - seat.width / 2, below = y - seat.top - seat.height * 0.55, far = Math.max(110, Math.hypot(right, below));
+        if (e.asleep) blink(1);
+        e.touched = performance.now();
+        if (!still && e.rank < 2 && seat.width) feel(e.mood === "alert" ? "alert" : "calm", 1.5, 1, {x: right / far, y: below / far});
+      }
+      const secret = (field) => field === pinField || field.type === "password" || (b.step === "pin" && field.className === "bot-field");
+      const written = (event) => {
+        const field = event.target;
+        if (!field.matches || !field.matches("textarea, input:not([type=checkbox]):not([type=radio]):not([type=file])")) return;
+        const spot = field.getBoundingClientRect();
+        if (secret(field)) feel("shy", 4, 2); else toward(spot.left + spot.width / 2, spot.top + spot.height / 2);
+      };
+      for (const name of ["pointerdown", "pointermove"]) window.addEventListener(name, (event) => toward(event.clientX, event.clientY), {passive: true, capture: true});
+      for (const name of ["focusin", "input"]) document.addEventListener(name, written);
+      document.addEventListener("focusout", (event) => { if (secret(event.target) && e.rank === 2) live(); });
+      document.addEventListener("visibilitychange", () => {  // (it opens its eyes as the app is opened)
+        if (!document.hidden) { e.touched = performance.now(); now.o = 0; }
+        live();
+      });
+      feel("calm", 1.6, 0);                                 // (they open, at who looks at it)
+      return {
+        feel,
+        draw: () => draw(1),
+        mood: (name) => { if (name !== e.mood || !(e.timer || e.asleep)) { e.mood = name; if (!e.rank) live(); } }
+      };
+    })();
+
     // ---- what the program knows of it
     async function load() {
       const token = tokenField.value.trim();
-      if (token !== b.token) Object.assign(b, {token, kept: null, job: null, step: "tweet", fresh: false, busy: "", wrong: "", sure: false, but: false, back: []});
+      if (token !== b.token) Object.assign(b, {token, kept: null, job: null, step: "tweet", fresh: false, busy: "", wrong: "", sure: false, but: false, back: [], felt: -1});
       if (!token) { paint(); return; }
       const response = await fetchWithTimeout(apiRoot + "/state", {headers: {"X-Account-Token": token}, cache: "no-store"});
       const data = await response.json();
@@ -7538,13 +7684,14 @@ EMBEDDED_PAGE = r'''<!doctype html>
     function go(step) {
       b.step = step;
       b.wrong = "";
+      if (step === "ready") eyes.feel("happy", 1.8, 3);
       if (step === "acts") b.asked = reach().filter((row) => !known(row.id).length).map((row) => row.id);
       if (step === "where" && !groupRows.length && b.busy !== "groups") { loadGroups(); return; }
       paint();
     }
     function next() {
       const field = body.querySelector(".bot-field");
-      b.wrong = "";
+      b.wrong = b.sad = "";
       if (b.step === "tweet") {
         const found = pastedTweets(field.value);
         if (!found.length) b.wrong = field.value.trim() ? "هذا ليس رابط تغريدة. انسخ الرابط من X ثم الصقه هنا." : "الصق رابط التغريدة أولًا.";
@@ -7844,8 +7991,13 @@ EMBEDDED_PAGE = r'''<!doctype html>
       fab.hidden = !b.on && !b.due && !b.open;
       fab.classList.toggle("is-on", on);
       head.classList.toggle("is-on", on);
-      dot.hidden = !on && !bad;
-      dot.dataset.kind = bad ? "bad" : "ok";
+      fab.classList.toggle("is-bad", bad);
+      const news = b.felt < 0 ? [] : feed.filter((row) => row.at > b.felt).map((row) => row.k), acting = b.job && Array.isArray(b.job.groups) && b.job.groups.some((row) => row.state === "open" || row.state === "on");
+      if (b.job) b.felt = Math.max(b.felt, last);
+      if (news.some((kind) => kind === "bad" || kind === "miss") || (b.wrong && b.wrong !== b.sad)) eyes.feel("sorry", 2.4, 3);
+      else if (news.some((kind) => kind === "share" || kind === "done" || kind === "told")) eyes.feel("happy", 2.6, 3);
+      b.sad = b.wrong;
+      eyes.mood(bad ? "alert" : b.busy === "groups" || b.busy === "start" ? "think" : !on ? "calm" : acting ? "work" : "watch");
       fab.setAttribute("aria-label", "البوت" + (on ? "، يعمل الآن" : "") + (bad ? "، لديه تنبيه" : ""));
       sub.textContent = on ? "يعمل" + (bot.until ? " · حتى الساعة " + clock(bot.until) : "") : ABOUT;
       if (!b.open) return;
@@ -7862,6 +8014,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
       fab.inert = true;
       if (push) { try { history.pushState({ggBot: 1}, ""); } catch (_) {} }
       body.replaceChildren();
+      eyes.draw();
+      eyes.feel("happy", 1.4, 3);
       paint();
       setTimeout(() => { if (b.open && !body.contains(document.activeElement)) try { sheet.focus({preventScroll: true}); } catch (_) {} }, 60);
       tick();
@@ -7873,6 +8027,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       document.body.classList.remove("bot-open");
       if (mainPage) mainPage.inert = false;
       fab.inert = false;
+      eyes.draw();
       paint();
       try { fab.focus({preventScroll: true}); } catch (_) {}
     }
@@ -7891,7 +8046,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     // It can be dragged from over what it covers, and stays where it is left.
     const drag = {id: -1, moved: false, x: 0, y: 0, left: 0, top: 0};
     function place(left, top) {
-      const size = fab.offsetWidth || 58, x = Math.max(8, Math.min(innerWidth - size - 8, left)), y = Math.max(52, Math.min(innerHeight - size - 12, top));
+      const size = fab.offsetWidth || 64, x = Math.max(8, Math.min(innerWidth - size - 8, left)), y = Math.max(52, Math.min(innerHeight - size - 12, top));
       fab.classList.add("is-moved");
       fab.style.left = x + "px";
       fab.style.top = y + "px";
@@ -7913,6 +8068,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       if (!drag.moved && Math.hypot(x, y) < 9) return;
       drag.moved = true;
       fab.classList.add("is-dragged");
+      eyes.feel("wide", 0.6, 2);
       at = place(drag.left + x, drag.top + y);
     });
     const drop = (event) => {

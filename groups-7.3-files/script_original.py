@@ -31,6 +31,7 @@ import sys
 import traceback
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from collections import defaultdict, deque
@@ -2416,7 +2417,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
         <section class="block">
           <div class="block-head">
             <h2><span class="sec" aria-hidden="true"><i class="i i-hash"></i></span>القروب</h2>
-            <p>يُفتح صندوق الدردشة، وتُعرض القروبات فقط. اختر واحدًا ثم العدد.</p>
+            <p>النقرة الأولى تجلب القروبات مباشرة، والتي بعدها تفتح الدردشة، وهكذا.</p>
           </div>
           <div class="token-row groups-row">
             <button id="groups-button" class="btn btn-ghost ic i-hash" type="button">عرض القروبات</button>
@@ -2827,6 +2828,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
   function paintStopClear() { stopClear.disabled = !stopField.value; }
   const pinField = document.getElementById("chat-pin");
   const groupsButton = document.getElementById("groups-button");
+  const groupsTurn = {};                   // («عرض القروبات», in turns for each account: asked of X directly, then shown from the opened chat)
   const waitGroups = document.getElementById("wait-groups");
   const waitGroupsSec = document.getElementById("wait-groups-sec");
   function rememberWaits() {
@@ -3265,7 +3267,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       const phase = data.phase || "collect";
       card.dataset.status = data.status === "running" ? "running"
         : (data.status === "interrupted" ? "interrupted" : (data.success ? "done" : "failed"));
-      const titles = {queue: "في الانتظار", login: "فتح القروب", prepare: "تجهيز", collect: "جمع", act: "تنفيذ"};
+      const titles = {queue: "في الانتظار", login: "التحقق", prepare: "تجهيز", collect: "جمع", act: "تنفيذ"};
       card.querySelector(".task-phase").textContent = data.status === "running" ? (titles[phase] || "جارٍ العمل")
         : ({done: "اكتملت", failed: "لم تكتمل", interrupted: "توقفت"})[card.dataset.status];
       card.querySelector(".task-msg").textContent = data.message || "";
@@ -4211,7 +4213,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     progressPanel.scrollIntoView({block: "nearest", behavior: reduceMotion ? "auto" : "smooth"});
     const phase = data.phase || "collect";
-    const titles = {login: "فتح القروب", prepare: "تجهيز المهمة", collect: "جمع تغريدات القروب", act: "تنفيذ الإجراءات"};
+    const titles = {login: "التحقق من الجلسة", prepare: "تجهيز المهمة", collect: "جمع تغريدات القروب", act: "تنفيذ الإجراءات"};
     progressTitle.textContent = titles[phase] || "جارٍ العمل";
     progressMessage.textContent = data.message || "";
     const current = phase === "act" ? (data.done || 0) : (data.collected || 0);
@@ -4900,17 +4902,34 @@ EMBEDDED_PAGE = r'''<!doctype html>
     groupsButton.disabled = true;
     const settle = !!waitGroups.checked;
     const settleSeconds = secondsFrom(waitGroupsSec, 1, 120, 30);
-    showNotice(settle ? "جارٍ فتح الدردشة ثم الانتظار " + settleSeconds + " ث قبل التقاط القروبات…" : "جارٍ فتح الدردشة وعرض القروبات…", true);
+    const direct = !groupsTurn[authToken];
+    groupsTurn[authToken] = direct;
+    showNotice(direct ? "جارٍ جلب القروبات مباشرة…"
+      : settle ? "جارٍ فتح الدردشة، ثم الانتظار حتى " + settleSeconds + " ث لتظهر القروبات كلها…" : "جارٍ فتح الدردشة وعرض القروبات…", true);
     try {
-      const data = await postJson("/groups", {auth_token: authToken, chat_pin: pin, wait: settle, wait_seconds: settleSeconds}, (settleSeconds + 240) * 1000);
+      const data = await postJson("/groups", {auth_token: authToken, chat_pin: pin, wait: settle, wait_seconds: settleSeconds,
+        mode: direct ? "direct" : "chat"}, (settleSeconds + 240) * 1000);
       if (!data.success) {
         showNotice(data.message || "تعذّر عرض القروبات.", false);
         return;
       }
+      // (a group shown by another name now keeps its chosen tweet, and stays chosen)
+      const nameNow = (name) => (data.renamed && data.renamed[name]) || name;
+      const stopsNow = (stops) => Object.fromEntries(Object.entries(stops || {}).sort(([a], [b]) => (nameNow(a) !== a) - (nameNow(b) !== b)).map(([name, link]) => [nameNow(name), link]));
+      if (tokenField.value.trim() !== authToken) {      // (another account's panel is shown by now: kept for this one's)
+        const state = accountState[authToken];
+        if (state) {
+          Object.assign(state, {groups: data.groups || [], group: nameNow(state.group || ""), stops: stopsNow(stopsFrom(state))});
+          saveAccountStates();
+        }
+        return;
+      }
       groupNames = data.groups || [];
+      groupStops = stopsNow(groupStops);
+      selectedGroup = nameNow(selectedGroup);
       if (selectedGroup && !groupNames.includes(selectedGroup)) selectedGroup = "";
       renderGroups();
-      showNotice(groupNames.length ? "ظهر " + groupNames.length + " قروب. اختر واحدًا ثم اضغط تنفيذ." : "لم يظهر أي قروب.", groupNames.length > 0);
+      showNotice(groupNames.length ? data.message : "لم يظهر أي قروب.", groupNames.length > 0);
     } catch (_) {
       showNotice("تعذّر الاتصال أثناء جلب القروبات.", false);
     } finally {
@@ -7058,8 +7077,8 @@ READ_GROUPS_JS = r"""
   };
   const rows = queryAll('[data-testid^="dm-conversation-item-"], [data-testid^="dm-message-request-item-"]');
   const nameOf = (row) => {
-    const titled = [...row.querySelectorAll(".line-clamp-1")].map((el) => clean(el.textContent || "")).find((text) => text.length >= 2 && text.length <= 80 && !timeLike.test(text) && !chrome.test(text));
-    if (titled) return titled;
+    const titled = [...row.querySelectorAll(".line-clamp-1")].map((el) => clean(el.textContent || "")).find((text) => text.length >= 2 && !timeLike.test(text) && !chrome.test(text));
+    if (titled) return clean([...titled].slice(0, 80).join(""));
     const leaves = [...row.querySelectorAll("span, div")].filter((el) => {
       if (el.querySelector("span, div")) return false;
       const text = clean(el.textContent || "");
@@ -7125,8 +7144,8 @@ READ_GROUPS_JS = r"""
     const isGroup = /dm-conversation-item-g\d/.test(id) || /جماعية|group chat/i.test(desc);
     if (!isGroup) continue;
     const name = nameOf(row);
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
+    if (!name || seen.has(id || name)) continue;      // (two groups of one name are two)
+    seen.add(id || name);
     groups.push(name);
     ids.push(id);
     const link = row.querySelector('a[href*="/i/chat/"], a[href*="/messages/"]');
@@ -7141,7 +7160,7 @@ READ_GROUPS_JS = r"""
 """
 
 SCROLL_INBOX_JS = r"""
-() => {
+(where) => {
   const roots = [];
   const walk = (root) => {
     if (!root || roots.includes(root)) return;
@@ -7164,6 +7183,7 @@ SCROLL_INBOX_JS = r"""
     const style = getComputedStyle(node);
     if (/(auto|scroll|overlay)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 40) {
       const before = node.scrollTop;
+      if (where === "top") { node.scrollTop = 0; return before > 0; }
       node.scrollTop = before + Math.max(220, node.clientHeight * 0.75);
       return node.scrollTop > before;
     }
@@ -12066,6 +12086,7 @@ def _run_on_account_browser(auth_token: str, work):
     same_browser = signed_by_hand
     try:
         state = {"context": None, "playwright": None, "page": None}
+        working_pages[profile_key(auth_token)] = state      # (a question may be put in its page meanwhile: working_page)
 
         def keep(page) -> None:
             with _task_browsers_lock:
@@ -12136,6 +12157,7 @@ def _run_on_account_browser(auth_token: str, work):
             return work(page)
         finally:
             browser_restart.fn = None
+            working_pages.pop(profile_key(auth_token), None)
             still_open = _kept_browser(slot_name) if same_browser else None
             if still_open:
                 with _task_browsers_lock:
@@ -12887,17 +12909,25 @@ def chat_inbox_open(page) -> bool:
         return False
 
 
-def open_chat(page, pin: str) -> str | None:
-    if chat_inbox_open(page):
+def open_chat(page, pin: str, door=None) -> str | None:
+    """Open X's chat, its PIN typed when X asks for it: None once its conversations show, else why they do not. door: the
+    page is watched as it opens (ChatDoor), so it is loaded anew even when the chat shows already."""
+    if door is None and chat_inbox_open(page):
         return None
-    goto_x(page, CHAT_URLS[0])
+    (door.open if door is not None else lambda url: goto_x(page, url))(CHAT_URLS[0])
     typed = False
-    deadline = time.monotonic() + 55
+    deadline = time.monotonic() + (90 if door is not None else 55)
     while time.monotonic() < deadline:
         accept_cookies(page)
         if page.locator('[data-testid^="dm-conversation-item-"]').count():
             return None
-        if not typed and "pin" in (page.url or ""):
+        if door is not None:
+            error = door.tend()
+            if error:
+                return error
+            if x_interface(page) == "new" and door.taken_in():
+                return None                         # (X's newer interface has not those marks: its chat has used its key)
+        elif not typed and "pin" in (page.url or ""):
             if pin_fields(page):
                 type_pin_once(page, pin)
                 typed = True
@@ -13076,12 +13106,17 @@ def wait_for_more_conversations(page, before: int, settle_ms: int = GROUPS_SETTL
         page.wait_for_timeout(300)
 
 
-def collect_groups(page) -> list[str]:
-    """The names of the groups in the inbox, scrolled through to its end: every pass reads what shows, scrolls,
+def collect_groups(page, listed=None) -> list[dict]:
+    """The groups in the inbox ({"id", "name"}), scrolled through to its end: every pass reads what shows, scrolls,
     and waits for more to come (wait_for_more_conversations); the inbox is scrolled at least
-    GROUPS_SCROLL_PASSES_MIN times, and the reading stops after three scrolls that brought nothing new."""
-    found: list[str] = []
-    seen: set[str] = set()
+    GROUPS_SCROLL_PASSES_MIN times, and the reading stops after three scrolls that brought nothing new, or as soon as
+    every group X's own list has (listed: GroupsAsk) was read."""
+    found: dict[str, dict] = {}
+    try:
+        if page.evaluate(SCROLL_INBOX_JS, "top"):   # (left scrolled by the time before: only what is in view is in the page)
+            page.wait_for_timeout(700)
+    except Exception:
+        pass
     idle = 0
     passes = 0
     for _ in range(GROUPS_SCROLL_PASSES_MAX):
@@ -13095,15 +13130,14 @@ def collect_groups(page) -> list[str]:
         paths = payload.get("paths") or []
         for index, name in enumerate(payload.get("groups") or []):
             clean = re.sub(r"\s+", " ", str(name)).strip()
-            if not clean or clean in seen:
+            group = str((ids[index] if index < len(ids) else "") or (paths[index] if index < len(paths) else "") or "")
+            if not clean or (group or clean) in found:
                 continue
-            seen.add(clean)
-            found.append(clean)
-            if index < len(ids) and ids[index]:
-                remember_group_id(clean, str(ids[index]))
-            if index < len(paths) and paths[index]:
-                remember_group_path(clean, str(paths[index]))
+            found[group or clean] = {"id": group, "name": clean}
             added += 1
+        if listed is not None and listed.all_among({group_digits(row["id"]) for row in found.values()}):
+            trace_click(f"القروبات: ظهرت كلها في الدردشة ({len(found)}) بعد {passes - 1} تمرير")
+            break
         before = inbox_item_count(page)
         try:
             page.evaluate(SCROLL_INBOX_JS)
@@ -13125,7 +13159,7 @@ def collect_groups(page) -> list[str]:
         idle += 1
         if passes >= GROUPS_SCROLL_PASSES_MIN and ((found and idle >= 3) or idle >= 8):
             break
-    return found
+    return list(found.values())
 
 
 # A group's conversation view, once its page has loaded.
@@ -16084,28 +16118,1488 @@ def visit_and_apply(page, items: list[dict], task_actions: list[str], on_progres
     return results
 
 
-def fetch_group_names(auth_token: str, pin: str, settle: bool = False, settle_seconds: int = 10) -> tuple[list[str], str | None]:
+# A group's tweets, and the account's groups, asked of X directly: the chat is not opened, and no group is opened or
+# scrolled. The questions are the ones X's own chat page puts, put from inside X's page as it stands, with its session
+# (CHAT_TOOLS_JS). X's chat is closed from end to end: a group's messages open with the group's key, which X sends to each
+# member closed with the account's own chat key. That key is what the chat is opened for, once: X's page has it with the
+# account's PIN, and as it uses it (CHAT_WATCH_JS) the browser keeps a copy, locked, in the account's own profile. It
+# never comes out of the browser: not to this program, nor a file, nor the log. When X gives the account another key, the
+# one kept no longer opens the group's newest key, and the chat is opened once more for the new one.
+CHAT_HOSTS = ("https://x.com/i/api/graphql", "https://api.x.com/graphql")
+X_WEB_KEY = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
+# What is asked: the ids X's page has asked it by, the words that go with it, and those filled in for each question. X
+# changes them: the chat's page says where it puts them now (learned_chat), and that is asked first.
+CHAT_QUESTIONS = {
+    "GetConversationPageQuery": (("GX9ZijkxG8AqRMQVD7hMnQ", "IVlXls9JTnbgQ1gxsGAfJA"), {},
+                                 {"conversation_id", "min_local_sequence_id", "min_conversation_key_version", "query_settings"}),
+    "GetInitialXChatPageQuery": (("D7ZowfkYBbK2VtQr5NQXHQ", "Gl7r1aY59L7jLBjVC98lqg", "CXJ0arxEfWa5ey3fpUd0zQ"),
+                                 {"message_pull_version": 1761251295}, {"max_local_sequence_id", "query_settings"}),
+    "GetInboxPageRequestQuery": (("Hv18nE2Cg6YZJNcRVLGT-g",), {}, {"continue_cursor", "query_settings"}),
+}
+X_CHAT_PATH = DATA_DIR / "x_chat.json"
+x_chat_lock = threading.Lock()
+CHAT_MESSAGES_MAX = 5000            # how far back in a group the chosen tweet is looked for
+CHAT_KEY_SECONDS = 180              # the chat opened for its key: so long is one waited for that opens the group
+CHAT_LIMIT_SECONDS = 16 * 60        # X's own pause on its questions is waited out, up to this long
+CHAT_SAYS = {
+    "key": "لم يظهر مفتاح الدردشة لهذا الحساب. تأكد أن الدردشة تفتح برمزها في متصفح الحساب، ثم أعد المحاولة.",
+    "sealed": "رسائل هذا القروب لم تُفتح لهذا الحساب بعد. افتح القروب مرة واحدة في دردشة X بهذا الحساب، ثم أعد المحاولة.",
+    "routes": "تغيّرت طريقة X في طلب الرسائل ولم تُعرف الجديدة. أعد المحاولة بعد قليل.",
+    "refused": "لم يسمح X بقراءة رسائل هذا القروب لهذا الحساب. تأكد أنه ما زال عضوًا فيه.",
+    "out": "لم يقبل X جلسة هذا الحساب لقراءة الرسائل. أعد المحاولة، وإن تكرر فسجّل الدخول من جديد.",
+    "net": "لم يصل رد X على طلب رسائل القروب. أعد المحاولة بعد قليل.",
+    "limited": "أوقف X طلبات الرسائل لهذا الحساب مؤقتًا. أعد المحاولة بعد ربع ساعة.",
+    "error": "تعذّرت قراءة رسائل القروب. أعد المحاولة.",
+}
+
+# In the chat's page, before any script of its own: the keys X's page uses are seen as it uses them (its calls go on as
+# they were). What it hands over as bytes is taken in again locked; nothing here gives a key back out.
+CHAT_WATCH_JS = r"""
+(() => {
+  if (!/(^|\.)x\.com$/.test(location.hostname) || !/^\/(?:i\/chat|messages)(?:\/|$)/.test(location.pathname)) return;
+  try { performance.setResourceTimingBufferSize(1500); } catch (error) {}
+  const subtle = window.crypto && crypto.subtle;
+  if (!subtle || window.__ggSeenKeys) return;
+  const own = SubtleCrypto.prototype;
+  const seen = window.__ggSeenKeys = {rows: [], hear: null, stop() { for (const name of NAMES) delete subtle[name]; delete window.__ggSeenKeys; }};
+  const NAMES = ["importKey", "unwrapKey", "deriveBits", "deriveKey"];
+  const ecdh = (kind) => String((kind && kind.name) || kind || "").toUpperCase() === "ECDH";
+  const add = (key, how) => {
+    if (!key || key.type !== "private" || !ecdh(key.algorithm) || seen.rows.length >= 400 || seen.rows.some((row) => row.key === key)) return;
+    seen.rows.push({key, how});
+    if (seen.hear) seen.hear();
+  };
+  seen.add = add;
+  const later = (made, how) => { Promise.resolve(made).then((key) => add(key, how), () => {}); return made; };
+  subtle.importKey = function (format, data, kind, ...rest) {
+    if (ecdh(kind) && (format === "pkcs8" || (format === "jwk" && data && data.d))) {
+      try {
+        const words = format === "jwk" ? {kty: "EC", crv: data.crv, x: data.x, y: data.y, d: data.d} : data;
+        later(own.importKey.call(subtle, format, words, {name: "ECDH", namedCurve: "P-256"}, false, ["deriveBits"]), format);
+      } catch (error) {}
+    }
+    return later(own.importKey.call(this, format, data, kind, ...rest), "importKey");
+  };
+  subtle.unwrapKey = function (...given) { return later(own.unwrapKey.apply(this, given), "unwrapKey"); };
+  subtle.deriveBits = function (kind, key, ...rest) { add(key, "deriveBits"); return own.deriveBits.call(this, kind, key, ...rest); };
+  subtle.deriveKey = function (kind, key, ...rest) { add(key, "deriveKey"); return own.deriveKey.call(this, kind, key, ...rest); };
+})()
+"""
+
+# In any page of X: the questions, and the opening of what comes. window.__ggChat: begin a piece of work, ask for its news.
+CHAT_TOOLS_JS = r"""
+() => {
+  if (window.__ggChat) return "there";
+  const NEWEST = "9223372036854775807";                    // (X's word for «from the newest message», and for «no group keys held»)
+  const P256 = {name: "ECDH", namedCurve: "P-256"};
+  const own = SubtleCrypto.prototype;                      // (the browser's own, whatever is put over them on the page)
+  const subtle = (name, ...given) => own[name].apply(crypto.subtle, given);
+  const utf8 = new TextDecoder();
+  const ascii = new TextEncoder();
+  const text = (part) => ArrayBuffer.isView(part) ? utf8.decode(part).replace(/\0/g, "").trim() : part === undefined || part === null ? "" : String(part);
+  const number = (part) => { const words = text(part); return /^[+-]?\d+$/.test(words) ? String(BigInt(words)) : words; };
+  const bytes = (words) => Uint8Array.from(atob(words.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  const later = (a, b) => { try { const x = BigInt(a), y = BigInt(b); return x === y ? 0 : x > y ? -1 : 1; } catch (error) { return a === b ? 0 : a > b ? -1 : 1; } };
+  const cookie = (name) => {
+    const found = document.cookie.match(new RegExp("(?:^|;\\s*)" + name + "=([^;]*)"));
+    try { return found ? decodeURIComponent(found[1]).replace(/^"|"$/g, "") : ""; } catch (error) { return ""; }
+  };
+  let owner = "";                                          // (whose browser this is, as the app read it: when the page's own cookies do not say)
+  const me = () => (cookie("twid").match(/(\d{5,})/) || [])[1] || owner;
+  const slot = () => me() || "me";
+
+  // XSalsa20-Poly1305, which browsers do not have of their own.
+  const rot = (x, n) => (x << n) | (x >>> (32 - n));
+  const word = (b, i) => b[i] | b[i + 1] << 8 | b[i + 2] << 16 | b[i + 3] << 24;
+  const rounds = (x) => {
+    for (let i = 0; i < 10; i += 1) {
+      x[4] ^= rot(x[0] + x[12] | 0, 7); x[8] ^= rot(x[4] + x[0] | 0, 9); x[12] ^= rot(x[8] + x[4] | 0, 13); x[0] ^= rot(x[12] + x[8] | 0, 18);
+      x[9] ^= rot(x[5] + x[1] | 0, 7); x[13] ^= rot(x[9] + x[5] | 0, 9); x[1] ^= rot(x[13] + x[9] | 0, 13); x[5] ^= rot(x[1] + x[13] | 0, 18);
+      x[14] ^= rot(x[10] + x[6] | 0, 7); x[2] ^= rot(x[14] + x[10] | 0, 9); x[6] ^= rot(x[2] + x[14] | 0, 13); x[10] ^= rot(x[6] + x[2] | 0, 18);
+      x[3] ^= rot(x[15] + x[11] | 0, 7); x[7] ^= rot(x[3] + x[15] | 0, 9); x[11] ^= rot(x[7] + x[3] | 0, 13); x[15] ^= rot(x[11] + x[7] | 0, 18);
+      x[1] ^= rot(x[0] + x[3] | 0, 7); x[2] ^= rot(x[1] + x[0] | 0, 9); x[3] ^= rot(x[2] + x[1] | 0, 13); x[0] ^= rot(x[3] + x[2] | 0, 18);
+      x[6] ^= rot(x[5] + x[4] | 0, 7); x[7] ^= rot(x[6] + x[5] | 0, 9); x[4] ^= rot(x[7] + x[6] | 0, 13); x[5] ^= rot(x[4] + x[7] | 0, 18);
+      x[11] ^= rot(x[10] + x[9] | 0, 7); x[8] ^= rot(x[11] + x[10] | 0, 9); x[9] ^= rot(x[8] + x[11] | 0, 13); x[10] ^= rot(x[9] + x[8] | 0, 18);
+      x[12] ^= rot(x[15] + x[14] | 0, 7); x[13] ^= rot(x[12] + x[15] | 0, 9); x[14] ^= rot(x[13] + x[12] | 0, 13); x[15] ^= rot(x[14] + x[13] | 0, 18);
+    }
+  };
+  const layout = (k, a, b, c, d) => new Int32Array([0x61707865, word(k, 0), word(k, 4), word(k, 8), word(k, 12), 0x3320646e, a, b, c, d,
+    0x79622d32, word(k, 16), word(k, 20), word(k, 24), word(k, 28), 0x6b206574]);
+  const pad = (key, nonce, length) => {
+    const first = layout(key, word(nonce, 0), word(nonce, 4), word(nonce, 8), word(nonce, 12));
+    rounds(first);
+    const inner = new Uint8Array(32);
+    const put = new DataView(inner.buffer);
+    [0, 5, 10, 15, 6, 7, 8, 9].forEach((at, i) => put.setInt32(i * 4, first[at], true));
+    const out = new Uint8Array(Math.ceil(length / 64) * 64);
+    const view = new DataView(out.buffer);
+    for (let block = 0; block * 64 < length; block += 1) {
+      const from = layout(inner, word(nonce, 16), word(nonce, 20), block, 0);
+      const x = from.slice();
+      rounds(x);
+      for (let i = 0; i < 16; i += 1) view.setInt32(block * 64 + i * 4, x[i] + from[i] | 0, true);
+    }
+    return out;
+  };
+  const little = (b) => { let n = 0n; for (let i = b.length - 1; i >= 0; i -= 1) n = n << 8n | BigInt(b[i]); return n; };
+  const tagOf = (key, body) => {
+    const P = (1n << 130n) - 5n;
+    const r = little(key.subarray(0, 16)) & 0x0ffffffc0ffffffc0ffffffc0fffffffn;
+    let h = 0n;
+    for (let i = 0; i < body.length; i += 16) {
+      const part = body.subarray(i, i + 16);
+      h = (h + little(part) + (1n << BigInt(part.length * 8))) * r % P;
+    }
+    return (h + little(key.subarray(16, 32))) & ((1n << 128n) - 1n);
+  };
+  const openBox = (key, box) => {                          // (its nonce, 24 bytes; its tag, 16; then what is said) null: not this key
+    if (box.length < 41) return null;
+    const body = box.subarray(40);
+    const mask = pad(key, box.subarray(0, 24), 32 + body.length);
+    if (tagOf(mask.subarray(0, 32), body) !== little(box.subarray(24, 40))) return null;
+    const out = new Uint8Array(body.length);
+    for (let i = 0; i < body.length; i += 1) out[i] = body[i] ^ mask[32 + i];
+    return out;
+  };
+
+  // Thrift's plain form, as X's chat packs what it says: {field's number: value}.
+  const read = (from) => {
+    const view = new DataView(from.buffer, from.byteOffset, from.byteLength);
+    let at = 0;
+    const many = (make) => { const n = view.getInt32(at); at += 4; if (n < 0 || n > from.length) throw new Error("length"); return Array.from({length: n}, make); };
+    const value = (kind) => {
+      if (kind === 2 || kind === 3) return view.getInt8(at++);
+      if (kind === 6) { at += 2; return view.getInt16(at - 2); }
+      if (kind === 8) { at += 4; return view.getInt32(at - 4); }
+      if (kind === 10 || kind === 4) { at += 8; return view.getBigInt64(at - 8); }
+      if (kind === 11) { const n = view.getInt32(at); at += 4 + n; if (n < 0 || at > from.length) throw new Error("length"); return from.subarray(at - n, at); }
+      if (kind === 12) { const out = {}; for (let one; (one = view.getInt8(at++)) !== 0;) { const id = view.getInt16(at); at += 2; out[id] = value(one); } return out; }
+      if (kind === 14 || kind === 15) { const one = view.getInt8(at++); return many(() => value(one)); }
+      if (kind === 13) { const one = view.getInt8(at++), two = view.getInt8(at++); return many(() => [value(one), value(two)]); }
+      throw new Error("kind " + kind);
+    };
+    return value(12);
+  };
+
+  // The account's chat key. The browser itself keeps it, in the account's own profile, by the account's id: locked, so it
+  // opens messages here and nothing can read it out (not this page, not the app). [{key, from, at}]
+  const base = () => new Promise((done, fail) => {
+    const asked = indexedDB.open("gg-chat", 1);
+    const timer = setTimeout(() => fail(new Error("storage")), 6000);
+    asked.onupgradeneeded = () => asked.result.createObjectStore("keys");
+    asked.onsuccess = () => { clearTimeout(timer); done(asked.result); };
+    asked.onerror = () => { clearTimeout(timer); fail(asked.error); };
+  });
+  const inBase = async (mode, work) => {
+    const db = await base();
+    try {
+      return await new Promise((done, fail) => {
+        const turn = db.transaction("keys", mode);
+        const asked = work(turn.objectStore("keys"));
+        turn.oncomplete = () => done(asked.result);
+        turn.onerror = turn.onabort = () => fail(turn.error);
+      });
+    } finally { db.close(); }
+  };
+  const kept = async () => {
+    try { const rows = await inBase("readonly", (store) => store.get(slot())); return Array.isArray(rows) ? rows : []; }
+    catch (error) { return []; }
+  };
+  const locked = async (key) => key.extractable
+    ? subtle("importKey", "pkcs8", await subtle("exportKey", "pkcs8", key), P256, false, ["deriveBits"]) : key;
+  const keep = async (key, from, box) => {                 // (in place of the one before that opens the same)
+    try {
+      const rows = [{key: await locked(key), from, at: Date.now()}];
+      for (const row of await kept()) if (!(box && await openKey(row.key, box)) && rows.length < 4) rows.push(row);
+      await inBase("readwrite", (store) => store.put(rows, slot()));
+      return true;
+    } catch (error) { return false; }
+  };
+  const openKey = async (key, box) => {                    // a group's key, sent to this account: null when it is not this key's
+    try {
+      const part = box.subarray(0, 65);
+      const other = await subtle("importKey", "raw", part, P256, false, []);
+      let shared;
+      if (key.usages.includes("deriveBits")) shared = await subtle("deriveBits", {name: "ECDH", public: other}, key, 256);
+      else {
+        const made = await subtle("deriveKey", {name: "ECDH", public: other}, key, {name: "HMAC", hash: "SHA-256", length: 256}, true, ["sign"]);
+        shared = await subtle("exportKey", "raw", made);
+      }
+      const mixed = new Uint8Array(101);
+      mixed.set(new Uint8Array(shared));
+      mixed[35] = 1;
+      mixed.set(part, 36);
+      const made = new Uint8Array(await subtle("digest", "SHA-256", mixed));
+      const lock = await subtle("importKey", "raw", made.subarray(0, 16), "AES-GCM", false, ["decrypt"]);
+      const out = new Uint8Array(await subtle("decrypt", {name: "AES-GCM", iv: made.subarray(16, 32)}, lock, box.subarray(65)));
+      return out.length >= 32 ? out : null;
+    } catch (error) { return null; }
+  };
+
+  // A group's keys. It changes its key whenever a member comes or goes, and sends the new one to each member, closed
+  // with that member's own key. sent: as they came; raw: opened; shut: not opened; via: the key that opened a version's messages.
+  const rings = {};
+  const ringOf = (group) => rings[group] || (rings[group] = {sent: {}, raw: {}, shut: {}, via: {}, none: {}, bases: new Map(), gone: new Set()});
+  const hear = (ring, event) => {
+    const change = event && (event[7] ? event[7][3] : Array.isArray(event[2]) ? event : null);
+    const version = change ? number(change[1]) : "";
+    if (!version || ring.sent[version]) return;
+    const mine = me();
+    const boxes = [];
+    for (const part of Array.isArray(change[2]) ? change[2] : []) {
+      try {
+        const who = number(part[1]);
+        if (mine && who && who !== mine) continue;
+        const box = part[2][0] === 4 ? part[2].slice() : bytes(text(part[2]));
+        if (box[0] === 4 && box.length >= 113) boxes.push(box);
+      } catch (error) {}
+    }
+    if (boxes.length) ring.sent[version] = ring.shut[version] = boxes;
+  };
+  const unlock = async (ring, keys) => {
+    for (const version of Object.keys(ring.shut)) {
+      for (const [key, box] of keys.flatMap((one) => (ring.shut[version] || []).map((two) => [one, two]))) {
+        const raw = await openKey(key, box);
+        if (!raw) continue;
+        ring.raw[version] = raw.length > 32 ? [raw.slice(0, 32), raw.slice(-32)] : [raw];
+        delete ring.shut[version];
+        break;
+      }
+    }
+  };
+  const newest = (ring) => Object.keys(ring.sent).sort(later)[0] || "";
+  const allRaw = (ring, first) => [...(ring.raw[first] || []), ...Object.keys(ring.raw).filter((version) => version !== first).sort(later).flatMap((version) => ring.raw[version])];
+
+  // The messages.
+  const openMessage = async (ring, raw, event) => {
+    const made = event[7][1];
+    let key = raw;
+    if (Number(made[112]) >= 1) {
+      if (!ring.bases.has(raw)) ring.bases.set(raw, subtle("importKey", "raw", raw, "HKDF", false, ["deriveBits"]));
+      key = new Uint8Array(await subtle("deriveBits", {name: "HKDF", hash: "SHA-256", salt: ascii.encode("xchat-message-key"),
+        info: ascii.encode(number(event[3]) + ":" + text(event[2]))}, await ring.bases.get(raw), 256));
+    }
+    return openBox(key, made[100]);
+  };
+  const LINK = /(?:(?:x|twitter)\.com\/(\w{1,15})\/status\/|\bstatus\/)(\d{6,22})/g;
+  const strings = (part, out = [], depth = 0) => {
+    if (ArrayBuffer.isView(part)) out.push(text(part));
+    else if (part && typeof part === "object" && depth < 6) for (const one of Object.values(part)) strings(one, out, depth + 1);
+    return out;
+  };
+  const linked = (words) => [...words.matchAll(LINK)].map((hit) => ({id: hit[2], by: /^(?:i|web)$/i.test(hit[1] || "") ? "" : hit[1] || ""}));
+  const sharedIn = (plain) => {                            // the tweets in a message: its cards, and the links written in it when they are more
+    const top = read(plain)[1];
+    const said = top && top[1] && !ArrayBuffer.isView(top[1]) && typeof top[1] === "object" ? top[1] : top;
+    if (!said) return [];
+    const add = (list, one) => { if (one && one.id && !list.some((row) => row.id === one.id)) list.push(one); };
+    const cards = [];
+    for (const card of Array.isArray(said[3]) ? said[3] : []) {
+      const post = card && card[2];
+      if (!post) { for (const words of strings(card)) linked(words).forEach((one) => add(cards, one)); continue; }
+      const link = linked(text(post[2]))[0];
+      const id = /^\d{6,22}$/.test(number(post[1])) ? number(post[1]) : link && link.id;
+      add(cards, {id, by: link && link.id === id ? link.by : ""});
+    }
+    const links = [];
+    for (const words of [text(said[1]), ...strings(said[2])]) linked(words).forEach((one) => add(links, one));
+    if (links.length > cards.length) links.forEach((one) => add(cards, one));
+    return cards;
+  };
+  const openAll = async (ring, events) => {                // [{seq, tweets}] of the messages that opened, and how many did not
+    const made = events.filter((event) => event[7] && event[7][1] && event[7][1][100]);
+    const versionOf = (event) => number(event[7][1][101]);
+    const held = Object.keys(ring.raw).length;
+    for (const version of new Set(made.map(versionOf))) {
+      if (!version || ring.via[version] || ring.none[version] === held) continue;
+      search: for (const event of made.filter((one) => versionOf(one) === version).slice(0, 3)) {
+        for (const raw of allRaw(ring, version)) {
+          if (await openMessage(ring, raw, event)) { ring.via[version] = raw; break search; }
+        }
+      }
+      if (!ring.via[version]) ring.none[version] = held;
+    }
+    const rows = await Promise.all(made.map(async (event) => {
+      try {
+        const version = versionOf(event);
+        const plain = version ? ring.via[version] && await openMessage(ring, ring.via[version], event) : event[7][1][100];
+        return plain ? {seq: number(event[1]), tweets: sharedIn(plain)} : null;
+      } catch (error) { return null; }
+    }));
+    return {rows: rows.filter(Boolean), messages: made.length, closed: rows.filter((row) => !row).length};
+  };
+
+  // One question to X, put as X's own page puts it: from inside it, with its session. A dropped or silent answer is asked for again.
+  class Stop { constructor(how, why = "", more = {}) { Object.assign(this, {how, why: String(why).slice(0, 200), more}); } }
+  const rest = (job, ms) => new Promise((done) => {
+    const end = () => { clearTimeout(timer); removeEventListener("online", end); job.hurry = null; done(); };
+    const timer = setTimeout(end, ms);
+    addEventListener("online", end);
+    job.hurry = end;
+  });
+  const get = async (job, address, key, tries) => {
+    const control = job.control = new AbortController();
+    let timer = 0;
+    const patience = (ms) => { clearTimeout(timer); timer = setTimeout(() => control.abort(), ms); };
+    const out = {status: 0, body: null, size: 0, reset: 0, left: "", why: ""};
+    try {
+      patience((job.given.patience || 12000) + 8000 * tries);
+      const response = await fetch(address, {credentials: "include", signal: control.signal, headers: {
+        "authorization": "Bearer " + key, "x-csrf-token": cookie("ct0"), "x-twitter-auth-type": "OAuth2Session", "x-twitter-active-user": "yes"}});
+      const reader = response.body ? response.body.getReader() : null;
+      const decoder = new TextDecoder();
+      let raw = "";
+      while (reader) {
+        patience(12000);
+        const {done, value} = await reader.read();
+        if (done) break;
+        out.size += value.length;
+        raw += decoder.decode(value, {stream: true});
+      }
+      try { out.body = JSON.parse(raw); } catch (error) {}
+      const reset = Number(response.headers.get("x-rate-limit-reset")) || 0;
+      if (reset) out.reset = Math.max(1, Math.ceil(reset - (Date.parse(response.headers.get("date") || "") || Date.now()) / 1000));
+      out.left = response.headers.get("x-rate-limit-remaining") || "";
+      out.status = response.status === 200 && !out.body ? 0 : response.status;
+      if (!out.status) out.why = "answer cut";
+    } catch (error) {
+      out.why = control.signal.aborted ? "no answer" : String((error && error.message) || error);
+    } finally { clearTimeout(timer); }
+    return out;
+  };
+  const ask = async (job, what, variables, pick) => {
+    const routes = (job.given.routes || {})[what] || [];
+    const keys = job.given.webs;
+    let at = job.at[what] || 0;
+    let tries = 0;
+    let csrf = 0;
+    let refused = "";
+    for (;;) {
+      if (job.over) throw new Stop("stopped");
+      const route = routes[at];
+      if (!route) throw new Stop("routes", what);
+      job.asked += 1;
+      const query = new URLSearchParams({variables: JSON.stringify({...route.vars, ...variables}), ...route.rest});
+      const got = await get(job, route.at + "?" + query, keys[job.web], tries);
+      if (job.over) throw new Stop("stopped");
+      const data = got.status === 200 && got.body && got.body.data ? pick(got.body.data) : null;
+      if (data) { job.at[what] = at; job.left = got.left; return {data, size: got.size}; }
+      const errors = got.body && Array.isArray(got.body.errors) ? got.body.errors.filter(Boolean) : [];
+      const codes = errors.map((row) => Number(row.code || (row.extensions && row.extensions.code)) || 0);
+      const said = (got.why || errors.map((row) => row.message || row.code).join(" / ")).slice(0, 120);
+      job.notes.push([what, got.status, at, said].join(" "));
+      if (got.status === 0 || got.status >= 500) {
+        tries += 1;
+        if (tries > 4) throw new Stop("net", said || got.status);
+        await rest(job, 400 * 2 ** (tries - 1));
+      } else if (got.status === 429) throw new Stop("limited", said, {reset: got.reset});
+      else if (got.status === 401 || codes.includes(32) || codes.includes(89)) {
+        if (job.web + 1 >= keys.length) throw new Stop("out", said || got.status);
+        job.web += 1;                                      // (another of X's web keys: its newer interface has its own)
+      } else if (codes.includes(353)) {                    // (its ct0 cookie was just changed: read again)
+        csrf += 1;
+        if (csrf > 2) throw new Stop("out", said);
+        await rest(job, 500);
+      } else {
+        if (got.status === 200 || got.status === 403) refused = refused || got.status + " " + said;
+        if (at + 1 >= routes.length) throw new Stop(refused ? "refused" : "routes", what + " " + (refused || got.status + " " + said));
+        at += 1;
+      }
+    }
+  };
+
+  // The key is looked for: each one X's chat page used is tried on the group's newest key; the one that opens it is kept.
+  const findKey = async (job, boxes) => {
+    const seen = window.__ggSeenKeys;
+    for (let tried = 0;;) {
+      if (job.over) throw new Stop("stopped");
+      for (; tried < seen.rows.length; tried += 1) {
+        const {key, how} = seen.rows[tried];
+        for (const box of boxes) {
+          if (!await openKey(key, box)) continue;
+          job.found = {how, saved: await keep(key, "chat", box), tried: tried + 1};
+          job.how = "working";
+          return key;
+        }
+      }
+      job.how = "key";
+      bump(job);
+      await new Promise((go) => { seen.hear = go; job.hurry = go; setTimeout(go, 1500); });
+      seen.hear = null;
+    }
+  };
+
+  const PAGE = {conversation_event_limit: 200, inbox_conversation_event_limit: 5, inbox_conversation_limit: 20, user_event_limit: 500};
+  const events = (rows) => (Array.isArray(rows) ? rows : []).map((row) => { try { return read(bytes(row)); } catch (error) { return null; } }).filter(Boolean);
+  const history = async (job) => {                         // the group's messages, the newest first, back to the chosen tweet
+    const {group, stop, most, known, door} = job.given;    // (door: X's chat is open in this page, and tended, for its key)
+    const ring = ringOf(group);
+    const keys = (await kept()).map((row) => row.key);
+    if (!keys.length && !(door && window.__ggSeenKeys)) return "key";
+    let before = job.given.before || NEWEST;
+    let count = job.given.count || 0;
+    let blind = 0;
+    let stuck = 0;
+    for (let turn = 0; ; turn += 1) {
+      if (turn >= 3) await rest(job, 700);
+      const began = performance.now();
+      const {data, size} = await ask(job, "GetConversationPageQuery", {conversation_id: group, min_local_sequence_id: before,
+        min_conversation_key_version: NEWEST, query_settings: PAGE}, (given) => given.get_conversation_page);
+      const came = performance.now();
+      const all = events(data.encoded_message_events);
+      for (const event of [...events(data.missing_conversation_key_change_events), ...all]) hear(ring, event);
+      await unlock(ring, keys);
+      if (!turn && !known && ring.shut[newest(ring)]) {    // (the account's keys do not open the group's newest one)
+        if (!(door && window.__ggSeenKeys)) return "key";
+        keys.unshift(await findKey(job, ring.shut[newest(ring)]));
+        await unlock(ring, keys);
+      }
+      for (const event of all) {
+        const gone = event[7] && event[7][7];
+        if (gone && Array.isArray(gone[1])) gone[1].forEach((seq) => ring.gone.add(number(seq)));
+      }
+      const {rows, messages, closed} = await openAll(ring, all);
+      if (!turn && !known && messages && !rows.length && !Object.keys(ring.raw).length) return "sealed";
+      rows.sort((a, b) => later(a.seq, b.seq));
+      let last = -1;                                       // (the oldest of these messages that holds the chosen tweet)
+      rows.forEach((row, at) => { if (row.tweets.some((one) => one.id === stop)) last = at; });
+      const oldest = all.map((event) => number(event[1])).filter((seq) => /^\d+$/.test(seq)).sort(later).pop() || "";
+      if (!oldest || (before !== NEWEST && later(oldest, before) <= 0)) { stuck += 1; before = String(BigInt(before) - 1n); }
+      else { stuck = 0; before = oldest; }
+      count += messages;
+      blind = messages && closed === messages ? blind + 1 : 0;
+      const found = last >= 0;
+      const more = !found && !!data.has_more && stuck < 2 && blind < 3 && count < most;
+      job.pages.push({messages, closed, found, more, before, end: !data.has_more, blind: blind >= 3, size, left: job.left,
+        tweets: (found ? rows.slice(0, last + 1) : rows).filter((row) => !ring.gone.has(row.seq)).flatMap((row) => row.tweets.map((one) => [one.id, one.by])),
+        net: Math.round(came - began), work: Math.round(performance.now() - came)});
+      if (!more) return "done";
+      bump(job);
+    }
+  };
+
+  // The account's groups, with their names: X keeps a group's name closed with the group's key, and an open copy of it
+  // only in the group's invite link when it has one.
+  const LIST = {inbox_conversation_event_limit: 1, inbox_conversation_limit: 100, conversation_event_limit: 1, user_event_limit: 1};
+  const nameIn = (ring, said) => {
+    const words = String(said || "").trim();
+    const found = /^(?:(\d+):)?([A-Za-z0-9+/_-]{54,}={0,2})$/.exec(words);
+    if (!found) return {name: words};
+    let box;
+    try { box = bytes(found[2]); } catch (error) { return {name: words}; }
+    for (const raw of allRaw(ring, number(found[1] || ""))) {
+      const plain = openBox(raw, box);
+      if (plain) return {name: utf8.decode(plain).trim()};
+    }
+    return {name: "", shut: true};
+  };
+  const membersOf = (detail) => {                          // (a group with no name: X shows its members' names)
+    const people = [detail.group_members_results, detail.participants_results].find((rows) => Array.isArray(rows) && rows.length) || [];
+    const names = people.filter((one) => one && String(one.rest_id || "") !== me()).map((one) => {
+      const row = one.result || (one.user_results && one.user_results.result) || {};
+      return String((row.core && row.core.name) || (row.legacy && row.legacy.name) || row.name || "").trim();
+    }).filter(Boolean);
+    return names.length ? names.slice(0, 3).join("، ") + (people.length - 1 > 3 ? "…" : "") : "";
+  };
+  const groups = async (job) => {
+    const held = await kept();
+    const keys = held.map((row) => row.key);
+    const rows = [];
+    const take = async (items) => {
+      let fresh = 0;
+      for (const item of Array.isArray(items) ? items : []) {
+        const detail = item && item.conversation_detail;
+        const id = String((detail && detail.conversation_id) || "");
+        if (!/^g\d+$/.test(id) || rows.some((row) => row.id === id)) continue;
+        fresh += 1;
+        const meta = detail.group_metadata || {};
+        const ring = ringOf(id);
+        events(item.latest_conversation_key_change_events).forEach((event) => hear(ring, event));
+        await unlock(ring, keys);
+        rows.push({id, ring, title: meta.group_name, invite: String((meta.group_invite_details && meta.group_invite_details.group_name) || "").trim(), members: membersOf(detail)});
+      }
+      return fresh;
+    };
+    let {data} = await ask(job, "GetInitialXChatPageQuery", {max_local_sequence_id: "0", query_settings: LIST}, (given) => given.get_initial_chat_page);
+    await take(data.items);
+    let left = "";
+    for (let page = 0; ; page += 1) {
+      const cursor = data.inboxCursor || data.inbox_cursor;
+      if (!cursor || cursor.pull_finished || !cursor.cursor_id) break;
+      if (page >= 20) { left = "many"; break; }
+      try {
+        ({data} = await ask(job, "GetInboxPageRequestQuery", {continue_cursor: {cursor_id: cursor.cursor_id, graph_snapshot_id: cursor.graph_snapshot_id},
+          query_settings: LIST}, (given) => given.get_inbox_page));
+      } catch (stop) { if (stop.how === "stopped") throw stop; left = stop.how || "error"; break; }
+      if (!await take(data.items) && !(data.items || []).length) break;
+    }
+    const named = (row) => nameIn(row.ring, row.title);
+    const tell = () => {
+      job.pages.push({left, held: keys.length, groups: rows.map((row) => {
+        const {name, shut} = named(row);
+        return {id: row.id, name: name || "", shut: !!shut, invite: row.invite, members: row.members};
+      })});
+      bump(job);
+    };
+    if (window.__ggSeenKeys && job.given.find) {           // (the chat is open: the account's key is kept now, for the times it is not)
+      tell();
+      const shut = rows.filter((row) => row.ring.shut[newest(row.ring)]);
+      const tried = (shut.length || held.some((row) => row.from === "chat") ? shut : rows).flatMap((row) => row.ring.sent[newest(row.ring)] || []).slice(0, 6);
+      if (tried.length) {
+        keys.unshift(await findKey(job, tried));
+        for (const row of rows) await unlock(row.ring, keys);
+      }
+    }
+    // A name closed with an older key of the group (it stays as it was when a member joins, and the group's key changes):
+    // that key is asked for, first among those X sends with the newest messages, then where the group's history has it
+    // (a key's version is the moment it was made, and X numbers its messages by their moment).
+    const want = rows.filter((row) => keys.length && named(row).shut && !(job.given.names || []).includes(row.id))
+      .sort((a, b) => !!a.invite - !!b.invite).slice(0, 9);
+    const older = async (row) => {
+      const made = (/^(\d{13}):/.exec(String(row.title).trim()) || [])[1];
+      for (const before of [NEWEST, made && String((BigInt(made) + 2000n - 1288834974657n) << 22n)]) {
+        if (!before || !named(row).shut) continue;
+        try {
+          const {data: got} = await ask(job, "GetConversationPageQuery", {conversation_id: row.id, min_local_sequence_id: before,
+            min_conversation_key_version: NEWEST, query_settings: {...PAGE, conversation_event_limit: before === NEWEST ? 1 : 20}}, (given) => given.get_conversation_page);
+          [...events(got.missing_conversation_key_change_events), ...events(got.encoded_message_events)].forEach((event) => hear(row.ring, event));
+          await unlock(row.ring, keys);
+        } catch (stop) { if (stop instanceof Stop && stop.how !== "refused") return; }
+      }
+    };
+    for (let i = 0; i < want.length; i += 3) await Promise.all(want.slice(i, i + 3).map(older));
+    tell();
+    return "done";
+  };
+
+  const jobs = {};
+  let count = 0;
+  const bump = (job) => { job.turn += 1; job.wake.splice(0).forEach((go) => go()); };
+  const halt = (job) => { if (job.over) return; job.over = true; job.how = "stopped"; if (job.control) job.control.abort(); if (job.hurry) job.hurry(); bump(job); };
+
+  // Where X's own page puts its questions now, from what this page asked while it opened: {question: {at, vars, rest}}.
+  const heard = (names) => {
+    const out = {};
+    for (const entry of performance.getEntriesByType("resource")) {
+      const found = /^(https:\/\/(?:[\w-]+\.)*(?:x|twitter)\.com\/(?:i\/api\/)?graphql\/[\w-]{10,100}\/(\w+))(?:\?([^#]*))?/.exec(entry.name);
+      if (!found || !names.includes(found[2]) || entry.responseStatus >= 400) continue;
+      const row = out[found[2]] = {at: found[1], vars: {}, rest: {}};
+      new URLSearchParams(found[3] || "").forEach((value, name) => {
+        if (name !== "variables") row.rest[name] = value;
+        else try { row.vars = JSON.parse(value) || {}; } catch (error) {}
+      });
+    }
+    return out;
+  };
+  // …and from X's scripts, when it asked nothing here: {question: its ids}.
+  const dig = async (job) => {
+    const {names} = job.given;
+    const out = Object.fromEntries(names.map((name) => [name, []]));
+    const learn = (source) => {
+      for (const name of names) {
+        for (let at = source.indexOf(name); at >= 0; at = source.indexOf(name, at + name.length)) {
+          if (/[\w$]/.test(source[at + name.length] || "")) continue;
+          const before = source.slice(Math.max(0, at - 300), at);
+          const found = before.match(/\/graphql\\?\/([\w-]{10,100})\\?\/$/)
+            || before.match(/\bqueryId\\?["']?\s*:\s*\\?["'`]([\w-]{10,100})\\?["'`]\s*,\s*\\?["']?operationName\\?["']?\s*:\s*\\?["'`]$/)
+            || before.match(/\bid\\?["']?\s*:\s*\\?["'`]([\w-]{10,100})\\?["'`](?:(?!\b(?:id|name)\\?["']?\s*:)[^])*\bname\\?["']?\s*:\s*\\?["'`]$/);
+          if (found && !out[name].includes(found[1])) out[name].push(found[1]);
+        }
+      }
+    };
+    for (const script of document.scripts) if (!script.src) learn(script.textContent);
+    for (const chunk of self.webpackChunk_twitter_responsive_web || []) {
+      for (const part of Object.values((chunk && chunk[1]) || {})) try { learn(Function.prototype.toString.call(part)); } catch (error) {}
+    }
+    const files = [...new Set([...document.querySelectorAll('script[src], link[rel="modulepreload"][href]')].map((node) => node.src || node.href)
+      .concat(performance.getEntriesByType("resource").map((entry) => entry.name)))].filter((address) => /^https:\/\/abs\.twimg\.com\/.+\.js(?:$|\?)/.test(address));
+    for (let i = 0; i < Math.min(files.length, 160) && names.some((name) => !out[name].length); i += 6) {
+      if (job.over) break;
+      (await Promise.all(files.slice(i, i + 6).map((address) => {
+        const control = new AbortController();
+        const timer = setTimeout(() => control.abort(), 15000);
+        return fetch(address, {credentials: "omit", signal: control.signal}).then((got) => got.text()).catch(() => "").finally(() => clearTimeout(timer));
+      }))).forEach(learn);
+    }
+    job.pages.push(out);
+    return "done";
+  };
+
+  // A key as it may lie in the browser: its bytes (whole, or its 32 alone), or its words (JWK).
+  const unhex = (words) => Uint8Array.from(words.match(/../g) || [], (two) => parseInt(two, 16));
+  const HEAD = unhex("3041020100301306072a8648ce3d020106082a8648ce3d030107042730250201010420");
+  const taken = async (value) => {
+    if (value instanceof CryptoKey) return value.type === "private" && value.algorithm.name === "ECDH" ? value : null;
+    try {
+      if (value.d) return await subtle("importKey", "jwk", {kty: "EC", crv: "P-256", x: value.x, y: value.y, d: value.d}, P256, false, ["deriveBits"]);
+      const raw = value.length === 32 ? Uint8Array.from([...HEAD, ...value]) : value;
+      return await subtle("importKey", "pkcs8", raw, P256, false, ["deriveBits"]);
+    } catch (error) { return null; }
+  };
+  const WORK = {history, groups, dig};
+  window.__ggChat = {
+    begin({kind, who, ...given}) {
+      if (who) owner = String(who);
+      if (jobs[kind]) halt(jobs[kind]);
+      const job = jobs[kind] = {id: (count += 1), given, turn: 1, how: "working", why: "", over: false, more: {}, pages: [], wake: [], notes: [], at: {}, web: 0, asked: 0, left: ""};
+      const end = (how, why = "", more = {}) => { if (job.over) return; Object.assign(job, {over: true, how, why, more}); bump(job); };
+      WORK[kind](job).then((how) => end(how), (stop) => stop instanceof Stop ? end(stop.how, stop.why, stop.more) : end("error", String((stop && stop.stack) || stop).slice(0, 300)));
+      return job.id;
+    },
+    async news({kind, id, turn, from, wait}) {
+      const job = jobs[kind];
+      if (!job || job.id !== id) return {lost: true};
+      if (job.turn <= turn && !job.over) await new Promise((go) => { job.wake.push(go); setTimeout(go, wait); });
+      return {turn: job.turn, how: job.how, why: job.why, over: job.over, more: job.more, pages: job.pages.slice(from), asked: job.asked,
+        notes: job.notes.splice(0), at: job.at, web: job.web, found: job.found || null};
+    },
+    end({kind}) {                                          // (the last work here: nothing of it is left in the page)
+      if (jobs[kind]) halt(jobs[kind]);
+      if (!Object.values(jobs).some((job) => !job.over)) delete window.__ggChat;
+    },
+    heard: ({names}) => heard(names),
+    async holds({who}) {                                   // (where the key kept last came from: "chat", "file", or "")
+      if (who) owner = String(who);
+      return ((await kept())[0] || {}).from || "";
+    },
+    async bring({rows, who}) {                             // (the account's key as the version before kept it, in a file: taken in, locked, when none is kept here)
+      if (who) owner = String(who);
+      const list = await kept();
+      if (list.length) return list.some((row) => row.from === "chat" && Date.now() - row.at > 86400000) ? -1 : 0;
+      let count = 0;
+      for (const row of rows) {
+        const key = await taken(row.jwk || unhex(row.hex || ""));
+        if (!key) continue;
+        list.push({key, from: "file", at: Date.now()});
+        count += 1;
+      }
+      try { if (count) await inBase("readwrite", (store) => store.put(list.slice(-4), slot())); } catch (error) { return 0; }
+      return count;
+    },
+    async search({ms}) {                                   // (X's chat was seen using no key: what it keeps for itself in this browser is looked through)
+      const seen = window.__ggSeenKeys;
+      if (!seen) return 0;
+      const until = performance.now() + ms;
+      let count = 0;
+      const add = async (value) => { count += 1; const key = await taken(value); if (key) seen.add(key, "storage"); };
+      const walk = async (value, depth) => {
+        if (!value || count > 300 || depth > 6 || performance.now() > until) return;
+        if (value instanceof CryptoKey) return add(value);
+        if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+          const raw = value instanceof ArrayBuffer ? new Uint8Array(value) : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+          return raw.length === 32 || (raw[0] === 48 && raw.length > 60 && raw.length < 200) ? add(raw) : undefined;
+        }
+        if (typeof value === "string") {
+          if (/^\s*[{[]/.test(value) && value.length < 200000) { try { return await walk(JSON.parse(value), depth + 1); } catch (error) { return; } }
+          if (/^[0-9a-f]{64}$|^30[0-9a-f]{120,398}$/i.test(value)) return walk(unhex(value), depth + 1);
+          if (/^[A-Za-z0-9+/_-]{43,268}={0,2}$/.test(value)) { try { return await walk(bytes(value), depth + 1); } catch (error) { return; } }
+          return;
+        }
+        if (typeof value !== "object") return;
+        if (value.d && (value.kty === "EC" || value.crv === "P-256")) return add(value);
+        for (const one of value instanceof Map ? value.values() : Object.values(value).slice(0, 200)) await walk(one, depth + 1);
+      };
+      for (const {name} of indexedDB.databases ? await indexedDB.databases() : []) {
+        if (!name || name === "gg-chat") continue;
+        try {
+          const db = await new Promise((done, fail) => { const asked = indexedDB.open(name); asked.onsuccess = () => done(asked.result); asked.onerror = asked.onblocked = () => fail(asked.error); setTimeout(() => fail(), 4000); });
+          try {
+            for (const store of db.objectStoreNames) {
+              await walk(await new Promise((done, fail) => { const asked = db.transaction(store).objectStore(store).getAll(null, 80); asked.onsuccess = () => done(asked.result); asked.onerror = () => fail(asked.error); }), 0);
+            }
+          } finally { db.close(); }
+        } catch (error) {}
+      }
+      for (const box of [localStorage, sessionStorage]) for (let i = 0; i < box.length; i += 1) await walk(box.getItem(box.key(i)), 0);
+      return count;
+    }
+  };
+  return "new";
+}
+"""
+
+
+class ChatProblem(Exception):
+    """A group's tweets could not be collected. Its text is what the user is told."""
+
+
+def learned_chat() -> dict:
+    """What X's chat page taught last: {"routes": where each question is put now, "keys": the web key they carry in each
+    of its interfaces ("old", "new")}."""
+    saved = read_private_json(X_CHAT_PATH) or {}
+    rows = saved.get("routes") if isinstance(saved.get("routes"), dict) else {}
+    routes = {}
+    for name, row in rows.items():
+        if name not in CHAT_QUESTIONS or not isinstance(row, dict):
+            continue
+        if re.fullmatch(r"https://(?:[\w-]+\.)*(?:x|twitter)\.com/(?:i/api/)?graphql/[\w-]{10,100}/" + name, str(row.get("at") or "")):
+            routes[name] = {"at": str(row["at"]), "vars": row["vars"] if isinstance(row.get("vars"), dict) else {},
+                            "rest": row["rest"] if isinstance(row.get("rest"), dict) else {}}
+    keys = saved.get("keys") if isinstance(saved.get("keys"), dict) else {}
+    return {"routes": routes, "keys": {ui: str(keys[ui]) for ui in ("old", "new") if keys.get(ui)}}
+
+
+def learn_chat(routes: dict | None = None, keys: dict | None = None) -> bool:
+    """Keep what the chat's page taught (see learned_chat). True when it is something new."""
+    with x_chat_lock:
+        now = learned_chat()
+        fresh = {"routes": {**now["routes"], **(routes or {})}, "keys": {**now["keys"], **(keys or {})}}
+        if fresh == now:
+            return False
+        try:
+            write_private_json(X_CHAT_PATH, {"version": 1, **fresh})
+        except OSError:
+            pass
+        return True
+
+
+def chat_routes(learned: dict) -> dict:
+    """Where each question may be put, in the order they are tried."""
+    out = {}
+    for name, (ids, words, _filled) in CHAT_QUESTIONS.items():
+        rows = [learned["routes"][name]] if name in learned["routes"] else []
+        for address in [f"{host}/{query_id}/{name}" for query_id in ids for host in CHAT_HOSTS]:
+            if all(row["at"] != address for row in rows):
+                rows.append({"at": address, "vars": words, "rest": {}})
+        out[name] = rows
+    return out
+
+
+def x_web_keys(page) -> tuple[list[str], str]:
+    """(X's web keys for the questions, in the order they are tried: the one that did last, those found in this browser's
+    pages so far (ASK_VIEWER_JS looks for them: X's newer interface has its own), and the one every visitor's page had ·
+    the interface of the page now open: "old" or "new")."""
+    seen = _in_page_state(page).setdefault("web_keys", [])
+    try:
+        found, ui = page.evaluate("""() => [(window.__ggAsk && window.__ggAsk.keys) || [],
+            document.documentElement.hasAttribute("data-app-version") ? "new" : "old"]""")
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
+        found, ui = [], "old"
+    seen.extend(key for key in map(str, found or []) if key not in seen)
+    return list(dict.fromkeys(key for key in (learned_chat()["keys"].get(ui, ""), *seen, X_WEB_KEY) if key))[:6], ui
+
+
+def old_chat_key_path() -> Path:
+    return account_dir(current_account()) / "chat_priv.json"
+
+
+def bring_old_chat_key(page, who: str) -> None:
+    """A version before kept the account's chat key in a file of its own. While the browser keeps none, that one is taken
+    into it, locked. The file goes once the browser has kept the chat's own key for a day (on a phone whose accounts take
+    turns in one browser, what X's page keeps is cleared at each turn, and the key with it)."""
+    path = old_chat_key_path()
+    saved = read_private_json(path) if path.is_file() else None
+    rows = saved.get("keys", [saved]) if isinstance(saved, dict) else None      # (its first form was one key alone)
+    if not isinstance(rows, list) or not rows:
+        return
+    taken = page.evaluate("(given) => window.__ggChat && window.__ggChat.bring(given)", {"rows": [row for row in rows if isinstance(row, dict)], "who": who})
+    if taken == -1:
+        path.unlink(missing_ok=True)
+        trace_click("الدردشة: حُذف ملف المفتاح القديم، فالمفتاح محفوظ مقفولًا في المتصفح")
+    elif taken:
+        trace_click("الدردشة: أُخذ مفتاح الحساب المحفوظ من قبل، وصار مقفولًا في المتصفح")
+
+
+def chat_key_seen(found) -> bool:
+    """The account's key came from X's chat page (found: what CHAT_TOOLS_JS says of it). True once it is kept."""
+    if not isinstance(found, dict):
+        return False
+    saved = bool(found.get("saved"))
+    trace_click(f"الدردشة: ظهر مفتاح الحساب ({found.get('how')}، {found.get('tried')})" + (" وحُفظ مقفولًا في المتصفح" if saved else "، ولم يُحفظ"))
+    return saved
+
+
+class ChatWork:
+    """A piece of work going on inside X's page now open (CHAT_TOOLS_JS): "history", a group's messages; "groups", the
+    account's groups; "dig", what X's scripts say of its questions. It goes on there by itself, and its news are asked for."""
+
+    def __init__(self, page, kind: str, **given):
+        self.page, self.kind, self.given = page, kind, given
+        self.routes: dict = {}
+        self.webs, self.ui = [], "old"
+        self.id = self.turn = self.got = 0
+
+    def ask(self, name: str, **given):
+        return self.page.evaluate(f"(given) => window.__ggChat && window.__ggChat.{name}(given)", given)
+
+    def begin(self, **changed) -> None:
+        """Start it, or start it again (with what changed). When the page moves meanwhile, news() says so."""
+        self.given.update(changed)
+        self.id = self.turn = self.got = 0
+        self.routes = chat_routes(learned_chat())
+        self.webs, self.ui = x_web_keys(self.page)
+        try:
+            who = session_cookies(self.page)[1]
+            self.page.evaluate(CHAT_TOOLS_JS)
+            bring_old_chat_key(self.page, who)
+            self.id = int(self.ask("begin", kind=self.kind, who=who, routes=self.routes, webs=self.webs, **self.given) or 0)
+        except Exception as exc:
+            if browser_closed_error(exc):
+                raise
+            trace_click("الدردشة: تغيّرت الصفحة قبل بدء الطلب: " + (str(exc).splitlines() or [""])[0][:120])
+
+    def news(self, wait_ms: int = 1000) -> dict | None:
+        """What came since the last time: at once when something did, else after wait_ms. None: the page it went on in is gone."""
+        try:
+            said = self.ask("news", kind=self.kind, id=self.id, turn=self.turn, wait=wait_ms, **{"from": self.got})
+        except Exception as exc:
+            if browser_closed_error(exc):
+                raise
+            said = None
+        if not isinstance(said, dict) or said.get("lost") or said.get("how") == "stopped":
+            return None
+        pages = said.get("pages") or []
+        self.turn, self.got = int(said.get("turn") or 0), self.got + len(pages)
+        for note in said.get("notes") or []:
+            trace_click("طلب الدردشة: " + str(note))
+        if pages:
+            # (what was asked in vain first is not asked first the next time)
+            moved = {name: self.routes[name][at] for name, at in (said.get("at") or {}).items() if at and name in self.routes}
+            web = int(said.get("web") or 0)
+            if moved or web:
+                learn_chat(moved, {self.ui: self.webs[web]} if web else None)
+        return said
+
+    def end(self) -> None:
+        try:
+            self.ask("end", kind=self.kind)
+        except Exception:
+            pass
+
+
+class ChatDoor:
+    """X's chat, opened for what it alone gives: the account's key, seen as X's page uses it (CHAT_WATCH_JS), and where
+    that page puts the chat's questions now. The watch ends with it."""
+
+    def __init__(self, page, pin: str):
+        self.page, self.pin = page, pin
+        self.cdp, self.mark = None, ""
+        self.typed = self.taken = False             # its PIN: typed on the page now open; X took it
+        self.opened = self.shown = 0.0              # when the page was opened, and when the chat was there
+        self.looked = False                         # what X's page keeps for itself was looked through
+
+    def __enter__(self):
+        x_web_keys(self.page)                       # (what its page now open says of them goes with it)
+        try:
+            self.cdp = self.page.context.new_cdp_session(self.page)
+            self.cdp.send("Page.enable")
+            self.mark = str((self.cdp.send("Page.addScriptToEvaluateOnNewDocument", {"source": CHAT_WATCH_JS}) or {}).get("identifier") or "")
+        except Exception as exc:
+            if browser_closed_error(exc):
+                raise
+            trace_click("الدردشة: لم تبدأ متابعة مفتاحها: " + type(exc).__name__)
+        return self
+
+    def learn(self) -> None:
+        """What the chat's page now open asked of X, and where, before it is left (for the next times)."""
+        if self.opened:
+            try:
+                learn_from_chat(self.page)
+            except Exception:
+                pass
+
+    def __exit__(self, *_exc):
+        self.learn()
+        try:
+            if self.mark:
+                self.cdp.send("Page.removeScriptToEvaluateOnNewDocument", {"identifier": self.mark})
+            if self.cdp is not None:
+                self.cdp.detach()
+            self.page.evaluate("() => { if (window.__ggSeenKeys) window.__ggSeenKeys.stop(); }")
+        except Exception:
+            pass
+        return False
+
+    def watch(self) -> None:
+        try:
+            self.page.evaluate(CHAT_WATCH_JS)
+        except Exception as exc:
+            if browser_closed_error(exc):
+                raise
+
+    def open(self, url: str) -> None:
+        self.learn()
+        if self.taken:                              # (X took the PIN: asked for it on the new page too, it is typed there too)
+            self.typed = False
+        self.opened, self.shown, self.looked = time.monotonic(), 0.0, False
+        goto_x(self.page, url)
+
+    def tend(self) -> str:
+        """A look at the page while something of it is awaited: X's cookie notice, the PIN when asked for (typed once).
+        "" or why the chat does not open."""
+        page = self.page
+        accept_cookies(page)
+        url = page.url or ""
+        if SIGN_IN_URL.search(url):
+            return "فشل التحقق: " + SESSION_PROBLEMS["out"]
+        if not re.search(r"/(?:i/chat|messages)(?:[/?#]|$)", url):
+            return ""
+        asked = bool(pin_fields(page))
+        if asked and not self.typed:
+            type_pin_once(page, self.pin)
+            self.typed = True
+            trace_click("الدردشة: كُتب رمزها")
+            return pin_error_message(page) or ""
+        if self.typed and asked:
+            return pin_error_message(page) or ""
+        if "pin" not in url:
+            self.taken = self.taken or self.typed
+            # (a weak connection: the page may be a while without anything of the chat in it)
+            if not self.shown and (chat_inbox_open(page) or self.used_key() or time.monotonic() - self.opened > 45):
+                self.shown = time.monotonic()
+        return ""
+
+    def taken_in(self) -> bool:
+        """Whether the chat is there, open: its page has used a chat key, and asks for no PIN."""
+        return bool(self.shown) and self.used_key()
+
+    def used_key(self) -> bool:
+        """Whether X's page has used a chat key by now: its chat is open."""
+        try:
+            return bool(self.page.evaluate("() => !!(window.__ggSeenKeys && window.__ggSeenKeys.rows.length)"))
+        except Exception as exc:
+            if browser_closed_error(exc):
+                raise
+            return False
+
+
+def group_digits(value) -> str:
+    """A group's number in what is kept of it (…/i/chat/g1890…, dm-conversation-item-g1890…, g1890…), or ""."""
+    found = re.search(r"(?:^|[/-])g?(\d{8,25})(?=$|[/?#])", str(value or "").strip())
+    return found.group(1) if found else ""
+
+
+def group_chat_id(group_name: str) -> str:
+    """The group's id in X's chat ("g1890…"), kept as the groups were shown, or ""."""
+    wanted = re.sub(r"\s+", " ", group_name).strip()
+    with group_ids_lock:
+        digits = group_digits(group_paths.get(wanted, "")) or group_digits(group_ids.get(wanted, ""))
+    return "g" + digits if digits else ""
+
+
+class GroupCollect:
+    """A group's tweets, straight from X: from its newest message back to the chosen tweet, with it. The first time, and
+    when the account's key has changed, the chat is opened once for the key, and the collecting goes on in its page."""
+
+    def __init__(self, page, group: str, stop_id: str, pin: str, should_stop, say, on_progress):
+        self.page, self.group, self.pin = page, group, pin
+        self.should_stop, self.say, self.on_progress = should_stop, say, on_progress
+        self.work = ChatWork(page, "history", group=group, stop=stop_id, most=CHAT_MESSAGES_MAX)
+        self.tweets: dict[str, str] = {}            # a tweet's id -> its author's @name ("": not said), the newest first
+        self.messages = self.closed = self.asked = 0
+        self.last: dict = {}                        # the last page of messages
+        self.door: ChatDoor | None = None
+        self.opened_for: set[str] = set()           # what the chat was opened for: "key", "way"
+        self.has_key = True                         # (until X's chat is awaited for one)
+        self.waiting = 0.0                          # since when it is
+        self.group_opened = self.anyway = False
+
+    def run(self) -> None:
+        """Collect. ChatProblem when the chosen tweet was not reached."""
+        try:
+            self._run()
+        finally:
+            if self.door is not None:
+                self.door.__exit__()
+            self.work.end()
+
+    def begin(self) -> None:
+        if self.door is not None:                   # (there from the page's first moment; put in here when it was not)
+            self.door.watch()
+        self.work.begin(before=str(self.last.get("before") or ""), count=self.messages, known=bool(self.last) or self.anyway,
+                        door=self.door is not None)
+
+    def _run(self) -> None:
+        self.begin()
+        tries = {"lost": 0, "net": 0, "limited": 0, "error": 0}
+        while True:
+            if self.should_stop():
+                raise JobStopped
+            said = self.work.news(1000 if self.has_key else 700)
+            how = str(said["how"]) if said else "lost"
+            if said and self.take(said):
+                tries.update(lost=0, net=0, error=0)
+            if how == "key" and self.door is not None and self.has_key and not self.anyway:
+                self.has_key, self.waiting = False, time.monotonic()        # (the chat is open, and what is kept does not open the group)
+            if not self.has_key:
+                self.await_key(said)
+                if how == "key" and said.get("over"):                       # (its page was not the chat's yet)
+                    self.page.wait_for_timeout(1000)
+                    self.begin()
+                    continue
+            if how in tries:
+                tries[how] += 1
+            if said and not said.get("over"):
+                continue
+            if how == "done":
+                return self.reached()
+            if how == "lost":                       # (the page changed under it: on from the same message)
+                if tries["lost"] > 12:
+                    raise ChatProblem(CHAT_SAYS["error"])
+                self.page.wait_for_timeout(200 * min(tries["lost"], 6))
+            elif how == "net":
+                if net_down():
+                    self.wait_net()
+                elif tries["net"] > 3:
+                    raise ChatProblem(CHAT_SAYS["net"])
+                if not self.has_key:                # (the chat's page may have been cut short too)
+                    self.open(CHAT_URLS[0])
+            elif how == "limited":
+                seconds = int((said.get("more") or {}).get("reset") or 60 * 2 ** tries["limited"])
+                if tries["limited"] > 4 or seconds > CHAT_LIMIT_SECONDS:
+                    raise ChatProblem(CHAT_SAYS["limited"])
+                self.pause(seconds + 2)
+            elif how in ("key", "routes", "refused", "out"):
+                trace_click(f"الجمع المباشر: {how} {said.get('why') or ''}")
+                self.open_chat(how)
+            elif how == "sealed":                   # (X sent this account no key of the group)
+                raise ChatProblem(CHAT_SAYS["sealed"])
+            else:
+                trace_click(f"الجمع المباشر: خطأ {said.get('why') or how}")
+                if tries["error"] > 2:
+                    raise ChatProblem(CHAT_SAYS["error"])
+            self.begin()
+
+    def take(self, said: dict) -> bool:
+        """The messages that came. Whether any did."""
+        for row in said.get("pages") or []:
+            for tweet, by in row.get("tweets") or []:
+                if not self.tweets.get(str(tweet)):
+                    self.tweets[str(tweet)] = str(by or "")
+            messages, closed = int(row.get("messages") or 0), int(row.get("closed") or 0)
+            self.messages, self.closed, self.last = self.messages + messages, self.closed + closed, row
+            self.asked += 1
+            trace_click(f"الجمع المباشر: دفعة {self.asked}: {messages} رسالة" + (f" (لم تُفتح {closed})" if closed else "")
+                        + f"، {len(row.get('tweets') or [])} تغريدة، {int(row.get('size') or 0) // 1024} KB، وصلت في {row.get('net')} مث وفُتحت في {row.get('work')} مث"
+                        + (f"، المتبقي من حد X: {row['left']}" if row.get("left") else ""))
+            if not row.get("found"):
+                self.say(f"جُمعت {len(self.tweets)} تغريدة من آخر {self.messages} رسالة، والجمع مستمر حتى التغريدة المحددة.", len(self.tweets))
+        return bool(said.get("pages"))
+
+    def reached(self) -> None:
+        last = self.last
+        if last.get("found"):
+            return
+        if not self.messages:
+            raise ChatProblem("لا توجد رسائل في هذا القروب.")
+        if self.closed >= self.messages:
+            raise ChatProblem(CHAT_SAYS["key"])
+        if last.get("blind"):
+            raise ChatProblem(f"لم تُوجد التغريدة المحددة في آخر {self.messages - self.closed} رسالة، وما قبلها مقفل على هذا الحساب.")
+        if last.get("end"):
+            raise ChatProblem(f"لم تُوجد التغريدة المحددة في القروب: وصل الجمع إلى أوله ({self.messages} رسالة).")
+        raise ChatProblem(f"لم تُوجد التغريدة المحددة ضمن آخر {self.messages} رسالة.")
+
+    # ---- the chat, opened once
+
+    def open_chat(self, how: str) -> None:
+        """What was kept does not do (how: see CHAT_SAYS): X's chat is opened, for the account's key, or, when X does not
+        answer where and as it was asked, for how its page asks now. Once in a task for each."""
+        way = "key" if how == "key" else "way"
+        if way in self.opened_for:
+            raise ChatProblem(CHAT_SAYS[how])
+        self.opened_for.add(way)
+        if how == "out" and session_status(self.page) == "out":
+            raise ChatProblem("فشل التحقق: " + SESSION_PROBLEMS["out"])
+        self.say("تُفتح الدردشة هذه المرة فقط لحفظ مفتاح الحساب، وبعدها يُجمع بدونها…" if way == "key" else
+                 "لم يقبل X الطلب المباشر: تُفتح الدردشة مرة واحدة ليؤخذ منها الطلب الصحيح…", 0)
+        if self.door is None:
+            self.door = ChatDoor(self.page, self.pin)
+            self.door.__enter__()
+            state = _in_page_state(self.page)
+            state["since_full"] = state["full_at"]  # (the first tweet after the chat is loaded in full)
+        self.waiting = time.monotonic()
+        if way == "key":
+            self.has_key = False
+            return self.open(CHAT_URLS[0])
+        heard = ViewerHeard(self.page) if how == "out" else None
+        try:
+            self.open(f"https://x.com/i/chat/{self.group}")
+            if not self.find_way(heard):
+                raise ChatProblem(CHAT_SAYS[how])
+        finally:
+            if heard is not None:
+                heard.stop()
+
+    def open(self, url: str) -> None:
+        for attempt in range(1, 4):
+            try:
+                self.door.open(url)
+                return
+            except Exception as exc:
+                if browser_closed_error(exc):
+                    raise
+                trace_click("الدردشة: لم تُفتح صفحتها: " + (str(exc).splitlines() or [type(exc).__name__])[0][:120])
+                if net_down():
+                    self.wait_net()
+                elif attempt == 3:
+                    raise ChatProblem("تعذّر فتح الدردشة. تأكد من اتصال الإنترنت ثم أعد المحاولة.") from exc
+                self.page.wait_for_timeout(1500)
+
+    def await_key(self, said: dict | None) -> None:
+        """(A turn while the chat's page is open for the account's key.)"""
+        if said and (said.get("found") or said.get("pages")):
+            self.has_key = True
+            if chat_key_seen(said.get("found")):
+                self.say("حُفظ مفتاح الحساب، ويكمل الجمع…", len(self.tweets))
+            return
+        door, now = self.door, time.monotonic()
+        problem = door.tend()
+        if problem:
+            raise ChatProblem(problem)
+        since = now - door.shown if door.shown else 0
+        if since > 12 and not door.looked:
+            door.looked = True
+            count = self.look_through()
+            trace_click(f"الدردشة: لم تستعمل صفحتها مفتاحًا بعد، ففُحص المحفوظ في المتصفح ({count})")
+        elif since > 24 and not self.group_opened:
+            self.group_opened = True
+            trace_click("الدردشة: يُفتح القروب نفسه ليظهر المفتاح")
+            self.open(f"https://x.com/i/chat/{self.group}")
+        elif now - self.waiting > CHAT_KEY_SECONDS or (self.group_opened and since > 20 and door.used_key()):
+            trace_page(self.page, "الدردشة: لم يظهر فيها مفتاح يفتح القروب")
+            self.has_key = self.anyway = True       # (on with what the key kept before opens, if there is one)
+            self.work.end()                         # (its news are "lost": begun again)
+
+    def look_through(self) -> int:
+        try:
+            return int(self.work.ask("search", ms=8000) or 0)
+        except Exception as exc:
+            if browser_closed_error(exc):
+                raise
+            return 0
+
+    def find_way(self, heard) -> bool:
+        """(The chat open at the group.) Where X's page asks for a group's messages now: from what it asked as it opened, or
+        what its scripts say. heard: the web key its questions carry is wanted too. True when that is something new."""
+        name = "GetConversationPageQuery"
+        dug = False
+        until = time.monotonic() + 90
+        while time.monotonic() < until:
+            if self.should_stop():
+                raise JobStopped
+            problem = self.door.tend()
+            if problem:
+                raise ChatProblem(problem)
+            if asked_in_chat(self.page, name):      # (X's page asked it: where it was asked from here, or elsewhere)
+                moved = learn_from_chat(self.page)
+                return learn_chat(keys={x_web_keys(self.page)[1]: heard.bearer}) or moved if heard is not None and heard.bearer else moved
+            if self.door.shown and time.monotonic() - self.door.shown > 15 and not dug:
+                dug = True
+                if dig_routes(self.page, self.should_stop):
+                    return True
+            self.page.wait_for_timeout(1000)
+        return False
+
+    # ---- waits
+
+    def wait_net(self) -> None:
+        said = wait_for_internet(self.should_stop, self.on_progress)
+        if said == "stopped":
+            raise JobStopped
+        if said == "gone":
+            raise ChatProblem(f"لا يوجد اتصال بالإنترنت منذ {NET_WAIT_MAX_SECONDS // 60} دقيقة. شغّل المهمة بعد عودته.")
+
+    def pause(self, seconds: int) -> None:
+        trace_click(f"الجمع المباشر: X طلب التوقف {seconds} ث، ثم المتابعة من الموضع نفسه")
+        until = time.monotonic() + seconds
+        shown = None
+        while (left := until - time.monotonic()) > 0:
+            if self.should_stop():
+                raise JobStopped
+            if shown is None or shown - left >= 5:
+                shown = left
+                self.say(f"X أوقف طلب الرسائل مؤقتًا. جُمعت {len(self.tweets)}، والمتابعة من الموضع نفسه بعد {int(left) // 60}:{int(left) % 60:02d}.", len(self.tweets))
+            self.page.wait_for_timeout(min(left, 1.0) * 1000)
+
+
+def asked_in_chat(page, *names) -> dict:
+    """What X's page now open asked of these questions, and how ({name: {"at", "vars", "rest"}})."""
+    try:
+        page.evaluate(CHAT_TOOLS_JS)
+        said = page.evaluate("(names) => window.__ggChat.heard({names})", list(names))
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
+        return {}
+    return {name: row for name, row in said.items() if isinstance(row, dict)} if isinstance(said, dict) else {}
+
+
+def learn_from_chat(page, *names) -> bool:
+    """Where X's chat page now open puts these questions (all of them when none is named). True when that is something new."""
+    known = chat_routes(learned_chat())
+    fresh = {}
+    for name, row in asked_in_chat(page, *(names or CHAT_QUESTIONS)).items():
+        first = known[name][0]
+        words = {word: value for word, value in row["vars"].items() if word not in CHAT_QUESTIONS[name][2]}
+        if row["at"] != first["at"] or row["rest"] != first["rest"] or set(words) - set(first["vars"]):
+            fresh[name] = {"at": row["at"], "vars": words, "rest": row["rest"]}
+    if not fresh or not learn_chat(fresh):
+        return False
+    trace_click("الدردشة: عُرف من صفحة X مكان " + "، ".join(f"{name} {row['at'].split('/')[-2]}" for name, row in fresh.items()))
+    return True
+
+
+def dig_routes(page, should_stop=None) -> bool:
+    """The same from X's scripts, for what its page did not ask here. True when that is something new."""
+    work = ChatWork(page, "dig", names=list(CHAT_QUESTIONS))
+    work.begin()
+    ids: dict = {}
+    until = time.monotonic() + 45
+    while time.monotonic() < until and not (should_stop and should_stop()):
+        said = work.news()
+        if said is None:
+            break
+        for row in said.get("pages") or []:
+            ids = row
+        if said.get("over"):
+            break
+    work.end()
+    known = chat_routes(learned_chat())
+    fresh = {}
+    for name, found in ids.items():
+        new = [query_id for query_id in found if all(f"/{query_id}/" not in row["at"] for row in known.get(name, []))]
+        if new:
+            fresh[name] = {"at": f"{CHAT_HOSTS[0]}/{new[0]}/{name}", "vars": CHAT_QUESTIONS[name][1], "rest": {}}
+    trace_click("الدردشة: في ملفات X: " + ("، ".join(f"{name} {'/'.join(found) or '-'}" for name, found in ids.items()) or "لا شيء"))
+    return bool(fresh) and learn_chat(fresh)
+
+
+def collect_group(page, group_name: str, stop_id: str, pin: str, should_stop, say, on_progress) -> tuple[list[dict], int]:
+    """(the group's tweets from the newest message back to the chosen one, with it: each once, the newest first · how
+    many of the messages did not open). ChatProblem when that could not be done."""
+    group = group_chat_id(group_name)
+    if not group:
+        raise ChatProblem("لم يُعرف هذا القروب بعد. اضغط «عرض القروبات» واختره من القائمة ثم أعد التنفيذ.")
+    began = time.monotonic()
+    say("جمع تغريدات القروب مباشرة…", 0)
+    collect = GroupCollect(page, group, stop_id, pin, should_stop, say, on_progress)
+    collect.run()
+    items = []
+    for tweet, by in collect.tweets.items():
+        url = f"https://x.com/{by}/status/{tweet}" if by and by.lower() not in _HANDLE_NOT_A_USER else f"https://x.com/i/web/status/{tweet}"
+        if not tweet_is_ignored(url):
+            items.append({"url": url, "text": "تغريدة"})
+    trace_click(f"الجمع المباشر: {len(items)} تغريدة من {collect.messages} رسالة في {time.monotonic() - began:.1f} ث ({collect.asked} دفعات"
+                + (f"، لم تُفتح {collect.closed}" if collect.closed else "") + ")")
+    return items, collect.closed
+
+
+# What the groups are shown by. Both ways of showing them («عرض القروبات»: asked directly, then from the opened chat, in
+# turns) give a group the same label, for its chosen tweet is kept by it: the one it had, while its name is the same.
+GROUP_LABEL_MAX = 80
+
+
+def bare_name(name) -> str:
+    """A name by its letters and digits alone (X's page may draw an emoji as a picture, and its text comes without it)."""
+    return "".join(letter for letter in unicodedata.normalize("NFKC", str(name or "")).casefold() if letter.isalnum())
+
+
+def nameless_label(digits: str) -> str:
+    return f"قروب {digits[-6:]}"
+
+
+def group_labels(named: bool = True) -> dict[str, str]:
+    """{a group's number: the label it was last shown by}. named: not the ones shown for want of a name."""
+    with group_ids_lock:
+        rows = [(group_digits(value), label) for label, value in group_ids.items()]
+    return {digits: label for digits, label in rows if digits and not (named and label == nameless_label(digits))}
+
+
+def label_groups(rows: list[dict], whole: bool = True) -> list[str]:
+    """The groups' labels, in their order, each kept with its group's id: rows are {"id", "name", "invite", "members",
+    "shut"} (see CHAT_TOOLS_JS). whole: they are all the account's groups (else a label of one not among them stays its)."""
+    def clean(name) -> str:
+        return re.sub(r"\s+", " ", str(name or "")).strip()[:GROUP_LABEL_MAX].strip()
+
+    numbered = r" \(\d{1,2}\)$"
+    had = group_labels()
+    here = {group_digits(row.get("id")) for row in rows}
+    labels: list[str] = []
+    with group_ids_lock:
+        store = _group_store(current_account())
+        ids, paths = store["groups"], store["paths"]
+        before = (dict(ids), dict(paths))
+        owners = {label: group_digits(value) for label, value in ids.items()}
+        for row in rows:
+            digits, name = group_digits(row.get("id")), clean(row.get("name"))
+            old = had.get(digits, "")
+            if old and (not name or bare_name(name) in (bare_name(old), bare_name(re.sub(numbered, "", old)))):
+                label = old
+            else:
+                label = name or clean(row.get("invite")) or (not row.get("shut") and clean(row.get("members"))) or nameless_label(digits)
+            plain, number = re.sub(numbered, "", label) if label == old else label, 1
+            while label in labels or (owners.get(label, digits) not in (digits, "") and (owners[label] in here or not whole)):
+                number += 1
+                label = f"{plain[:GROUP_LABEL_MAX - 5]} ({number})"
+            labels.append(label)
+            if digits:
+                for kept, value in ((ids, f"dm-conversation-item-g{digits}"), (paths, f"/i/chat/g{digits}")):
+                    kept.pop(label, None)           # (the last one shown is the last in the file)
+                    kept[label] = value
+        for kept in (ids, paths):
+            while len(kept) > 600:
+                kept.pop(next(iter(kept)))
+        if (ids, paths) != before or list(ids) != list(before[0]):
+            save_group_ids_unlocked()
+    return labels
+
+
+class GroupsAsk:
+    """The account's groups as X's list gives them, asked from inside the page now on X. groups: rows for label_groups;
+    left: why the last of them did not come; how: "done", or what went wrong. find: X's chat is open in this page, and
+    its key is wanted too (see ChatDoor)."""
+
+    def __init__(self, page, find: bool = False):
+        self.page = page
+        self.groups: list[dict] = []
+        self.left, self.how = "", "lost"
+        self.lost, self.over, self.looked = 0, False, not find
+        self.began = time.monotonic()
+        self.work = ChatWork(page, "groups", find=find, names=[f"g{digits}" for digits in group_labels()])
+        self.work.begin()
+
+    def look(self, wait_ms: int = 1000) -> None:
+        """What came by now."""
+        if self.over:
+            return
+        said = self.work.news(wait_ms)
+        if said is None:                            # (a task is moving the page: asked again on the next one)
+            self.lost += 1
+            self.over = self.lost > 8
+            if not self.over:
+                self.page.wait_for_timeout(250 * self.lost)
+                self.work.begin()
+            return
+        for row in said.get("pages") or []:
+            self.groups, self.left = row.get("groups") or [], str(row.get("left") or "")
+        self.how, self.over = str(said.get("how") or ""), bool(said.get("over"))
+        if self.over:
+            chat_key_seen(said.get("found"))
+        elif self.how == "key" and not self.looked and time.monotonic() - self.began > 10:
+            self.looked = True
+            try:
+                trace_click(f"الدردشة: لم تستعمل صفحتها مفتاحًا بعد، ففُحص المحفوظ في المتصفح ({self.work.ask('search', ms=8000)})")
+            except Exception as exc:
+                if browser_closed_error(exc):
+                    raise
+
+    def finish(self, seconds: float = 40.0) -> "GroupsAsk":
+        while not self.over and time.monotonic() - self.began < seconds:
+            self.look()
+        self.work.end()
+        trace_click(f"القروبات من X مباشرة: {len(self.groups)} ({self.how}{'، بقية لم تصل: ' + self.left if self.left else ''})")
+        return self
+
+    def named(self) -> bool:
+        """Whether X's list came whole, with every group's name."""
+        self.look(0)
+        known = group_labels()
+        return self.how == "done" and not self.left and bool(self.groups) and all(
+            row.get("name") or not row.get("shut") or group_digits(row.get("id")) in known for row in self.groups)
+
+    def all_among(self, digits: set[str]) -> bool:
+        """Whether X's list came whole, and each of its groups is among these."""
+        self.look(0)
+        return bool(self.groups) and not self.left and {group_digits(row.get("id")) for row in self.groups} <= digits
+
+
+working_pages: dict[str, dict] = {}         # an account's key -> the browser its work goes on in now (_run_on_account_browser)
+
+
+def working_page(auth_token: str):
+    """The page the account's task is working in now, when a question may be put in it beside that work: in the app (its
+    browser answers any thread), with the page on X. None otherwise."""
+    page = (working_pages.get(profile_key(auth_token)) or {}).get("page") if IN_APP else None
+    return page if _page_open(page) and on_x(page) else None
+
+
+def show_group_labels(rows: list[dict], left: str = "", opened: bool = False) -> tuple[list[str], str]:
+    """(their labels, what is said of them): how many, and what is missing in them. opened: from X's chat itself."""
+    labels = label_groups(rows, whole=not left)
+    nameless = sum(1 for row, label in zip(rows, labels) if label.startswith(nameless_label(group_digits(row.get("id")))))
+    said = f"ظهر {len(labels)} قروب" + (f"، {nameless} منها بلا اسم" if nameless else "") + ("، ولم تصل البقية" if left else "")
+    if (nameless or left) and not opened:
+        return labels, said + ". اضغط «عرض القروبات» مرة أخرى لتُفتح الدردشة وتظهر كاملة."
+    return labels, said + ". اختر واحدًا ثم اضغط تنفيذ."
+
+
+def groups_from_chat(page, pin: str, settle: bool, settle_seconds: int) -> tuple[list[str], str | None, str]:
+    """The groups as X's chat shows them: opened, its groups scrolled through to the end. With the account's key seen there,
+    their names are X's own (an emoji too), and one the scrolling missed is added."""
+    with ChatDoor(page, pin) as door:
+        error = None if chat_inbox_open(page) and chat_key_from_chat(page) else open_chat(page, pin, door)
+        if error and not door.used_key():
+            return [], error, ""
+        learn_from_chat(page)
+        listed = GroupsAsk(page, find=True)
+        rows: list[dict] = []
+        if inbox_item_count(page):
+            show_groups_only(page)
+            until = time.monotonic() + (max(1, min(120, int(settle_seconds))) if settle else 0)
+            while time.monotonic() < until and not listed.named():
+                page.wait_for_timeout(1000)         # («انتظار», for them all to come: X's own list says when they have)
+            rows = collect_groups(page, listed)
+        listed.finish(30 if rows else 60)
+        if listed.how == "routes" and (learn_from_chat(page) or dig_routes(page)):
+            listed = GroupsAsk(page, find=True).finish()
+    known = {group_digits(row.get("id")): row for row in listed.groups}
+    shown = {group_digits(row["id"]) for row in rows}
+    for row in rows:
+        row["name"] = (known.get(group_digits(row["id"])) or {}).get("name") or row["name"]
+    rows += [row for digits, row in known.items() if digits not in shown]
+    if not rows:
+        return [], error or "فُتحت الدردشة لكن لم تظهر قروبات.", ""
+    labels, said = show_group_labels(rows, opened=True)
+    return labels, None, said
+
+
+def chat_key_from_chat(page) -> bool:
+    """Whether the browser keeps this account's key, and it came from the chat itself."""
+    try:
+        page.evaluate(CHAT_TOOLS_JS)
+        return page.evaluate("(given) => window.__ggChat.holds(given)", {"who": session_cookies(page)[1]}) == "chat"
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
+        return False
+
+
+def fetch_group_names(auth_token: str, pin: str, settle: bool = False, settle_seconds: int = 10, direct: bool = False,
+                      busy: bool = False) -> tuple[list[str], str | None, str]:
+    """(the labels of the account's groups, why there are none, what is said of them). direct: asked of X without the chat,
+    else from the opened chat. busy: the account has a task working: asked beside it, in its page (direct only)."""
+    def straight(page):
+        listed = GroupsAsk(page).finish()
+        if not listed.groups:
+            return [], "لم تصل القروبات بالطلب المباشر. اضغط «عرض القروبات» مرة أخرى لتُفتح الدردشة.", ""
+        labels, said = show_group_labels(listed.groups, listed.left or ("" if listed.how == "done" else listed.how))
+        return labels, None, said
+
     def work(page):
         status = session_status(page)
         if status != "in":
-            return [], SESSION_PROBLEMS[status]
+            return [], SESSION_PROBLEMS[status], ""
         handle = read_session_username(page)
         if handle:
             remember_session(auth_token, handle, pin)
-        error = open_chat(page, pin)
-        if error:
-            return [], error
-        show_groups_only(page)
-        if settle:
-            page.wait_for_timeout(max(1, min(120, int(settle_seconds))) * 1000)
-        names = collect_groups(page)
-        if not names:
-            return [], "فُتحت الدردشة لكن لم تظهر قروبات."
-        return names, None
+        return straight(page) if direct else groups_from_chat(page, pin, settle, settle_seconds)
+
+    if busy:
+        page = working_page(auth_token) if direct else None
+        if page is None:
+            return [], ("هذا الحساب يعمل على مهمة الآن. اختر من القروبات المعروضة سابقًا، "
+                        "أو اعرض القروبات بعد انتهاء مهامه."), ""
+        with as_account(profile_key(auth_token)):
+            return straight(page)
     try:
         return run_on_browser(auth_token, work)
-    except Exception:
-        return [], "تعذّر فتح المتصفح."
+    except Exception as exc:
+        with as_account(profile_key(auth_token)):
+            trace_click("عرض القروبات: " + (str(exc).splitlines() or [type(exc).__name__])[0][:160])
+        return [], "تعذّر فتح المتصفح.", ""
 
 
 class JobStopped(Exception):
@@ -16353,7 +17847,7 @@ def run_group_job(job_id: str, auth_token: str, pin: str, group_name: str, reque
                 publish_job(job_id, phase="act", collected=len(items), requested=len(items), items=items,
                             message=f"بدأ تنفيذ الإجراءات على {len(items)} تغريدة من الروابط.")
             elif not items:
-                publish_job(job_id, phase="login", message="التحقق من الجلسة ثم فتح القروب مباشرة…")
+                publish_job(job_id, phase="login", message="التحقق من الجلسة…")
                 problem = sign_in_problem()
                 if problem:
                     publish_job(job_id, status="done", success=False, message=problem)
@@ -16362,8 +17856,22 @@ def run_group_job(job_id: str, auth_token: str, pin: str, group_name: str, reque
                 handle = read_session_username(page)
                 if handle:
                     remember_session(auth_token, handle, pin)
-                publish_job(job_id, status="done", success=False, message="التجميع غير موجود في هذه النسخة.")
-                return
+
+                def say(text: str, collected: int) -> None:
+                    publish_job(job_id, phase="collect", collected=collected, requested=0, message=text)
+
+                try:
+                    items, closed = collect_group(page, group_name, stop_id, pin, lambda: job_cancelled(job_id), say, on_progress)
+                except ChatProblem as problem:
+                    publish_job(job_id, status="done", success=False, message=str(problem))
+                    return
+                if not items:
+                    publish_job(job_id, status="done", success=False, message="لا توجد تغريدات للتنفيذ.")
+                    return
+                remember_collected(items, group_name)
+                prefix = []
+                publish_job(job_id, phase="act", collected=len(items), requested=len(items), items=items,
+                            message=f"جُمعت {len(items)} تغريدة من القروب" + (f" ({closed} رسالة لم تُفتح)" if closed else "") + "، وبدأ التنفيذ.")
             elif problem := sign_in_problem():
                 publish_job(job_id, status="done", success=False, message=problem)
                 return
@@ -18345,22 +19853,28 @@ def groups_endpoint(access_path: str):
     settle = bool(data.get("wait"))
     settle_seconds = parse_requested_count(data.get("wait_seconds")) or 10
     settle_seconds = max(1, min(120, settle_seconds))
-    if account_busy(hashlib.sha256(auth_token.encode("utf-8")).hexdigest()):
-        # Its browser is taken by a task (or will be): the groups list would wait until all of them end.
-        return jsonify(success=False, message="هذا الحساب يعمل على مهمة الآن. اختر من القروبات المعروضة سابقًا، "
-                                              "أو اعرض القروبات بعد انتهاء مهامه.", groups=[])
+    # (busy: its browser is taken by a task, or will be. The chat is not opened then; the direct way may ask beside the task)
+    busy = account_busy(hashlib.sha256(auth_token.encode("utf-8")).hexdigest())
+    with as_account(profile_key(auth_token)):
+        before = group_labels(named=False)
     try:
-        names, error = fetch_group_names(auth_token, pin, settle, settle_seconds)
+        names, error, said = fetch_group_names(auth_token, pin, settle, settle_seconds, direct=str(data.get("mode") or "") == "direct", busy=busy)
     except Exception:
         app.logger.warning("group list failed")
         return jsonify(success=False, message="تعذّر فتح الدردشة."), 502
     if error:
         return jsonify(success=False, message=error, groups=[])
-    current_group = str(account_screen(auth_token).get("group") or "")     # (this account's own)
-    if current_group not in names:
-        current_group = ""
-    save_screen(auth_token=auth_token, chat_pin=pin, groups=names, group=current_group)
-    return jsonify(success=True, groups=names, message=f"ظهر {len(names)} قروب.")
+    # (a group shown by another name now keeps its chosen tweet, and stays chosen)
+    with as_account(profile_key(auth_token)):
+        now = group_labels(named=False)
+    renamed = {label: now[digits] for digits, label in before.items() if digits in now and now[digits] != label and now[digits] in names}
+    screen = account_screen(auth_token)            # (this account's own)
+    current_group = str(screen.get("group") or "")
+    current_group = renamed.get(current_group, current_group)
+    stops = sorted((screen.get("stops") or {}).items(), key=lambda row: row[0] in renamed)
+    save_screen(auth_token=auth_token, chat_pin=pin, groups=names, group=current_group if current_group in names else "",
+                stops=clean_group_stops({renamed.get(name, name): link for name, link in stops}))
+    return jsonify(success=True, groups=names, renamed=renamed, message=said)
 
 
 @app.post("/<access_path>/group-run")
@@ -18447,13 +19961,13 @@ def group_run_endpoint(access_path: str):
                                               "انتظر انتهاء بعضها ثم أضف مهمة جديدة."), 429
     owner = session.get("csrf_token", "")
     client_id = request_client_id()
-    start_phase, start_message = ("prepare", "التحقق من الجلسة…") if by_links else ("login", "فتح القروب…")
+    start_phase, start_message = "prepare" if by_links else "login", "التحقق من الجلسة…"
     if by_links:
         job_id, job_key = begin_job(owner, client_id, requested_count, "prepare", "التحقق من الجلسة…", "execute", group_name)
         # The group chosen on the page, and its tweet, stay as they were for the next group task.
         save_screen(auth_token=auth_token, actions=requested_actions, job_id=job_id, job_key=job_key, started_at=time.time())
     else:
-        job_id, job_key = begin_job(owner, client_id, requested_count, "login", "فتح القروب…", "execute", group_name)
+        job_id, job_key = begin_job(owner, client_id, requested_count, "login", start_message, "execute", group_name)
         stops = dict(account_screen(auth_token).get("stops") or {})
         stops[group_name] = stop_raw[:300]              # (it stays in its group's box: only the box's «مسح» empties it)
         save_screen(

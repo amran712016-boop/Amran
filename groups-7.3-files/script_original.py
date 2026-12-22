@@ -157,6 +157,99 @@ def trace_page(page, why: str) -> None:
     except Exception as exc:
         snap = type(exc).__name__ + ": " + str(exc)[:160]
     trace_click(why + " | " + str(snap)[:450])
+
+
+_x_interfaces: dict[int, str] = {}          # id(page) -> "new" or "old": what its last page of X was
+
+
+def x_interface(page) -> str:
+    """Which of X's interfaces this page is in: "new", "old", or "" when that is not known (see X_NEW_UI_JS)."""
+    try:
+        said = page.evaluate("() => window.__ggUi ? [window.__ggUi.kind, window.__ggUi.version] : null")
+        kind, version = str(said[0]), str(said[1])
+    except Exception:
+        kind = version = ""
+    if kind in ("new", "old") and _x_interfaces.get(id(page)) != kind:
+        if kind == "new":
+            trace_click(f"واجهة X: الجديدة (إصدار {version[:40]})")
+        elif id(page) in _x_interfaces:
+            trace_click("واجهة X: القديمة")
+        _x_interfaces[id(page)] = kind
+    return kind or _x_interfaces.get(id(page), "")
+
+
+# How X's newer interface is built around something that was not found there (its tags, its buttons' labels and states; no
+# post's words and no one's name), for the log.
+X_SKETCH_JS = r"""(what) => {
+  const ui = window.__ggUi || {};
+  if (ui.kind !== "new") return "";
+  const KEEP = ["role", "data-slot", "data-engagement-action", "data-testid", "aria-label", "aria-pressed", "aria-haspopup", "aria-expanded",
+    "aria-modal", "aria-disabled", "aria-autocomplete", "disabled", "data-disabled", "data-open", "data-closed", "data-popup-open", "type", "placeholder"];
+  const shown = (node) => node.getClientRects().length > 0;
+  const plain = (text) => (text || "").replace(/\s+/g, " ").trim();
+  // (no one's name and no tweet's number)
+  const bare = (text) => plain(text).replace(/@\w+/g, "@…").replace(/\d{5,}/g, "N");
+  const where = (href) => bare(href.replace(/^https?:\/\/(?:www\.)?(?:x|twitter)\.com/, "").replace(/^\/(?!i\/|compose\/|home\b|settings\b)[A-Za-z0-9_]{1,15}(?=\/|$)/, "/h")).slice(0, 50);
+  const one = (node) => {
+    const tag = node.tagName.toLowerCase(), parts = [];
+    for (const name of KEEP) {
+      if (!node.hasAttribute(name)) continue;
+      const value = bare(node.getAttribute(name)).slice(0, 40);
+      parts.push(name.replace(/^(?:data|aria)-/, "") + (value ? "=" + value : ""));
+    }
+    const icon = ["href", "xlink:href", "data-icon"].map((name) => node.getAttribute(name)).find(Boolean);
+    if (tag === "use" || (tag === "svg" && node.hasAttribute("data-icon"))) parts.push(icon || "?");
+    else if (tag === "a") parts.push("→" + where(node.getAttribute("href") || ""));
+    if (tag === "button" && /\bbg-btn-\w+/.test(node.getAttribute("class") || "")) parts.push(/\bbg-btn-\w+/.exec(node.getAttribute("class"))[0]);
+    if (/^(?:button)$/.test(tag) || /^(?:menuitem|option|button)$/.test(node.getAttribute("role") || "")) {
+      if (plain(node.textContent)) parts.push("«" + bare(node.textContent).slice(0, 24) + "»");
+    }
+    return parts.length || /^(?:button|textarea|form|article)$/.test(tag) ? tag + (parts.length ? "[" + parts.join(" ") + "]" : "") : "";
+  };
+  const draw = (root, most, skip) => [root, ...root.querySelectorAll("*")]
+    .filter((node) => (node.closest("svg") || shown(node)) && !(skip && skip(node))).map(one).filter(Boolean).slice(0, most).join(" ");
+  const out = [where(location.pathname + location.search) + (ui.error ? " !" + ui.error : "")];
+  if (what === "menu") {
+    const open = [...document.querySelectorAll('[role="menu"], [role="dialog"], [role="listbox"], [data-base-ui-portal]')]
+      .filter((node, index, all) => shown(node) && !all.some((other) => other !== node && node.contains(other)));
+    out.push(open.length ? open.map((node) => draw(node, 40)).join(" | ") : "لا قائمة مفتوحة");
+  } else if (what === "reply") {
+    const boxes = [...document.querySelectorAll('textarea, [role="textbox"], [contenteditable="true"]')].filter(shown);
+    const homes = [...new Set(boxes.map((box) => box.closest('[role="dialog"]') || box.closest("form") || box))];
+    out.push(`مربعات ${boxes.length}`, ...homes.map((node) => draw(node, 60)));
+    if (!homes.length) out.push(...[...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="alert"]')].filter(shown).map((node) => draw(node, 40)));
+  }
+  if (what === "post" || what === "gone" || (what === "reply" && out.length < 3)) {
+    const all = [...document.querySelectorAll("article")], top = all.filter((node) => shown(node) && !node.parentElement.closest("article"));
+    const id = (/\/status\/(\d+)/.exec(location.pathname) || [])[1];
+    const post = top.find((node) => id && node.querySelector(`a[href*="/status/${id}"]`)) || top[0];
+    out.push(`منشورات ${all.length}/${top.length}/${document.querySelectorAll('article[data-testid="tweet"]').length}`);
+    if (post) {
+      const own = (node) => node === post || node.closest("article") === post;
+      const said = (node) => /^(?:BUTTON|A|USE)$/i.test(node.tagName) || node.matches('[data-engagement-action], [role="group"], [role="button"], article');
+      out.push(draw(post, 60, (node) => !own(node) || !said(node)));
+    } else {
+      const main = document.querySelector("main") || document.body;          // (no post at all: X's own words there)
+      out.push("«" + bare(main ? main.innerText : "").slice(0, 200) + "»");
+    }
+  }
+  return out.join(" ¦ ");
+}"""
+SKETCHES_MOST = 12                          # (in one run of the program)
+_sketches: dict[str, int] = {}
+
+
+def sketch_page(page, what: str) -> None:
+    """In X's newer interface only: what it shows of `what` ("post", "menu" or "reply"), in the log."""
+    if x_interface(page) != "new" or sum(_sketches.values()) >= SKETCHES_MOST or _sketches.get(what, 0) >= SKETCHES_MOST // 3:
+        return
+    _sketches[what] = _sketches.get(what, 0) + 1
+    try:
+        drawn = str(page.evaluate(X_SKETCH_JS, what) or "")
+    except Exception as exc:
+        drawn = type(exc).__name__ + ": " + str(exc)[:160]
+    for at in range(0, min(len(drawn), 1600), 400):
+        trace_click(f"واجهة X الجديدة [{what} {at // 400 + 1}] " + drawn[at:at + 400])
 SESSIONS_PATH = DATA_DIR / "sessions.json"
 JOBS_PATH = DATA_DIR / "jobs.json"
 # This run of the program. A task finished in an earlier run (its card with «إعادة المحاولة» buttons) is not shown
@@ -7599,6 +7692,8 @@ def click_box(page, box: dict) -> None:
 def read_action_state(page, status_id: str, actions: list[str]) -> dict | None:
     payload = page.evaluate(
         """({statusId, names, scroll}) => {
+          if (window.__ggUi) window.__ggUi.look();                  // (X's newer interface: its buttons named as they are now)
+          const newer = (window.__ggUi || {}).kind === "new";       // (those names alone say what each one is)
           const articles = [...document.querySelectorAll('article[data-testid="tweet"]')];
           const boxOf = (el) => {
             if (!el) return null;
@@ -7610,7 +7705,7 @@ def read_action_state(page, status_id: str, actions: list[str]) -> dict | None:
           if (statusId) {
             card = articles.find((article) => [...article.querySelectorAll('a[href*="/status/"]')].some((node) => (node.getAttribute("href") || "").includes("/status/" + statusId)));
           }
-          if (!card) card = articles[0] || null;
+          if (!card && (!newer || location.pathname.includes("/status/" + statusId))) card = articles[0] || null;
           if (!card) return null;
           if (scroll) { try { card.scrollIntoView({block: "center"}); } catch (error) {} }
           const map = {repost: ["unretweet", "retweet"], like: ["unlike", "like"], bookmark: ["removeBookmark", "bookmark"]};
@@ -7623,7 +7718,7 @@ def read_action_state(page, status_id: str, actions: list[str]) -> dict | None:
           const scopeOf = (article) => (article && article.closest("[data-testid='cellInnerDiv']")) || article;
           const findBtn = (root, testid) => {
             if (!root) return null;
-            const re = labelOf[testid];
+            const re = newer ? null : labelOf[testid];
             const nodes = [];
             const tagged = root.querySelector('[data-testid="' + testid + '"]');
             if (tagged) nodes.push(tagged);
@@ -7661,6 +7756,8 @@ def read_action_state(page, status_id: str, actions: list[str]) -> dict | None:
 
 ACTION_BUTTON_PROBE_JS = r"""
 ({statusId, testid, scroll}) => {
+  if (window.__ggUi) window.__ggUi.look();
+  const newer = (window.__ggUi || {}).kind === "new";
   const labelOf = {
     reply: /reply|رد/i, retweet: /repost|retweet|إعادة النشر|اعادة النشر/i,
     unretweet: /undo repost|unretweet|تم إعادة|إلغاء إعادة/i,
@@ -7673,10 +7770,10 @@ ACTION_BUTTON_PROBE_JS = r"""
     card = articles.find((article) => [...article.querySelectorAll('a[href*="/status/"]')]
       .some((node) => (node.getAttribute("href") || "").includes("/status/" + statusId)));
   }
-  if (!card) card = articles[0] || null;
+  if (!card && (!newer || location.pathname.includes("/status/" + statusId))) card = articles[0] || null;
   if (!card) return null;
   const root = card.closest('[data-testid="cellInnerDiv"]') || card;
-  const re = labelOf[testid];
+  const re = newer ? null : labelOf[testid];
   const nodes = [];
   const tagged = root.querySelector('[data-testid="' + testid + '"]');
   if (tagged) nodes.push(tagged);
@@ -8108,7 +8205,8 @@ def web_mutate(page, status_id: str, action: str, text: str = "") -> dict:
 # nothing: where it landed is kept, the aim corrected from it, and the button touched again. X's notice over a button
 # (such as «تمت الإضافة إلى العلامات المرجعية») lets the touch through to it. There is no silent press: a button no touch
 # could reach is left not done (TAP_MISSED, retried later), never pressed through the page.
-SEND_SELECTOR = '[data-testid="tweetButtonInline"]:not([aria-disabled="true"]), [data-testid="tweetButton"]:not([aria-disabled="true"])'
+SEND_SELECTOR = ('[data-testid="tweetButtonInline"]:not([aria-disabled="true"]):not(:disabled), '
+                 '[data-testid="tweetButton"]:not([aria-disabled="true"]):not(:disabled)')
 REPOST_CONFIRM_SELECTOR = '[data-testid="retweetConfirm"], [data-testid="confirmationSheetConfirm"]'
 TAP_TRIES = 4
 TAP_HOLD_MS = 50
@@ -8121,6 +8219,8 @@ TAP_MISSED_NOTE = "اللمسة لم تصب الزر"          # (a reply's, aft
 TAP_ARM_JS = r"""
 ({statusId, testid, selector, arm}) => {
   // The button: the tweet's own (by its data-testid, else by its label), or the last one showing for a selector.
+  if (window.__ggUi) window.__ggUi.look();
+  const newer = (window.__ggUi || {}).kind === "new";
   let button = null;
   if (selector) {
     const shown = [...document.querySelectorAll(selector)].filter((node) => node.getClientRects().length);
@@ -8134,13 +8234,13 @@ TAP_ARM_JS = r"""
     };
     const articles = [...document.querySelectorAll('article[data-testid="tweet"], [data-testid="tweet"]')];
     const card = articles.find((article) => statusId && [...article.querySelectorAll('a[href*="/status/"]')]
-      .some((node) => (node.getAttribute("href") || "").includes("/status/" + statusId))) || articles[0] || null;
+      .some((node) => (node.getAttribute("href") || "").includes("/status/" + statusId))) || ((!newer || location.pathname.includes("/status/" + statusId)) && articles[0]) || null;
     if (card) {
       const root = card.closest('[data-testid="cellInnerDiv"]') || card;
       const nodes = [];
       const tagged = root.querySelector('[data-testid="' + testid + '"]');
       if (tagged) nodes.push(tagged);
-      const re = labelOf[testid];
+      const re = newer ? null : labelOf[testid];
       if (re) {
         for (const node of root.querySelectorAll("button, [role='button']")) {
           const label = node.getAttribute("aria-label") || "";
@@ -8360,6 +8460,7 @@ def press_in_app(page, status_id: str, action: str, testid: str) -> str:
     why = tap_button(page, f"{action} {status_id}", {"statusId": status_id, "testid": testid})
     if why == "missing":
         trace_page(page, f"{action} الزر غير موجود")
+        sketch_page(page, "post")
         return why
     if why:
         return "" if press_directly(page, status_id, action, testid, why) else why
@@ -8401,6 +8502,7 @@ def tap_repost_confirm(page, status_id: str = "") -> str:
             break
         if time.monotonic() >= end:
             trace_click("repost: لم تظهر قائمة إعادة النشر")
+            sketch_page(page, "menu")
             return ""                               # (X's answer, or the button, says what came of the press)
         page.wait_for_timeout(100)
     target = {"selector": REPOST_CONFIRM_SELECTOR}
@@ -8438,6 +8540,7 @@ def press_action_button(page, path: str, status_id: str, action: str) -> str:
         trace_click(f"{action} {status_id} فحص {info}")
         if not info or not info.get("box"):
             trace_page(page, f"{action} الزر غير موجود")
+            sketch_page(page, "post")
             return "missing"
         if not info.get("inView") or str((info or {}).get("blocker") or "") == "BottomBar":
             probe(True)
@@ -8466,6 +8569,19 @@ X_ERROR = "تعذر التنفيذ: رفضه X"                 # (X answered th
 # button on for a moment, then puts it back: the button alone would say «done». So the answer to X's request is read
 # (FavoriteTweet, CreateRetweet, CreateBookmark, CreateTweet); when it is not seen, the button must stay on.
 ACTION_REQUESTS = {"like": "FavoriteTweet", "repost": "CreateRetweet", "bookmark": "CreateBookmark", "comment": "CreateTweet"}
+# In X's newer interface the requests go to another address, and most are named after the part of the page that makes them
+# («likeButtonFavoriteMutation», «retweetButtonRetweetMutation», «createTweetMutation»): they are told by the words in
+# their names. One whose name says nothing is told by the field X answers it in, and by its name from then on.
+NEW_REQUESTS_ADDRESS = "https://api.x.com/graphql/"
+NEW_ACTION_REQUESTS = {
+    "like": re.compile(r"(?!.*un(?:favorite|like)).*(?:favorite|like).*mutation$", re.I),
+    "repost": re.compile(r"(?!.*(?:unretweet|unrepost|undo|delete|remove)).*(?:retweet|repost).*mutation$", re.I),
+    "bookmark": re.compile(r"(?!.*(?:unbookmark|delete|remove|folder|collection)).*bookmark.*mutation$", re.I),
+    "comment": re.compile(r"(?!.*(?:delete|draft|schedul|edit|card|poll|media)).*create.*(?:tweet|post|reply).*mutation$", re.I),
+}
+ANSWER_FIELDS = {"favorite_tweet": "like", "create_retweet": "repost", "tweet_bookmark_put": "bookmark",
+                 "create_tweet": "comment", "notetweet_create": "comment"}
+_told_requests: dict[str, str] = {}                 # a request's name -> its action, learned from X's answer
 X_LIMITED = "رفض X التفاعل (تقييد مؤقت)"
 X_UNDONE = "ألغى X التفاعل بعد النقر (تقييد مؤقت)"
 X_REPLY_LIMITED = "رفض X الرد (تقييد مؤقت)"
@@ -8498,6 +8614,8 @@ def x_post_made(body) -> str | None:
     if isinstance(result, dict) and isinstance(result.get("tweet"), dict):
         result = result["tweet"]                  # (TweetWithVisibilityResults)
     post_id = str(result.get("rest_id") or "") if isinstance(result, dict) else ""
+    if not post_id and isinstance(results, dict):
+        post_id = str(results.get("rest_id") or "")         # (X's newer interface asks for it there too)
     return post_id if post_id.isdigit() else None
 
 
@@ -8523,7 +8641,11 @@ def x_answer(request, bodies: dict | None = None) -> str:
     errors = body.get("errors") if isinstance(body, dict) else None
     if errors:
         rows = [row for row in errors if isinstance(row, dict)]
-        codes = {int(row.get("code")) for row in rows if str(row.get("code", "")).lstrip("-").isdigit()}
+        # (its code: beside its words, or, as X's newer interface may have it, in its «extensions» or at the end of its words)
+        said = [row.get("code", "") for row in rows]
+        said += [row["extensions"].get("code", "") for row in rows if isinstance(row.get("extensions"), dict)]
+        said += [found for row in rows for found in re.findall(r"\((\d{2,4})\)\s*$", str(row.get("message") or ""))]
+        codes = {int(code) for code in said if str(code).lstrip("-").isdigit()}
         words = " ".join(str(row.get("message") or "") for row in rows)
         if codes & X_ALREADY_CODES:
             return "already"
@@ -8541,9 +8663,39 @@ def x_answer(request, bodies: dict | None = None) -> str:
     return "ok" if 200 <= status < 300 or (isinstance(body, dict) and body.get("data")) else ""
 
 
-def _x_action_request(request) -> bool:
+def x_request_action(request, newer: bool = False) -> str | None:
+    """Which press this request of X's page carries: "like", "repost", "bookmark" or "comment"; "" for any other request;
+    None for one of X's newer interface (newer: its page is in it) whose name does not say (X's answer to it may:
+    x_answer_action)."""
     address = str(getattr(request, "url", "") or "")
-    return "/graphql/" in address and any("/" + name in address for name in ACTION_REQUESTS.values())
+    if "/graphql/" not in address or str(getattr(request, "method", "") or "").upper() == "OPTIONS":
+        return ""                                   # (OPTIONS: the browser's own question before a request to another address)
+    for action, name in ACTION_REQUESTS.items():
+        if "/" + name in address:
+            return action
+    if not newer and not address.startswith(NEW_REQUESTS_ADDRESS):
+        return ""
+    name = x_request_name(request)
+    if name in _told_requests:
+        return _told_requests[name]
+    for action, words in NEW_ACTION_REQUESTS.items():
+        if words.match(name):
+            return action
+    return None if str(getattr(request, "method", "") or "").upper() == "POST" and not re.search(r"query$", name, re.I) else ""
+
+
+def x_request_name(request) -> str:
+    return str(getattr(request, "url", "") or "").split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+
+
+def x_answer_action(body) -> str:
+    """The press X's answer is about, by the field it answers in (ANSWER_FIELDS), or ""."""
+    data = body.get("data") if isinstance(body, dict) else None
+    fields = list(data) if isinstance(data, dict) else []
+    for row in (body.get("errors") if isinstance(body, dict) else None) or []:
+        path = row.get("path") if isinstance(row, dict) else None
+        fields += [str(path[0])] if isinstance(path, list) and path else []
+    return next((ANSWER_FIELDS[field] for field in fields if field in ANSWER_FIELDS), "")
 
 
 class XAnswers:
@@ -8553,11 +8705,13 @@ class XAnswers:
 
     def __init__(self, page):
         self.page = page
+        self.newer = x_interface(page) == "new"
         self.got: list = []
         self.read: dict[int, str] = {}
         self.bodies: dict[int, object] = {}
         self.listening = False
         self.watched: list = []             # (the requests seen on their way, sending())
+        self.untold: list = []              # (those whose names do not say what they are: X's newer interface)
         self.went: list = []                # (Playwright: each request as it goes out)
         self.told_going = False
         try:
@@ -8574,12 +8728,15 @@ class XAnswers:
             except Exception:
                 pass
 
+    def _is(self, request) -> str | None:
+        return x_request_action(request, self.newer)
+
     def _finished(self, request) -> None:
-        if _x_action_request(request):
+        if self._is(request) != "":
             self.got.append(request)
 
     def _going(self, request) -> None:
-        if _x_action_request(request):
+        if self._is(request) != "":
             self.went.append(request)
 
     def mark(self) -> int:
@@ -8588,32 +8745,46 @@ class XAnswers:
     def answer(self, action: str, since: int) -> str:
         """X's answer to this action's request sent since `since`, or "" while none has come."""
         global _x_answers_seen
-        name = "/" + ACTION_REQUESTS.get(action, "-")
         for index in range(since, len(self.got)):
             request = self.got[index]
-            if name in str(getattr(request, "url", "") or ""):
-                if index not in self.read:
-                    kept: dict = {}
-                    self.read[index] = x_answer(request, kept)
-                    if "body" in kept:
-                        self.bodies[index] = kept["body"]
+            which = self._is(request)
+            if which is None:                       # (its name does not say: the field X answers it in does)
+                which = self._told(index)
+            if which == action:
+                self._read(index)
                 if self.read[index]:
                     _x_answers_seen = True          # (X's answers are heard in this run: no answer means a lost one)
                     return self.read[index]
         return ""
 
+    def _read(self, index: int) -> None:
+        if index not in self.read:
+            kept: dict = {}
+            self.read[index] = x_answer(self.got[index], kept)
+            if "body" in kept:
+                self.bodies[index] = kept["body"]
+
+    def _told(self, index: int) -> str:
+        """What a request whose name does not say is, by X's answer to it (kept for its name from then on)."""
+        self._read(index)
+        which = x_answer_action(self.bodies.get(index))
+        if which:
+            _told_requests[x_request_name(self.got[index])] = which
+            trace_click(f"واجهة X الجديدة: طلب {which} اسمه {x_request_name(self.got[index])}")
+        else:
+            self.read[index] = ""                   # (not a press: no answer of X to one is heard in it)
+        return which
+
     def post_id(self, action: str, since: int) -> str:
         """The id of the post X's answer (read by answer()) says it made, or ""."""
-        name = "/" + ACTION_REQUESTS.get(action, "-")
         for index in range(since, len(self.got)):
-            if name in str(getattr(self.got[index], "url", "") or "") and index in self.bodies:
+            if self._is(self.got[index]) == action and index in self.bodies:
                 return x_post_made(self.bodies[index]) or ""
         return ""
 
     def sending(self, action: str) -> list | None:
         """This action's requests seen going out from this page (on their way, or since finished or failed), or None
         when requests going out cannot be seen here."""
-        name = "/" + ACTION_REQUESTS.get(action, "-")
         pending = getattr(self.page, "_requests", None)
         if isinstance(pending, dict) and self.listening:
             rows: list = []
@@ -8624,26 +8795,44 @@ class XAnswers:
                 except RuntimeError:            # (changed while read, from the browser's own thread)
                     continue
             for request in rows:
-                if name in str(getattr(request, "url", "") or "") and not any(request is seen for seen in self.watched):
-                    self.watched.append(request)
-            return [request for request in self.watched if name in str(getattr(request, "url", "") or "")]
+                which = self._is(request)
+                seen = self.untold if which is None else self.watched if which == action else None
+                if seen is not None and not any(request is one for one in seen):
+                    seen.append(request)
+            return [request for request in self.watched if self._is(request) == action]
         if self.told_going:
-            return [request for request in self.went if name in str(getattr(request, "url", "") or "")]
+            return [request for request in self.went if self._is(request) == action]
         return None
+
+    def seen(self, action: str) -> list:
+        """This action's requests seen so far, and those whose names do not say what they are: none of them is the
+        next press's (fate())."""
+        return list(self.sending(action) or []) + self._untold()
+
+    def _untold(self) -> list:
+        """The requests seen going out whose names do not say what they are (X's newer interface)."""
+        return [request for request in self.untold + self.went if self._is(request) is None]
+
+    def names_untold(self, since: int) -> list[str]:
+        """Their names, for the log."""
+        rows = self._untold() + [request for request in self.got[since:] if self._is(request) is None]
+        return sorted({x_request_name(request) for request in rows})
 
     def fate(self, action: str, since: int, before: list) -> str:
         """What became of this action's request sent since `since` (mark()); before: its requests already seen
-        then. "answered" (finished: answer() reads X's answer), "lost" (it failed on the way), "going" (on its way),
-        "unsent" (none went out), or "" when requests going out cannot be seen here."""
-        name = "/" + ACTION_REQUESTS.get(action, "-")
-        if any(name in str(getattr(request, "url", "") or "") for request in self.got[since:]):
+        then (seen()). "answered" (finished: answer() reads X's answer), "lost" (it failed on the way), "going" (on its
+        way, or one is whose name does not say what it is: X's answer to it will), "unsent" (none went out), or "" when
+        requests going out cannot be seen here."""
+        if any(self._is(request) == action for request in self.got[since:]):
             return "answered"
         went = self.sending(action)
         if went is None:
             return ""
         went = [request for request in went if not any(request is old for old in before)]
         if not went:
-            return "unsent"
+            maybe = [request for request in self._untold() if not any(request is old for old in before)
+                     and not any(request is done for done in self.got) and not getattr(request, "failure", None)]
+            return "going" if maybe else "unsent"
         if any(getattr(request, "failure", None) for request in went):
             return "lost"
         return "going"
@@ -8791,7 +8980,7 @@ def _press_covered_again(page, path: str, status_id: str, covered: list[str], ou
     المحاولة للفاشلة»."""
     trace_click(f"إعادة صامتة للتغريدة {status_id}: زر لم يُضغط ({', '.join(covered)})")
     target = "https://x.com" + path if re.fullmatch(r"/[A-Za-z0-9_]{1,15}/status/\d{6,25}", path or "") \
-        else f"https://x.com/i/web/status/{status_id}"
+        else "https://x.com" + tweet_path(page, status_id)
     missed_only = all(outcome.get(action) == TAP_MISSED for action in covered)
     try:
         if not (missed_only and reopen_in_page(page, status_id, path)):
@@ -9808,7 +9997,16 @@ def screenshot_article(card) -> bytes | None:
 
 def reply_block_reason(page) -> str | None:
     try:
-        text = page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 5000)")
+        text = page.evaluate("""() => {
+          let text = (document.body && document.body.innerText) || "";
+          if ((window.__ggUi || {}).kind === "new") {       // (its reply box has words of its own: «Who can reply: Everyone»)
+            for (const form of document.querySelectorAll("form")) {
+              if (form.querySelector("textarea") && form.innerText) text = text.replace(form.innerText, " ");
+            }
+            text = text.replace(/who can reply.{0,4}everyone/gi, " ");
+          }
+          return text.slice(0, 5000);
+        }""")
     except Exception:
         return None
     if re.search(r"can.?t reply|cannot reply|aren.?t allowed to reply|replies are limited|who can reply|Reply limited", text or "", re.I):
@@ -9846,6 +10044,8 @@ def composer_visible(page) -> bool:
 # same page (the button's own handler, the text written into the box). confirmOnly: only the repost menu's item.
 PRESS_PAGE_JS = r"""
 async ({statusId, testid, confirmOnly}) => {
+  if (window.__ggUi) window.__ggUi.look();
+  const newer = (window.__ggUi || {}).kind === "new";       // (X's newer page: a click made on the button itself)
   const event = (node) => ({
     preventDefault() {}, stopPropagation() {}, persist() {},
     nativeEvent: {isTrusted: true, button: 0},
@@ -9854,6 +10054,7 @@ async ({statusId, testid, confirmOnly}) => {
   });
   const fire = (node) => {
     if (!node) return "";
+    if (newer) { node.click(); return "react"; }
     const keys = Object.keys(node);
     for (const key of keys) {
       if (!key.startsWith("__reactProps$")) continue;
@@ -9887,10 +10088,10 @@ async ({statusId, testid, confirmOnly}) => {
   };
   const articles = [...document.querySelectorAll('article[data-testid="tweet"], [data-testid="tweet"]')];
   let card = articles.find((article) => statusId && [...article.querySelectorAll('a[href*="/status/"]')]
-    .some((node) => (node.getAttribute("href") || "").includes("/status/" + statusId))) || articles[0] || null;
+    .some((node) => (node.getAttribute("href") || "").includes("/status/" + statusId))) || ((!newer || location.pathname.includes("/status/" + statusId)) && articles[0]) || null;
   if (!card) return {how: "missing"};
   const root = card.closest('[data-testid="cellInnerDiv"]') || card;
-  const re = labelOf[testid];
+  const re = newer ? null : labelOf[testid];
   const nodes = [];
   const tagged = root.querySelector('[data-testid="' + testid + '"]');
   if (tagged) nodes.push(tagged);
@@ -9956,6 +10157,7 @@ PRESS_SEND_JS = r"""
   const button = [...nodes].reverse().find((node) => node.getAttribute("aria-disabled") !== "true" && !node.disabled);
   if (!button) return {how: "missing"};
   const before = (button.innerText || button.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+  if ((window.__ggUi || {}).kind === "new") { button.click(); return {how: "react", before}; }
   const event = {
     preventDefault() {}, stopPropagation() {}, persist() {},
     nativeEvent: {isTrusted: true, button: 0},
@@ -10043,6 +10245,7 @@ def open_reply_composer(page, path: str) -> None:
                 trace_click("reply ظهر مربع الكتابة")
                 return
             page.wait_for_timeout(500)
+        sketch_page(page, "reply")
         raise PlaywrightTimeoutError("tweetTextarea_0 not visible after retries")
     for attempt in range(3):
         page.wait_for_timeout(800 if attempt == 0 else 1400)
@@ -10075,6 +10278,7 @@ def open_reply_composer(page, path: str) -> None:
             return
         except PlaywrightTimeoutError:
             continue
+    sketch_page(page, "reply")
     raise PlaywrightTimeoutError("tweetTextarea_0 not visible after retries")
 
 
@@ -10290,6 +10494,7 @@ def insert_reply_text(page, text: str) -> None:
 def click_reply_send(page) -> None:
     enabled = page.locator(SEND_SELECTOR)
     if enabled.count() == 0:
+        sketch_page(page, "reply")
         raise PlaywrightTimeoutError("reply button stayed disabled")
     if IN_APP:
         why = tap_button(page, "reply نشر", {"selector": SEND_SELECTOR})
@@ -10347,8 +10552,9 @@ def _send_reply_hear_x(page, answers: XAnswers, text: str) -> tuple[bool, str]:
     why), or it is lost on the way. The reply drawn on the page meanwhile is posted too. Where the page's requests
     going out cannot be seen, as before: X's answer or the page, for 12 s."""
     snippet = text[:24]
+    newer = x_interface(page) == "new"
     since = answers.mark()
-    before = list(answers.sending("comment") or [])
+    before = answers.seen("comment")
     click_reply_send(page)
     pressed = time.monotonic()
     again = False
@@ -10375,6 +10581,8 @@ def _send_reply_hear_x(page, answers: XAnswers, text: str) -> tuple[bool, str]:
             if browser_closed_error(exc):
                 raise
         waited = time.monotonic() - pressed
+        if fate == "unsent" and newer and waited >= REPLY_SENT_SECONDS / 2 and not reply_still_typed(page):
+            fate = ""                                       # (its box closed as once a reply is sent: the request's name is not known here)
         if fate == "unsent" and waited >= REPLY_SENT_SECONDS:
             blocked = reply_block_reason(page)
             if blocked:
@@ -10385,7 +10593,7 @@ def _send_reply_hear_x(page, answers: XAnswers, text: str) -> tuple[bool, str]:
             trace_click("reply: لم يخرج طلب الرد بعد الضغط على «نشر»: ضغطه مرة أخرى عبر الصفحة")
             again = True
             since = answers.mark()
-            before = list(answers.sending("comment") or [])
+            before = answers.seen("comment")
             press_reply_send_again(page)
             pressed = time.monotonic()
             continue
@@ -10398,6 +10606,9 @@ def _send_reply_hear_x(page, answers: XAnswers, text: str) -> tuple[bool, str]:
     blocked = reply_block_reason(page)
     if blocked:
         return False, blocked
+    if newer:
+        trace_click(f"واجهة X الجديدة: طلبات لم تُعرف بعد نشر الرد: {', '.join(answers.names_untold(since))[:300] or 'لا شيء'}")
+        return False, REPLY_UNSEEN
     if _x_answers_seen and answers.answer("comment", since) in ("", "unreachable"):
         return False, REPLY_NO_ANSWER
     return False, REPLY_UNSEEN
@@ -10452,6 +10663,7 @@ RESOLVE_PARENT_JS = r"""
   };
   const articles = [...document.querySelectorAll('article[data-testid="tweet"]')];
   const paths = articles.map((article) => {
+    if ((window.__ggUi || {}).kind === "new") return window.__ggUi.path(article);
     const time = article.querySelector("time");
     const link = time && time.closest('a[href*="/status/"]');
     return statusPath(link ? link.getAttribute("href") : "");
@@ -10836,6 +11048,311 @@ def channel_not_installed(exc: Exception) -> bool:
                                          "error while loading shared libraries"))
 
 
+# X's newer interface (its site drawn anew, which X turns on country by country) has none of the names (data-testid) this
+# program finds X's posts and buttons by: its buttons say what they do in other ways (data-engagement-action,
+# aria-pressed, their pictures). X_NEW_UI_JS runs in every page opened here. On X's older interface it does nothing. On the
+# newer one it puts the older names on the same things, as the page is drawn and as it changes: the post («tweet»), its
+# buttons («like» or «unlike», as it is off or on…), the repost's line in its menu, the reply's box and its button. So one set
+# of steps does for both, and what X changes there is put right here alone. Written from what others published of its pages
+# (it had not come to this program's users yet): when something is not found there, the log shows how the page is built
+# (sketch_page).
+X_NEW_UI_JS = r"""(() => {
+  if (window.__ggUi || window !== window.top || !/(^|\.)(x|twitter)\.com$/.test(location.hostname)) return;
+  const ui = window.__ggUi = {kind: "", version: "", error: "", look() {}};      // kind: "new", "old", or "" (not known yet)
+
+  const PRESSABLE = "button, [role='button'], a[href]";
+  const ACTS = '[data-engagement-action$="like"], [data-engagement-action$="retweet"], [data-engagement-action="reply"]';
+  const WINDOW = '[role="dialog"], [role="alertdialog"]';
+  const NOTICES = '[role="region"][aria-live]';
+  const DOCK = '[data-slot^="xds-dock"]';                                         // (the chat windows at the page's edge)
+  const KINDS = {reply: "reply", retweet: "retweet", unretweet: "retweet", repost: "retweet", like: "like", unlike: "like",
+                 favorite: "like", heart: "like", bookmark: "bookmark", unbookmark: "bookmark"};
+  const NAMES = {reply: ["reply", "reply"], retweet: ["retweet", "unretweet"], like: ["like", "unlike"], bookmark: ["bookmark", "removeBookmark"]};
+  const LABELS = {
+    reply: /(?:^|[.\s])(?:reply|رد)$/i,
+    retweet: /(?:^|[.\s])(?:repost(?:ed)?|إعادة النشر|إعادة نشر)$/i,
+    like: /(?:^|[.\s])(?:(?:un)?liked?|إعجاب)$/i,
+    bookmark: /(?:^|[.\s])(?:bookmark(?:ed|s)?|إشارة مرجعية|علامة مرجعية)$/i
+  };
+  const ON_WORDS = {
+    like: /\bunlike\b|\bliked\b|إلغاء الإعجاب|أعجبك/i,
+    retweet: /\bundo\b|\bunretweet\b|\breposted\b|إلغاء إعادة|التراجع|أعدت نشر/i,
+    bookmark: /\bremove\b|\bbookmarked\b|إزالة/i
+  };
+  const SEND_WORDS = /^(?:post|reply|post all|نشر|رد|الرد|نشر الكل)$/i;
+  const POST_PATH = /^(?:https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com)?(\/[A-Za-z0-9_]{1,15}\/status\/\d{1,25})\/?(?:[?#].*)?$/;
+
+  const ours = new WeakMap();          // element -> which button it is ("like"…), or "" for the other marks
+  const firstSeen = new WeakMap();
+  let before = new WeakMap();          // article -> the tweet it showed (remember())
+  let last = -1000, cost = 0, timer = 0, changed = true, reactSeen = false, loadedAt = 0, waiting = false, goneSince = 0, otherAt = 0, otherFor = "";
+
+  const shown = (node) => node.getClientRects().length > 0;
+  const words = (node) => (node.textContent || node.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+  const picture = (icon) => ["href", "xlink:href", "data-icon"].map((name) => icon.getAttribute(name) || "").join(" ");
+  const pictures = (node) => [...node.querySelectorAll("use, svg[data-icon]")].map(picture).join(" ");
+  const endOf = (path) => (/\d+$/.exec(path || "") || [""])[0];
+
+  // Drawn by X's server first, with buttons that do not answer yet: each works once React has taken it over (its own
+  // property on the element then). Where that cannot be seen, a while after the page has loaded.
+  const taken = (node) => {
+    for (const key of Object.keys(node)) if (key.startsWith("__reactProps$")) return reactSeen = true;
+    return false;
+  };
+  const live = (nodes) => {
+    if (nodes.every(taken)) return true;
+    const now = performance.now();
+    if (!firstSeen.has(nodes[0])) firstSeen.set(nodes[0], now);
+    waiting = true;
+    if (!loadedAt && document.readyState === "complete") loadedAt = now;
+    return !!loadedAt && now - Math.max(loadedAt, firstSeen.get(nodes[0])) > (reactSeen ? 9000 : 3500);
+  };
+
+  // ------------------------------------------------------------------ a post
+  // (its own things: not those of a post it quotes, which has links of its own and no buttons)
+  const ownOf = (article) => {
+    const quotes = [...article.querySelectorAll('article, [data-slot="embedded-tweet-frame"], [data-href]')]
+      .filter((box) => !box.hasAttribute("data-href") || box.matches('article, [data-slot="embedded-tweet-frame"]') || !box.querySelector(ACTS));
+    return (node) => !quotes.some((box) => box !== node && box.contains(node));
+  };
+  const pathOf = (article, own = ownOf(article)) => {
+    for (const link of article.querySelectorAll('a[href*="/status/"]')) {
+      const found = POST_PATH.exec(link.getAttribute("href") || "");
+      if (found && own(link)) return found[1];
+    }
+    const row = article.parentElement && article.parentElement.closest('[data-href*="/status/"]');
+    const found = row && POST_PATH.exec(row.getAttribute("data-href") || "");
+    return found ? found[1] : "";
+  };
+  const buttonsOf = (article, own) => {
+    const found = {};
+    const take = (kind, node) => {
+      if (kind && node && !found[kind] && article.contains(node) && own(node) && shown(node)) found[kind] = node;
+    };
+    const all = () => found.reply && found.retweet && found.like && found.bookmark;
+    for (const holder of article.querySelectorAll("[data-engagement-action]")) {
+      const kind = KINDS[holder.getAttribute("data-engagement-action")];
+      if (kind) take(kind, holder.matches(PRESSABLE) ? holder : [...holder.querySelectorAll(PRESSABLE)].find(shown));
+    }
+    if (!all()) for (const icon of article.querySelectorAll("use, svg[data-icon]")) {        // (one not named so: by its picture)
+      const name = /icon-(reply|retweet|repost|heart|like|bookmark)/.exec(picture(icon));
+      if (name) take(KINDS[name[1]], icon.closest("button, [role='button'], a[href*='/compose/']"));
+    }
+    if (!all()) for (const node of article.querySelectorAll("button[aria-label], [role='button'][aria-label]")) {      // (or its label)
+      const label = (node.getAttribute("aria-label") || "").trim();
+      take(Object.keys(LABELS).find((kind) => LABELS[kind].test(label)), node);
+    }
+    return found;
+  };
+  const isOn = (node, kind) => {
+    if (kind === "reply") return false;
+    const said = node.getAttribute("aria-pressed");
+    if (said === "true") return true;
+    const holder = node.closest("[data-engagement-action]");
+    if (holder && /^un/.test(holder.getAttribute("data-engagement-action"))) return true;
+    const drawn = pictures(node);
+    if (/-fill/.test(drawn) && !/-stroke/.test(drawn)) return true;
+    return said !== "false" && ON_WORDS[kind].test(node.getAttribute("aria-label") || "");
+  };
+
+  // ------------------------------------------------------------------ the repost's menu, the reply box
+  const opened = (trigger) => trigger.getAttribute("aria-expanded") === "true" || trigger.hasAttribute("data-popup-open");
+  const repostLine = (trigger) => {
+    const named = document.getElementById(trigger.getAttribute("aria-controls") || "?");
+    const open = [...document.querySelectorAll('[role="menu"], ' + WINDOW)]
+      .filter((node) => shown(node) && !node.hasAttribute("data-closed") && !node.closest(NOTICES) && !node.querySelector(ACTS + ", textarea"));
+    const menu = (named && shown(named) && !named.hasAttribute("data-closed") && named)
+      || open.find((node) => trigger.id && (node.getAttribute("aria-labelledby") || "").split(/\s+/).includes(trigger.id))
+      || open.find((node) => /icon-(?:repost|retweet)/.test(pictures(node)));
+    if (!menu) return null;
+    const lines = [...menu.querySelectorAll('[role="menuitem"], [role="option"], button, a[href]')]
+      .filter((node) => shown(node) && !node.matches('[aria-disabled="true"], [data-disabled], :disabled'));
+    const plain = lines.filter((node) => !/icon-(?:edit|pencil|quote|compose)/.test(pictures(node)) && !/quote|اقتباس/i.test(words(node))
+      && !node.matches('a[href*="/compose/"]') && !node.querySelector('a[href*="/compose/"]'));
+    const line = plain.find((node) => /icon-(?:repost|retweet)/.test(pictures(node))) || (lines.length <= 3 ? plain[0] : null);
+    // (on a tweet already reposted that line undoes the repost: named so, and never pressed)
+    return line ? [line, isOn(trigger, "retweet") || ON_WORDS.retweet.test(words(line)) ? "unretweetConfirm" : "retweetConfirm"] : null;
+  };
+  const sendOf = (box) => {
+    const scopes = [box.closest("form"), box.closest(WINDOW)];
+    if (/^\/compose\//.test(location.pathname)) {                                   // (a page of its own: it may be at that page's top)
+      for (let at = box.parentElement; at && at !== document.documentElement; at = at.parentElement) scopes.push(at);
+    }
+    for (const scope of scopes) {
+      if (!scope) continue;
+      const buttons = [...scope.querySelectorAll("button, [role='button']")].filter((node) => shown(node)
+        && !node.hasAttribute("aria-haspopup") && (node.textContent || "").trim() && !node.closest("nav, [role='navigation'], article"));
+      const main = (node) => /\bbg-btn-primary\b/.test(node.getAttribute("class") || "") || node.getAttribute("type") === "submit";
+      const named = (node) => SEND_WORDS.test(words(node));
+      const found = buttons.filter((node) => main(node) && named(node)).pop() || buttons.filter(main).pop() || buttons.filter(named).pop();
+      if (found) return found;
+    }
+    return null;
+  };
+  // A reply's box only: the one its button opens (its address says so), or the one on the tweet's own page. Never a new
+  // post's, a chat's, or a question to Grok.
+  const isReplyBox = (box) => {
+    if (!shown(box) || box.disabled || box.readOnly || box.closest(DOCK + ', [role="search"], nav')) return false;
+    if (/^\/compose\//.test(location.pathname)) return /[?&]in_reply_to=\d/.test(location.search);
+    return /\/status\/\d/.test(location.pathname)
+      && !!(box.closest(WINDOW) || box.closest("[data-media-upload-dropzone]") || box.getAttribute("aria-autocomplete") === "list");
+  };
+
+  // ------------------------------------------------------------------ the marks
+  const sweep = () => {
+    last = performance.now();
+    waiting = false;
+    const want = new Map();
+    const put = (node, name, kind = "") => { if (node && !want.has(node)) want.set(node, [name, kind]); };
+    const posts = [], arriving = [];                    // (arriving: there, with buttons not live yet)
+    for (const article of document.querySelectorAll("article")) {
+      if (!shown(article) || (article.parentElement && article.parentElement.closest('article, [data-slot="embedded-tweet-frame"]'))) continue;
+      const own = ownOf(article), buttons = buttonsOf(article, own);
+      if (!buttons.like && !buttons.retweet && !buttons.reply) continue;
+      (live(Object.values(buttons)) ? posts : arriving).push({article, own, buttons, id: endOf(pathOf(article, own))});
+    }
+    // On a tweet's own page nothing is taken for a tweet until that tweet itself is there: what else the page shows (the
+    // one it answers, its replies, the page before it) is not to be pressed in its place.
+    const here = (/\/status\/(\d+)/.exec(location.pathname) || [])[1];
+    let taking = posts;
+    let other = "";
+    if (here && !posts.some((post) => post.id === here)) {
+      taking = posts.filter((post) => !post.id);
+      if (taking.length !== 1 || arriving.length) taking = [];
+      // (X shows another post for this address, a repost's own number or an older edit's: the page's main one, the one
+      // in no row of posts, when it has stayed so for a while)
+      const main = posts.filter(({article}) => !article.parentElement.closest("[data-href], li[data-index]"));
+      if (!taking.length && !arriving.length && main.length === 1) {
+        other = location.pathname;
+        if (otherFor !== other) otherAt = last;
+        if (last - otherAt > 4000) taking = main;
+        waiting = true;
+      }
+    }
+    otherFor = other;
+    for (const {article, own, buttons, id} of taking) {
+      put(article, "tweet");
+      for (const [kind, node] of Object.entries(buttons)) put(node, NAMES[kind][isOn(node, kind) ? 1 : 0], kind);
+      const named = id && document.getElementById(id + "-text");
+      put(named && article.contains(named) && own(named) ? named
+        : [...article.querySelectorAll('[dir="auto"].whitespace-pre-wrap')].find((node) => own(node) && words(node)), "tweetText");
+      const photo = [...article.querySelectorAll('img[src*="pbs.twimg.com/media/"]')].find(own);
+      put(photo && photo.parentElement, "tweetPhoto");
+    }
+    const reposts = taking.filter((post) => post.buttons.retweet);          // (the menu of the one that says it is open, else of the page's own)
+    const asked = reposts.find((post) => opened(post.buttons.retweet)) || reposts.find((post) => post.id === here) || (reposts.length === 1 && reposts[0]);
+    if (asked) put(...(repostLine(asked.buttons.retweet) || [null]));
+    const main = [...document.querySelectorAll('main, [role="main"]')].find(shown);
+    if (main && live([main])) put(main, "primaryColumn");
+    for (const box of document.querySelectorAll('textarea, [role="textbox"][contenteditable="true"]')) {
+      const send = isReplyBox(box) && sendOf(box);
+      if (!send || !live([box, send])) continue;
+      put(box, "tweetTextarea_0");
+      put(send, box.closest(WINDOW) ? "tweetButton" : "tweetButtonInline");
+    }
+    for (const bar of document.querySelectorAll("nav, [role='navigation'], [role='tablist']")) {      // (the phone's bar at the bottom)
+      for (let at = bar, up = 0; at && at !== document.body && up < 4; at = at.parentElement, up++) {
+        if (!/fixed|sticky/.test(getComputedStyle(at).position)) continue;
+        const r = at.getBoundingClientRect();
+        if (r.height > 20 && r.top > innerHeight * 0.6 && r.bottom > innerHeight - 4 && r.width > innerWidth * 0.6 && live([at])) put(at, "BottomBar");
+        break;
+      }
+    }
+    for (const notice of document.querySelectorAll(NOTICES)) if (notice.firstElementChild) put(notice, "toast");
+
+    for (const node of document.querySelectorAll("[data-testid]")) {
+      if (ours.has(node) && !want.has(node)) { node.removeAttribute("data-testid"); ours.delete(node); }
+    }
+    for (const [node, [name, kind]] of want) {
+      if (!ours.has(node) && node.hasAttribute("data-testid")) continue;            // (a name of X's own: left)
+      ours.set(node, kind);
+      if (node.getAttribute("data-testid") !== name) node.setAttribute("data-testid", name);
+    }
+  };
+  const run = () => {
+    changed = false;
+    try { sweep(); } catch (error) { ui.error = String(error).slice(0, 160); }
+    cost = performance.now() - last;
+  };
+  const soon = () => {
+    if (timer) return;
+    const wait = Math.max(80, cost * 5) - (performance.now() - last);              // (a slow phone: less often)
+    if (wait <= 0) run();
+    else timer = setTimeout(() => { timer = 0; run(); }, wait);
+  };
+  const again = () => { run(); setTimeout(again, waiting ? 250 : 1000); };          // (what changes with nothing seen changing)
+
+  // ------------------------------------------------------------------ for the program's other scripts
+  const tweets = () => [...document.querySelectorAll('article[data-testid="tweet"]')];
+  const anyPost = () => [...document.querySelectorAll("article")].some((node) => shown(node) && node.querySelector(ACTS + ', a[href*="/status/"]'));
+  const start = () => {
+    ui.kind = "new";
+    ui.version = document.documentElement.getAttribute("data-app-version") || "?";
+    ui.path = (article) => pathOf(article);
+    // (the marks, as the page is now)
+    ui.look = () => { if (performance.now() - last > (changed ? 50 : waiting ? 200 : 1000)) run(); };
+    // The tweets shown before a move inside the page, and whether one of them still is. (An article may be used again
+    // for the next tweet: it is the one before only while it shows that one.)
+    ui.remember = () => { before = new WeakMap(tweets().map((article) => [article, pathOf(article)])); };
+    ui.still = () => { ui.look(); return tweets().some((article) => before.has(article) && before.get(article) === pathOf(article)); };
+    ui.drawn = () => !!document.querySelector('[data-testid="primaryColumn"]') || anyPost();      // (X's home: there)
+    // (a window over the page; its notices are «dialog» too, and so is one being closed: not those)
+    ui.dialog = () => [...document.querySelectorAll(WINDOW)].some((node) => shown(node) && !node.hasAttribute("data-closed")
+      && node.getAttribute("aria-modal") !== "false" && !node.closest(NOTICES + ", " + DOCK));
+    // (to another of X's pages inside this one: its router hears the address change, and one that listens to the back
+    // button alone is told that way)
+    ui.go = (path) => {
+      const now = history.state || {}, key = Math.random().toString(36).slice(2, 10);
+      const state = {key};
+      if ("__TSR_index" in now) Object.assign(state, {__TSR_key: key, __TSR_index: now.__TSR_index + 1});
+      const heard = Object.prototype.hasOwnProperty.call(history, "pushState");
+      history.pushState(state, "", path);
+      if (!heard) window.dispatchEvent(new PopStateEvent("popstate", {state}));
+    };
+    // (X's own answer for this very address: no such page)
+    ui.missing = () => {
+      const [loaded] = performance.getEntriesByType("navigation");
+      return !!loaded && [404, 410].includes(loaded.responseStatus) && new URL(loaded.name).pathname === location.pathname;
+    };
+    // (the page says the tweet is not there: said for a second on end, with no post on the page)
+    ui.gone = (said) => {
+      if (!said || anyPost()) { goneSince = 0; return false; }
+      goneSince = goneSince || performance.now();
+      return performance.now() - goneSince > 1000;
+    };
+    again();
+  };
+  const settle = () => {
+    const root = document.documentElement;
+    if (!root || ui.kind === "new") return;
+    const older = !!document.getElementById("react-root");
+    if (root.hasAttribute("data-app-version") || (!older && document.querySelector('[data-engagement-action], [data-slot^="xds-"]'))) start();
+    else if (older) ui.kind = "old";
+  };
+  const watched = {childList: true, subtree: true, attributes: true, attributeFilter: ["data-app-version", "data-engagement-action",
+    "aria-pressed", "aria-label", "aria-expanded", "data-popup-open", "data-open", "data-closed", "disabled", "aria-disabled", "hidden", "inert"]};
+  const watcher = new MutationObserver((records) => {
+    if (ui.kind === "new") {
+      changed = true;
+      for (const {type, target} of records) {                                       // (a button turned on or off: named so at once)
+        const kind = type === "attributes" && ours.get(target);
+        if (kind) target.setAttribute("data-testid", NAMES[kind][isOn(target, kind) ? 1 : 0]);
+      }
+      return soon();
+    }
+    settle();
+    if (ui.kind === "old") watcher.disconnect();                                    // (X's older interface has its names: nothing more here)
+  });
+  watcher.observe(document, watched);
+  window.addEventListener("load", () => {                                           // (called older too early, if ever)
+    if (ui.kind !== "old" || !document.documentElement.hasAttribute("data-app-version")) return;
+    start();
+    watcher.observe(document, watched);
+  });
+  settle();
+})()"""
+
+
 def open_x_profile(playwright, auth_token: str, profile_dir: Path, user_agent: str = "", viewport: dict | None = None):
     """Open the account's permanent browser profile (created on first use)."""
     profile_dir.mkdir(parents=True, exist_ok=True)
@@ -10866,6 +11383,7 @@ def open_x_profile(playwright, auth_token: str, profile_dir: Path, user_agent: s
     context.add_init_script(
         "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
     )
+    context.add_init_script(X_NEW_UI_JS)
     block_media(context)
     if auth_token:
         context.add_cookies([{
@@ -13935,7 +14453,11 @@ def read_status_gate(page) -> str:
     try:
         state = page.evaluate(
             """() => {
+              const ui = window.__ggUi || {look() {}};
+              ui.look();
+              if (ui.kind === "new" && !/\\/status\\/\\d/.test(location.pathname)) return "wait";      // (sent elsewhere: not a tweet's page)
               const articles = [...document.querySelectorAll('article[data-testid="tweet"]')];
+              if (ui.kind === "new" && articles.length) return "tweet";                       // (one with its buttons is there, whatever its words)
               const live = articles.find((article) => !/was deleted|deleted by the post author|تم حذف|غير متاح/i.test(article.innerText || ""));
               if (live) return "tweet";
               const chunks = [];
@@ -13944,6 +14466,9 @@ def read_status_gate(page) -> str:
               }
               if (!chunks.length && document.body) chunks.push((document.body.innerText || "").slice(0, 1800));
               const text = chunks.join(" ").replace(/\\s+/g, " ");
+              if (ui.kind === "new") {
+                return ui.gone(ui.missing() || /(?:post|tweet|page) (?:was|is|has been) (?:deleted|removed|unavailable)|deleted by the (?:post )?author|(?:doesn|does|isn|is)(?:.?t| not) (?:exist|available)|not found|no longer (?:exists?|available)|nothing to see here|account (?:is |has been )?suspended|suspended account|unable to view|(?:posts|account).{0,12} protected|غير متاح|غير موجود|تم حذف|حذف صاحب|لم يتم العثور|لم نعثر|الحساب موقوف|تغريدات.{0,12}محمية/i.test(text)) ? "gone" : "wait";
+              }
               if (/was deleted|deleted by the post author|this post is unavailable|this post was deleted|doesn.?t exist|account is suspended|unable to view this post|هذه الصفحة غير موجودة|هذا المنشور غير متاح|تم حذف|حذف صاحب|الحساب موقوف/i.test(text)) return "gone";
               if (document.querySelector('[data-testid="empty_state_header_text"], [data-testid="error-detail"]')) return "gone";
               return "wait";
@@ -13957,6 +14482,7 @@ def read_status_gate(page) -> str:
 QUICK_ACTIONS_ON_JS = r"""
 ({statusId, names}) => {
   if (!statusId) return false;
+  const newer = (window.__ggUi || {}).kind === "new";
   const card = [...document.querySelectorAll('article[data-testid="tweet"], [data-testid="tweet"]')].find((article) =>
     [...article.querySelectorAll('a[href*="/status/"]')].some((node) => (node.getAttribute("href") || "").includes("/status/" + statusId)));
   if (!card) return false;
@@ -13965,7 +14491,7 @@ QUICK_ACTIONS_ON_JS = r"""
   const labels = {unretweet: /undo repost|unretweet|تم إعادة|إلغاء إعادة/i, unlike: /unlike|liked|أعجبني|معجب/i, removeBookmark: /remove bookmark|إزالة الإشارة/i};
   const has = (testid) => {
     if (root.querySelector('[data-testid="' + testid + '"]')) return true;
-    const re = labels[testid];
+    const re = newer ? null : labels[testid];
     if (!re) return false;
     return [...root.querySelectorAll("button, [role='button']")].some((node) => re.test(node.getAttribute("aria-label") || ""));
   };
@@ -14044,9 +14570,11 @@ MOVE_IN_PAGE_JS = r"""
   const home = location.pathname === "/home";          // («عبر الرئيسية»: from X's home, its timeline maybe still empty)
   if (!home && !/\/status\/\d+/.test(location.pathname)) return "not-on-a-tweet";
   if (location.pathname.includes("/status/" + statusId)) return "same";
-  if (document.querySelector('[role="dialog"], [data-testid="sheetDialog"]')) return "dialog";
+  const ui = window.__ggUi || {};
+  if (ui.kind === "new" ? ui.dialog() : document.querySelector('[role="dialog"], [data-testid="sheetDialog"]')) return "dialog";
   const articles = [...document.querySelectorAll('article[data-testid="tweet"]')];
   if (!articles.length && !home) return "no-tweet";
+  if (ui.kind === "new") { ui.remember(); ui.go(path); return "ok"; }
   window.__ggBefore = new WeakSet(articles);          // the page before (a tweet, its replies, or home's): none pressed
   const state = {key: Math.random().toString(36).slice(2, 8), state: undefined, usr: null,
                  idx: history.state && typeof history.state.idx === "number" ? history.state.idx + 1 : 0};
@@ -14058,6 +14586,7 @@ MOVE_IN_PAGE_JS = r"""
 
 MOVED_STATE_JS = r"""
 (statusId) => {
+  if ((window.__ggUi || {}).kind === "new" && window.__ggUi.still()) return "before";
   const before = window.__ggBefore;
   const articles = [...document.querySelectorAll('article[data-testid="tweet"]')];
   if (before && articles.some((article) => before.has(article))) return "before";
@@ -14077,7 +14606,7 @@ def move_in_page(page, status_id: str, canonical: str) -> bool:
     if state["since_full"] >= state["full_at"]:
         return False                                # (in full; once loaded, the count starts again)
     path = canonical if re.fullmatch(r"/[A-Za-z0-9_]{1,15}/status/\d{6,25}", canonical or "") \
-        else f"/i/web/status/{status_id}"
+        else tweet_path(page, status_id)
     if via_home_on() and not go_home_in_page(page):
         # (this one only: the one after goes through home again)
         trace_click("عبر الرئيسية: لم تكتمل العودة إلى الصفحة الرئيسية، فتُحمَّل هذه التغريدة وحدها كاملة، والتالية عبر الرئيسية كالعادة")
@@ -14101,7 +14630,9 @@ GO_HOME_JS = r"""
 () => {
   if (!/(^|\.)(x|twitter)\.com$/.test(location.hostname)) return "elsewhere";
   if (location.pathname === "/home") return "home";
-  if (document.querySelector('[role="dialog"], [data-testid="sheetDialog"]')) return "dialog";
+  const ui = window.__ggUi || {};
+  if (ui.kind === "new" ? ui.dialog() : document.querySelector('[role="dialog"], [data-testid="sheetDialog"]')) return "dialog";
+  if (ui.kind === "new") { ui.remember(); ui.go("/home"); return "ok"; }
   window.__ggBefore = new WeakSet(document.querySelectorAll('article[data-testid="tweet"]'));   // (the tweet before)
   const state = {key: Math.random().toString(36).slice(2, 8), state: undefined, usr: null,
                  idx: history.state && typeof history.state.idx === "number" ? history.state.idx + 1 : 0};
@@ -14114,6 +14645,8 @@ GO_HOME_JS = r"""
 AT_HOME_JS = r"""
 () => {
   if (location.pathname !== "/home") return "away";
+  const ui = window.__ggUi || {};
+  if (ui.kind === "new") return ui.still() ? "before" : ui.drawn() ? "home" : "wait";
   const before = window.__ggBefore;
   if (before && [...document.querySelectorAll('article[data-testid="tweet"]')].some((article) => before.has(article))) return "before";
   return document.querySelector('[data-testid="primaryColumn"]') ? "home" : "wait";
@@ -14215,7 +14748,8 @@ REOPEN_LEAVE_JS = r"""
 (statusId) => {
   if (!/(^|\.)(x|twitter)\.com$/.test(location.hostname)) return {how: "elsewhere"};
   if (!location.pathname.includes("/status/" + statusId)) return {how: "not-on-it"};
-  if (document.querySelector('[role="dialog"], [data-testid="sheetDialog"]')) return {how: "dialog"};
+  const ui = window.__ggUi || {};
+  if (ui.kind === "new" ? ui.dialog() : document.querySelector('[role="dialog"], [data-testid="sheetDialog"]')) return {how: "dialog"};
   const articles = [...document.querySelectorAll('article[data-testid="tweet"]')];
   if (!articles.length) return {how: "no-tweet"};
   let away = "/home";
@@ -14226,6 +14760,7 @@ REOPEN_LEAVE_JS = r"""
       break;
     }
   }
+  if (ui.kind === "new") { ui.remember(); ui.go(away); return {how: "ok", away}; }
   window.__ggBefore = new WeakSet(articles);          // the tweet as it was: none of it may be pressed
   const state = {key: Math.random().toString(36).slice(2, 8), state: undefined, usr: null,
                  idx: history.state && typeof history.state.idx === "number" ? history.state.idx + 1 : 0};
@@ -14238,6 +14773,7 @@ REOPEN_LEAVE_JS = r"""
 REOPEN_LEFT_JS = r"""
 (statusId) => {
   if (location.pathname.includes("/status/" + statusId)) return "back";
+  if ((window.__ggUi || {}).kind === "new") return window.__ggUi.still() ? "before" : "left";
   const before = window.__ggBefore;
   return before && [...document.querySelectorAll('article[data-testid="tweet"]')].some((article) => before.has(article))
     ? "before" : "left";
@@ -14247,6 +14783,7 @@ REOPEN_LEFT_JS = r"""
 REOPEN_RETURN_JS = r"""
 ({path, statusId}) => {
   if (location.pathname.includes("/status/" + statusId)) return "back";
+  if ((window.__ggUi || {}).kind === "new") { window.__ggUi.remember(); window.__ggUi.go(path); return "ok"; }
   window.__ggBefore = new WeakSet(document.querySelectorAll('article[data-testid="tweet"]'));   // (the page between)
   const state = {key: Math.random().toString(36).slice(2, 8), state: undefined, usr: null,
                  idx: history.state && typeof history.state.idx === "number" ? history.state.idx + 1 : 0};
@@ -14263,7 +14800,7 @@ def reopen_in_page(page, status_id: str, path: str) -> bool:
     if not in_page_moves_on(page) or not status_id:
         return False
     state = _in_page_state(page)
-    back = path if re.fullmatch(r"/[A-Za-z0-9_]{1,15}/status/\d{6,25}", path or "") else f"/i/web/status/{status_id}"
+    back = path if re.fullmatch(r"/[A-Za-z0-9_]{1,15}/status/\d{6,25}", path or "") else tweet_path(page, status_id)
 
     def missed(why: str) -> bool:
         trace_click(f"إعادة صامتة: {why}")    # (this retry in full; the next one tries inside the page again)
@@ -14310,17 +14847,48 @@ def open_status_page(page, url: str, skip_if_on: list[str] | None = None, patien
     rest of the page to load. Inside the page already on X when it can (see move_in_page)."""
     note = {"fell_back": False}
     opened, reason = _open_status_page(page, url, skip_if_on, note, patience)
+    if reason == "gone" and note.get("loaded") and x_interface(page) == "new":
+        # (X's newer interface: a tweet not found by one of its addresses is asked for by the other before it is taken as
+        # deleted: which of them that interface knows is X's to change, and an author may have changed their name)
+        sketch_page(page, "gone")
+        for path in new_tweet_paths(tweet_status_id(url), normalize_status_path(url) or ""):
+            if reason == "gone" and note["loaded"] != "https://x.com" + path:
+                opened, reason = _open_status_page(page, url, skip_if_on, note, patience, path)
+        if opened:
+            trace_click("واجهة X الجديدة: لم تظهر التغريدة من عنوان، وظهرت من عنوانها الآخر")
     if note["fell_back"] and opened:
         in_page_moved(page, False)          # (a miss: the move did not show a tweet that is there; a deleted one is not)
     return opened, reason
 
 
-def _open_status_page(page, url: str, skip_if_on, note: dict, patience: float = 1.0) -> tuple[str | None, str]:
+def new_tweet_paths(status_id: str, canonical: str) -> list[str]:
+    """A tweet's addresses in X's newer interface: its author's when known, and the one by its number alone."""
+    return [path for path in (canonical,) if path and not path.startswith("/i/")] + [f"/i/status/{status_id}"]
+
+
+def tweet_path(page, status_id: str) -> str:
+    """A tweet's address when its author's name is not known."""
+    return f"/i/status/{status_id}" if x_interface(page) == "new" else f"/i/web/status/{status_id}"
+
+
+def tweet_arriving(page, status_id: str) -> bool:
+    """In X's newer interface, whose pages go on arriving after their tweet is there: a page that did not finish
+    loading in time is this tweet's, with posts in it already."""
+    try:
+        return x_interface(page) == "new" and bool(page.evaluate(
+            "(id) => location.pathname.includes('/status/' + id) && !!document.querySelector('article')", status_id))
+    except Exception:
+        return False
+
+
+def _open_status_page(page, url: str, skip_if_on, note: dict, patience: float = 1.0, address: str = "") -> tuple[str | None, str]:
     match = re.search(r"status/(\d{6,25})", url or "")
     status_id = match.group(1) if match else ""
     canonical = normalize_status_path(url) or ""
     if status_id:
         target = f"https://x.com/i/web/status/{status_id}"
+        if address or x_interface(page) == "new":
+            target = "https://x.com" + (address or new_tweet_paths(status_id, canonical)[0])
     elif canonical:
         target = "https://x.com" + canonical
     else:
@@ -14356,7 +14924,7 @@ def _open_status_page(page, url: str, skip_if_on, note: dict, patience: float = 
     if quick and status_id:
         page.on("requestfinished", on_finished)
     try:
-        moved = move_in_page(page, status_id, canonical)
+        moved = not address and move_in_page(page, status_id, canonical)
         if moved:
             # Inside the page: on only once the tweet before has left it and this one is there; else in full.
             shown = ""
@@ -14384,8 +14952,10 @@ def _open_status_page(page, url: str, skip_if_on, note: dict, patience: float = 
             try:
                 page.goto(target, wait_until="commit" if quick else "domcontentloaded", timeout=int(20_000 * patience))
             except Exception:
-                return None, "fail"
+                if not tweet_arriving(page, status_id):
+                    return None, "fail"
             in_page_loaded(page)
+            note["loaded"] = target
         revealed = False
         deadline = time.monotonic() + (12 if quick else 8) * patience
         while time.monotonic() < deadline:
@@ -14428,6 +14998,7 @@ def _open_status_page(page, url: str, skip_if_on, note: dict, patience: float = 
             page.wait_for_timeout(120)
         if read_status_gate(page) == "gone":
             return None, "gone"
+        sketch_page(page, "post")
         return None, "fail"
     finally:
         if quick and status_id:

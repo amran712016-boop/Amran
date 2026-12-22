@@ -7466,7 +7466,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     // a new start is being prepared, though its last work is there to show; on: it is turned on for this user, else its button
     // is not there; due: turned off while it worked, so the button stays until what it ended with is seen)
     const b = {on: !fab.hidden, due: false, open: false, token: "", kept: null, job: null, step: "tweet", tweet: "", every: true, picked: [], off: [], but: false, back: [], hours: 2, asked: [],
-      fresh: false, busy: "", wrong: "", sure: false, timer: 0, turn: 0, drawn: {}, felt: -1, sad: ""};
+      fresh: false, busy: "", wrong: "", sure: false, timer: 0, turn: 0, drawn: {}, felt: -1, sad: "", hello: ""};
     head.prepend(fab.firstElementChild.cloneNode(true));
 
     // ---- small helpers
@@ -7769,6 +7769,53 @@ EMBEDDED_PAGE = r'''<!doctype html>
     const whereWords = () => b.every ? (out().length ? "كل القروبات ما عدا " + (out().length === 1 ? groupOf(out()[0]).name : groupsCount(out().length)) : "أي قروب يفتح") : reach().length === 1 ? reach()[0].name : groupsCount(reach().length) + (reach().length === 2 ? " اخترتهما" : " اخترتها");
     const enter = (field) => { field.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); next(); } }); return field; };
 
+    // It asks for the tweet with a joke: another one each time the sheet is opened. Every phone goes through them in an order of
+    // its own, and none comes again before all of them did.
+    const HELLOS = [
+      "هات التغريدة، وأنت خزّن وكيّف، والباقي عليّا. اشتدت ولا تركن!",
+      "هات الرابط واتكي في المفرج، وأنا ألفّ لك القروبات واحد واحد.",
+      "جيب التغريدة واشرب شاهيك على مهلك، ما يبرد إلا وقد هي في القروبات.",
+      "ادّي لي الرابط ومدّد رجولك، اليوم الشغل شغلي.",
+      "هات التغريدة وكيّف، أنا لا أخزّن ولا أنعس ولا أطلب إجازة!",
+      "هات الرابط وارقد مرتاح، أنا ساهر بدلك.",
+      "هات التغريدة، أنت ولّع المداعة وأنا أولّع القروبات!",
+      "جيب الرابط بس، وأنا أرسل «تم» وأنت في عزّ التخزينة.",
+      "هات التغريدة وخلّي البجمة مكانها، ما أشتي منك كلام كثير!",
+      "ادّي التغريدة وروح كمّل السلتة قبل ما تبرد، القروبات عليّا.",
+      "هات التغريدة واجلس جلسة شيخ، وأنا المرافق حقك.",
+      "جيب الرابط وتابع المباراة، وأنا أجيب لك الأهداف من القروبات.",
+      "نقسم الشغل بالعدل: عليك الرابط والكيف، وعليّا الباقي!",
+      "جيب الرابط يا مدير، معك موظف لا يغيب ولا يتأخر ولا يخزّن في الدوام!",
+      "ادّي الرابط ولا تشلّ هم، الهمّ عليّا والكيف عليك.",
+      "هات التغريدة، غمّض عين وفتّح عين وقد هي تدور في القروبات.",
+      "هات الرابط واختار أحسن عود في الربطة، وأنا أختار لك القروبات الفاتحة.",
+      "جيب التغريدة وقل لأصحاب المقيل: معي بوت يشتغل بدلي!",
+      "هات الرابط، الساعة السليمانية لك والدوام عليّا.",
+      "هات التغريدة وخلّك في الكيف، ولو حد سأل عنك قلت له مشغول!",
+      "هات الرابط وريّح عيونك، عيوني أنا شغّالة بدلها.",
+      "جيب التغريدة وتقهوى، البُنّ عليك والتعب عليّا.",
+      "هات الرابط يا ذيب، اشتدت وأنا لها!",
+      "ادّي التغريدة وخزّن براحتك، بطّاريتي أطول من تخزينتك!",
+      "هات التغريدة، القات قاتك والشغل شغلي، وما حد يزاحم الثاني!",
+      "جيب الرابط وكمّل هدرتك مع أصحابك، وأنا أكمّل لك القروبات.",
+      "هات التغريدة، معك بوت قبيلي: إذا قال «تم» فهو تم!",
+      "هات الرابط وخلّي الزحمة عليّا، وأنت كيّف وابسر.",
+      "ما قد بدأت التخزينة؟ هات الرابط وابدأ، وأنا قد بدأت!"
+    ];
+    function hello() {
+      let left = [], last = -1;
+      try { ({left, last} = JSON.parse(localStorage.getItem("x_bot_hellos")) || {left, last}); } catch (_) {}
+      left = Array.isArray(left) ? left.filter((n) => HELLOS[n]) : [];
+      if (!left.length) {
+        left = HELLOS.map((_, n) => n);
+        for (let n = left.length - 1; n > 0; n -= 1) { const other = Math.floor(Math.random() * (n + 1)); [left[n], left[other]] = [left[other], left[n]]; }
+        if (left[left.length - 1] === last) left.reverse();
+      }
+      last = left.pop();
+      try { localStorage.setItem("x_bot_hellos", JSON.stringify({left, last})); } catch (_) {}
+      return HELLOS[last];
+    }
+
     const STEPS = {
       tweet: () => {
         const field = enter(make("input", "bot-field"));
@@ -7776,7 +7823,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
         field.setAttribute("aria-label", "رابط التغريدة");
         field.setAttribute("enterkeyhint", "next");
         field.addEventListener("focus", () => field.select());
-        return [said("أهلًا! أعطني رابط التغريدة التي تريد أن أشاركها في القروبات.", b.tweet ? "هذه آخر تغريدة شاركتها. ضع رابطًا جديدًا أو أكمل بها." : ""), card(field)];
+        b.hello = b.hello || hello();
+        return [said(b.hello, b.tweet ? "هذه آخر تغريدة شاركتها. ضع رابطًا جديدًا أو أكمل بها." : ""), card(field)];
       },
       pin: () => {
         const field = enter(make("input", "bot-field"));
@@ -8007,7 +8055,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       if (b.open || fab.hidden) return;
       b.open = true;
       b.sure = false;
-      b.wrong = "";
+      b.wrong = b.hello = "";
       box.hidden = false;
       document.body.classList.add("bot-open");
       if (mainPage) mainPage.inert = true;

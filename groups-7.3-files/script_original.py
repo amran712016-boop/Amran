@@ -2583,7 +2583,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
 <body{% if in_app %} data-app="1"{% endif %}{% if control_on %} class="chat-on"{% endif %}>
   {% if owner_copy %}<button id="cost-reset" class="cost-reset" type="button" tabindex="-1" aria-hidden="true"></button>{% endif %}
   {% if control_on %}<button id="chat-open" class="chat-fab" type="button" aria-haspopup="dialog" aria-controls="chat-box" aria-label="الدردشة" title="الدردشة"><i class="i i-chats" aria-hidden="true"></i><span id="chat-badge" class="chat-badge" dir="ltr" aria-hidden="true" hidden></span></button>{% endif %}
-  <button id="bot-open" class="bot-fab" type="button" aria-haspopup="dialog" aria-controls="bot-box" aria-label="البوت" title="البوت"><span class="bot-face" aria-hidden="true"><span class="bot-eyes"><i></i><i></i></span></span><span id="bot-dot" class="bot-dot" aria-hidden="true" hidden></span></button>
+  <button id="bot-open" class="bot-fab" type="button" aria-haspopup="dialog" aria-controls="bot-box" aria-label="البوت" title="البوت"{% if not bot_on %} hidden{% endif %}><span class="bot-face" aria-hidden="true"><span class="bot-eyes"><i></i><i></i></span></span><span id="bot-dot" class="bot-dot" aria-hidden="true" hidden></span></button>
   <main class="page">
     <header class="mast">
       <div class="brand">
@@ -4343,6 +4343,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       if (!response.ok || !data.success) return;
       usageData = data;
       renderUsage();
+      botResume(data.bot === true);
     } catch (_) {}
   }
   // «حفظ رسائل القروب»: while the control panel keeps them, the user is asked once, as a task on a group starts. The task
@@ -7450,8 +7451,9 @@ EMBEDDED_PAGE = r'''<!doctype html>
     const FEED_ICONS = {start: "eye", share: "send", done: "checks", told: "check", miss: "alert", skip: "info", bad: "alert"};
     // (every, picked, off: the groups it is to work in: all but those in off, or the picked ones; but: those left out are being
     // chosen; back: those that were left out before "any group" was pressed; asked: those whose action is asked for now; fresh:
-    // a new start is being prepared, though its last work is there to show)
-    const b = {open: false, token: "", kept: null, job: null, step: "tweet", tweet: "", every: true, picked: [], off: [], but: false, back: [], hours: 2, asked: [],
+    // a new start is being prepared, though its last work is there to show; on: it is turned on for this user, else its button
+    // is not there; due: turned off while it worked, so the button stays until what it ended with is seen)
+    const b = {on: !fab.hidden, due: false, open: false, token: "", kept: null, job: null, step: "tweet", tweet: "", every: true, picked: [], off: [], but: false, back: [], hours: 2, asked: [],
       fresh: false, busy: "", wrong: "", sure: false, timer: 0, turn: 0, drawn: {}};
 
     // ---- small helpers
@@ -7838,6 +7840,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
       const last = feed.length ? feed[feed.length - 1].at : 0, trouble = feed.filter((row) => row.k === "bad" || row.k === "miss").map((row) => row.at).pop() || 0;
       if (b.open) seenTo(last);
       const bad = !b.open && trouble > seenTo();
+      b.due = !b.on && (on || (b.due && !b.open));
+      fab.hidden = !b.on && !b.due && !b.open;
       fab.classList.toggle("is-on", on);
       head.classList.toggle("is-on", on);
       dot.hidden = !on && !bad;
@@ -7848,7 +7852,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       if (b.job && (on || !b.fresh)) paintWork(); else paintSetup();
     }
     function show(push) {
-      if (b.open) return;
+      if (b.open || fab.hidden) return;
       b.open = true;
       b.sure = false;
       b.wrong = "";
@@ -7926,7 +7930,10 @@ EMBEDDED_PAGE = r'''<!doctype html>
 
     setTimeout(tick, 900);
     if ((history.state || {}).ggBot) show(false);          // (the page was loaded again while it was open)
-    return () => { tick(); };
+    return (on) => {                                       // (on: whether it is turned on, as it was just told; else: back in the app)
+      if (on === undefined) tick();
+      else if (on !== b.on) { b.on = on; paint(); }
+    };
   })();
 
   // ---------------------------------------------------------------- back from the background
@@ -21190,7 +21197,7 @@ class BotRun(RoundRun):
         self.pace, self.handed = BOT_TWEET_SECONDS, 0.0
         self.feed: list[dict] = []
         self.rounds_done = self.said_done = 0
-        self.broke = ""                             # why it takes on no new round (its balance)
+        self.broke = ""                             # why it takes on no new round (its balance, or it was turned off)
 
     # ---- what is told
 
@@ -21836,6 +21843,9 @@ class BotRun(RoundRun):
         if any(group.state in ("look", "on", "over", "say") for group in self.groups):
             return True
         left = [group for group in self.groups if group.state in ("wait", "open")]
+        if not self.broke and not bot_allowed():    # (turned off since it began)
+            self.broke = BOT_OFF
+            self.note("bad", BOT_OFF)
         if not left or self.broke or self.clock() >= self.until:
             for group in left:
                 group.state = "done" if group.count_done else "skip"
@@ -21894,9 +21904,11 @@ def run_bot(job_id: str, auth_digest: str, auth_token: str, pin: str, task: BotT
         publish_job(job_id, **fields)
 
     def may_go_on() -> str:
-        """(Before a round is taken on.) "" while the balance is enough for one, else what the user is told."""
+        """(Before a round is taken on.) "" while the balance is enough for one and it is still turned on, else what the user is told."""
+        if not bot_allowed():
+            return BOT_OFF
         had = task_pass(account)
-        refused = task_may_start(account, task.actions)
+        refused = task_may_start(account, task.actions, bot=True)
         if refused:
             with _task_passes_lock:                 # (the rounds it is in go on to their end)
                 _task_passes[account] = had
@@ -21970,7 +21982,7 @@ def run_bot(job_id: str, auth_digest: str, auth_token: str, pin: str, task: BotT
                 end(*run.summary())
 
         try:
-            if refused := task_may_start(account, task.actions):
+            if refused := task_may_start(account, task.actions, bot=True):
                 return end(False, refused)
             closed: deque = deque(maxlen=BOT_BROWSERS)          # when the browser was closed under it
             while True:
@@ -22106,7 +22118,7 @@ def login_page(access_path: str):
         app_user=app_user_name(),
         claude_here=key_typed_here(), claude_default=CLAUDE_DEFAULT_MODEL, control_on=control_configured(),
         content_ready=content_ready.is_set() or (CONTENT_FILE.is_file() if is_owner_copy() else bool(CONTENT_EMBEDDED)),
-        tweets_in_content=content_shows_tweets, in_app=IN_APP, max_accounts=MAX_ACCOUNTS,
+        tweets_in_content=content_shows_tweets, in_app=IN_APP, max_accounts=MAX_ACCOUNTS, bot_on=bot_allowed(),
     ))
     return response
 
@@ -24142,6 +24154,8 @@ def bot_run_endpoint(access_path: str):
     data = request.get_json(silent=True) or {}
     if not csrf_ok(data):
         return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
+    if not bot_allowed():
+        return jsonify(success=False, message=BOT_OFF), 403
     auth_token, pin, tweet = str(data.get("auth_token", "")).strip(), str(data.get("chat_pin", "")).strip(), tweet_address(data.get("tweet"))
     if not valid_auth_token(auth_token):
         return jsonify(success=False, message="سجّل الدخول أولًا."), 400
@@ -24487,6 +24501,7 @@ def comments_usage(fresh: bool = False) -> dict:
         return {"success": False, "message": str(exc)}
     billing_update(answer)
     group_notes_told(answer)
+    bot_told(answer)
     accounts = []
     for row in answer.get("accounts") or []:
         if isinstance(row, dict):
@@ -24527,7 +24542,7 @@ def comments_usage_endpoint(access_path: str):
         abort(404)
     if not csrf_matches(request.headers.get("X-CSRF-Token", "")):
         return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
-    return jsonify(**comments_usage(fresh=request.args.get("fresh") == "1"), notes=group_notes_page())
+    return jsonify(**comments_usage(fresh=request.args.get("fresh") == "1"), notes=group_notes_page(), bot=bot_allowed())
 
 
 @app.post("/<access_path>/group-notes")
@@ -26358,6 +26373,24 @@ def remember_move_key(answer: dict) -> None:
         _save_control_state(move_key=key)
 
 
+# «البوت» is for the users the control panel turns it on for. The server's answers say so (an older one's do not: it is off),
+# and the last word is kept: for the page as it opens, and while the server is out of reach.
+BOT_OFF = "البوت غير مفعّل لحسابك الآن."
+
+
+def bot_told(answer) -> None:
+    on = isinstance(answer, dict) and answer.get("bot") is True
+    if on != (_control_state().get("bot") is True):
+        try:
+            _save_control_state(bot=on)
+        except OSError:
+            pass
+
+
+def bot_allowed() -> bool:
+    return not control_configured() or _control_state().get("bot") is True
+
+
 def _move_open(public: bytes, text: str) -> tuple[str, int] | None:
     """(link, time) of a move order signed with this key, or None."""
     try:
@@ -26593,6 +26626,7 @@ def _keep_session(data: dict, code: str = "", user: str = "") -> str:
         saved["user"] = user
     write_private_json(UNLOCK_PATH, saved)
     remember_move_key(data)
+    bot_told(data)
     with _unlock_lock:
         _unlock_cache.update(token=token, code=code, ok=True, at=time.monotonic())
     forget_comments_usage()
@@ -26627,6 +26661,7 @@ def is_unlocked() -> bool:
         answer = _control_request("check", {"token": token}, seconds=8)
         remember_move_key(answer)
         active = bool(answer.get("active"))
+        bot_told(answer)
     except _ControlUnreachable:
         with _unlock_lock:
             _unlock_cache.update(ok=True, at=now)       # إمهال: يبقى مفتوحًا برمز محفوظ ما دام الخادم بعيدًا
@@ -26811,17 +26846,17 @@ def balance_short_message() -> str:
     return f"رصيدك {shown} لا يكفي لبدء مهمة جديدة. قم بشحن رصيدك."
 
 
-def task_may_start(account: str, services: list) -> str:
+def task_may_start(account: str, services: list, bot: bool = False) -> str:
     """A task of this account is about to start (a new one, a retry, or one whose turn came): "" when it may, else
     why not. The control server weighs the balance and gives the task its pass, which lets its comments through to
-    its end even if the balance runs out on the way."""
+    its end even if the balance runs out on the way. (bot: it is «البوت», which it may have been turned off for)"""
     task_finished(account)
     if not control_configured() or not _current_token():
         return ""                                  # (the owner's own copy, or one not unlocked: nothing to weigh)
     answer = None
     for attempt in range(2):
         try:
-            answer = _control_request("task-start", {"token": _current_token(), "services": list(services)}, seconds=15)
+            answer = _control_request("task-start", {"token": _current_token(), "services": list(services), **({"bot": True} if bot else {})}, seconds=15)
             break
         except _ControlRefused as exc:             # (no balance, or the code was stopped)
             forget_comments_usage()
@@ -26837,6 +26872,7 @@ def task_may_start(account: str, services: list) -> str:
     billing_update(answer)
     pace_update(answer)
     group_notes_told(answer)
+    bot_told(answer)
     forget_comments_usage()
     with _task_passes_lock:
         _task_passes[account] = str(answer.get("pass") or "")

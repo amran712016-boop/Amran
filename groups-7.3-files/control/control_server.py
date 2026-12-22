@@ -883,6 +883,15 @@ def free_for_app(row: dict | None, prices: dict | None = None) -> list:
     return [name for name in free_of(row) if float(prices.get(name) or 0) > 0]
 
 
+# «البوت»: it shows only in the apps of the users the owner turns it on for (in that user's options). An app hears of it
+# with the answers to what it asks here. Turned off, it goes from the app, and one at work there takes on no new round.
+BOT_OFF = "البوت غير مفعّل لحسابك الآن."
+
+
+def bot_on(row: dict | None) -> bool:
+    return (row or {}).get("bot") is True
+
+
 # «رصيد الحساب الجديد»: whoever makes an account in the app starts with this trial balance ($1 until the owner sets
 # another in «أسعار الخدمات»; 0 gives none). Once per phone: a phone that already had an account or a code, or got
 # it before (its account deleted since), starts a new account at $0, so a new account is not a new $1 each time.
@@ -4773,6 +4782,10 @@ html.slow .ldpill{display:flex}
 .prg{display:grid;grid-template-columns:1fr 1fr;gap:10px}.prw{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}.prc .prh{margin:6px 0 0;font-size:12px}.prf{display:grid;gap:6px;font-size:13px;font-weight:500;color:var(--mut)}.prf .fs{height:44px;font-variant-numeric:tabular-nums}
 .tg{display:inline-block;margin-inline-start:6px;padding:1px 7px;border-radius:99px;font-size:11px;font-weight:600;vertical-align:2px;background:var(--soft);color:var(--mut);border:1px solid var(--line)}
 .tg.pp{background:var(--prisoft);color:var(--pri);border-color:transparent}
+/* (the bot is turned on for this user: its face at the corner of the picture) */
+.av{position:relative}
+.bf{position:absolute;inset-inline-end:-6px;bottom:-6px;width:21px;height:21px;border:2px solid var(--card);border-radius:50%;background:#5b55e6}.idle .bf{border-color:var(--soft)}
+.bf::before,.bf::after{content:"";position:absolute;top:5.5px;width:3.5px;height:6px;border-radius:2px;background:#fff}.bf::before{left:4px}.bf::after{right:4px}
 .bal b{color:var(--pri)}.bal.low b{color:var(--bad)}.fre b{color:var(--pri)}
 .frg{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:12px}.frg .opt{min-height:56px;padding:8px 12px}
 .frh{margin-top:12px;font-size:12.5px}
@@ -4962,6 +4975,7 @@ main{padding-bottom:56px}
 <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
 <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></symbol>
 <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11 12 4l9 7"/><path d="M5.5 9.5V20h4.5v-5.5h4V20h4.5V9.5"/></symbol>
+<symbol id="i-bot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 10.4v3.2M15 10.4v3.2"/></symbol>
 <symbol id="i-gift" viewBox="0 0 24 24"><path d="M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></symbol>
 </defs></svg>
 
@@ -4993,6 +5007,7 @@ main{padding-bottom:56px}
 <button type="button" id="sh-copy" data-copy="" data-close>{{ic('copy')}}نسخ الرمز</button>
 <button type="button" id="sh-share" data-share="" data-close>{{ic('share')}}مشاركة الرمز</button>
 <button type="button" id="sh-rename">{{ic('edit')}}تعديل الاسم</button>
+<form id="sh-bot" method="post" action="/{{admin}}/code/bot" data-want="u:*"><input type="hidden" name="id"><input type="hidden" name="on" value="1"><button>{{ic('bot')}}<span id="sh-bot-t">تفعيل البوت</span></button></form>
 <form id="sh-release" method="post" action="/{{admin}}/code/release" data-want="u:*,sum" data-title="تحرير الأجهزة؟" data-confirm="يخرج الرمز من كل جوال دخل به، ويدخل صاحبه من جديد على الجوال الذي يريده." data-yes="تحرير الأجهزة" data-toast="تم تحرير الأجهزة"><input type="hidden" name="id"><button>{{ic('phone')}}<span>تحرير الأجهزة<small>يخرج من كل جوالاته، ليدخل من جديد على ما يريد</small></span></button></form>
 <form id="sh-pay" method="post" action="/{{admin}}/code/pay" data-want="u:*,sum" data-toast="تم تغيير نوع الدفع"><input type="hidden" name="id"><input type="hidden" name="pay" value="prepaid"><button>{{ic('key')}}<span id="sh-pay-t">تحويل إلى دفع مسبق</span></button></form>
 <button type="button" id="sh-bal">{{ic('plus')}}<span>إضافة رصيد<small>تجريبي أو شحن، ويُخصم حسب أسعار الخدمات</small></span></button>
@@ -5186,6 +5201,7 @@ var ORDER={
 seen:function(a,b){return b.dataset.seen-a.dataset.seen||a._i-b._i},
 top:function(a,b){return b.dataset.n-a.dataset.n||a._i-b._i},
 acts:function(a,b){return b.dataset.x-a.dataset.x||a._i-b._i},
+bot:function(a,b){return !!b.dataset.bot-!!a.dataset.bot||a._i-b._i},
 name:function(a,b){return a.dataset.name.localeCompare(b.dataset.name,'ar')||a._i-b._i}};
 function filter(){if(!q)return;var s=q.value.trim().toLowerCase(),n=0;
 rows.forEach(function(u){var ok=(fl==='all'||u.dataset.s===fl)&&(!s||u.dataset.q.indexOf(s)>-1);u.hidden=!ok;if(ok)n++});
@@ -5247,6 +5263,8 @@ sa.textContent=av.textContent;sa.style.setProperty('--h',av.style.getPropertyVal
 $$('input[name=id]',sheet).forEach(function(i){i.value=d.id});
 $('#sh-copy').dataset.copy=d.code;$('#sh-share').dataset.share='رمز الدخول: '+d.code;
 $('#sh-release').hidden=!d.bound;$('#sh-reset').hidden=!+d.n;
+$('input[name=on]',$('#sh-bot')).value=d.bot?'0':'1';
+$('#sh-bot-t').innerHTML=d.bot?'إيقاف البوت<small>مفعّل له الآن. إذا أوقفته يختفي من تطبيقه</small>':'تفعيل البوت<small>يظهر في تطبيقه، ولا يراه من لم تفعّله له</small>';
 var pre=d.pay==='prepaid';$('input[name=pay]',$('#sh-pay')).value=pre?'later':'prepaid';
 $('#sh-pay-t').innerHTML=pre?'تحويل إلى «آجل»<small>تُحسب التكلفة ويدفعها لاحقًا، ولا يُخصم من الرصيد</small>':'تحويل إلى «دفع مسبق»<small>لا تبدأ مهمة بخدمات مدفوعة بلا رصيد (الرصيد ⁦'+(d.bal||'$0.00')+'⁩)</small>';
 $('#sh-pw').hidden=!d.acct;$('#sh-an').href=P+'/analytics?user='+encodeURIComponent(d.id);
@@ -5405,14 +5423,14 @@ setTimeout(rest,D.readyState==='complete'?200:500);
 # What the pieces are made with: an amount, an icon, a user's row and the rest of its card, a message, a failure.
 PANEL_MACROS = r"""{% macro usd(v) %}{% set r = (v or 0)|float|round(4) %}{% set a = r|abs %}{{ '−' if r < 0 else '' }}${{ '%.2f'|format(a) if (a * 100 - (a * 100)|round)|abs < 0.000001 else ('%.4f'|format(a)).rstrip('0') }}{% endmacro %}{% macro ic(n) %}<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-{{n}}"/></svg>{% endmacro %}
 {% macro uhead(c) %}{% set hue = (c.id[:2]|int(0,16)) * 360 // 256 %}
-<article class="u{{ '' if c.active else ' off' }}" data-id="{{c.id}}" data-s="{{ 'on' if c.active else 'off' }}" data-name="{{c.label}}" data-code="{{c.code}}" data-bound="{{ '1' if c.device_count else '' }}" data-pay="{{c.pay}}" data-bal="{{ usd(c.balance) }}" data-free="{{ c.free|join(',') }}" data-own="{% for k, v in c.own.items() %}{{k}}:{{ '%g'|format(v) }}{% if not loop.last %},{% endif %}{% endfor %}" data-acct="{{c.account_user}}" data-n="{{c.usage.total}}" data-x="{{ c.acts.repost + c.acts.like + c.acts.bookmark }}" data-seen="{{c.active_at}}" data-q="{{ (c.label ~ ' ' ~ c.code ~ ' ' ~ c.code|replace('-','') ~ ' ' ~ c.usage.accounts|map(attribute='name')|join(' '))|lower }}">
-<div class="who" role="button" tabindex="0" aria-expanded="false"><div class="av" style="--h:{{hue}}" aria-hidden="true">{{ (c.label or '؟')[:1] }}</div>
+<article class="u{{ '' if c.active else ' off' }}" data-id="{{c.id}}" data-s="{{ 'on' if c.active else 'off' }}" data-name="{{c.label}}" data-code="{{c.code}}" data-bound="{{ '1' if c.device_count else '' }}" data-pay="{{c.pay}}" data-bot="{{ '1' if c.bot else '' }}" data-bal="{{ usd(c.balance) }}" data-free="{{ c.free|join(',') }}" data-own="{% for k, v in c.own.items() %}{{k}}:{{ '%g'|format(v) }}{% if not loop.last %},{% endif %}{% endfor %}" data-acct="{{c.account_user}}" data-n="{{c.usage.total}}" data-x="{{ c.acts.repost + c.acts.like + c.acts.bookmark }}" data-seen="{{c.active_at}}" data-q="{{ (c.label ~ ' ' ~ c.code ~ ' ' ~ c.code|replace('-','') ~ ' ' ~ c.usage.accounts|map(attribute='name')|join(' '))|lower }}">
+<div class="who" role="button" tabindex="0" aria-expanded="false"><div class="av" style="--h:{{hue}}" aria-hidden="true">{{ (c.label or '؟')[:1] }}{% if c.bot %}<i class="bf" title="البوت مفعّل"></i>{% endif %}</div>
 <div class="nm"><h3>{{ c.label or 'بدون اسم' }}{% if c.account_user %}<span class="tg">حساب</span>{% endif %}{% if c.pay == 'prepaid' %}<span class="tg pp">مسبق</span>{% endif %}</h3><p><span class="st" title="{{ 'يعمل' if c.active else 'موقوف' }}">{{ 'يعمل' if c.active else 'موقوف' }}</span><span class="ls" title="آخر نشاط">{{ic('clock')}}{{ c.active_text }}</span>{% if c.pay == 'prepaid' %}<span class="sb pp{{ ' low' if c.balance < 0.05 else '' }}">رصيد <b dir="ltr">{{ usd(c.balance) }}</b></span>{% elif c.usage.cost %}<span class="sb">آجل <b dir="ltr">${{ '%.2f'|format(c.usage.cost) }}</b></span>{% endif %}</p></div>{{ic('chev')}}</div>
 <button type="button" class="ib ibm" data-more aria-label="خيارات {{ c.label or 'المستخدم' }}">{{ic('more')}}</button>
 <form method="post" action="/{{admin}}/code/toggle" data-want="u:*,sum" data-toast="{{ 'تم إيقاف الرمز' if c.active else 'تم تشغيل الرمز' }}"><input type="hidden" name="id" value="{{c.id}}"><button class="sw{{ ' on' if c.active else '' }}" role="switch" aria-checked="{{ 'true' if c.active else 'false' }}" aria-label="رمز {{ c.label or 'بدون اسم' }} يعمل"><i></i></button></form>
 <div class="ub"></div></article>{% endmacro %}
 {% macro ubody(c) %}<div class="cr"><button type="button" class="code" data-copy="{{c.code}}" aria-label="نسخ الرمز {{c.code}}"><bdi>{{c.code}}</bdi>{{ic('copy')}}</button></div>
-{% set facts %}{% if c.pay == 'prepaid' %}<span class="bal{{ ' low' if c.balance < 0.05 else '' }}" title="الرصيد المسبق">رصيد <b dir="ltr">{{ usd(c.balance) }}</b></span>{% endif %}{% if c.free %}<span class="fre" title="خدمات مجانية لهذا المستخدم">مجاني <b>{% for k in c.free %}{{ svc[k] }}{% if not loop.last %} · {% endif %}{% endfor %}</b></span>{% endif %}{% if c.own %}<span class="fre" title="سعر خاص لهذا المستخدم بدل السعر العام">سعر خاص <b>{% for k, v in c.own.items() %}{{ svc[k] }} <bdi dir="ltr">${{ '%g'|format(v) }}</bdi>{% if not loop.last %} · {% endif %}{% endfor %}</b></span>{% endif %}<span><b>{{ '{:,}'.format(c.usage.total) }}</b> تعليق</span><span title="التكلفة التقديرية"><b>${{ '%.2f'|format(c.usage.cost) }}</b></span><span class="dev{{ ' on' if c.device_count else '' }}">{{ic('phone')}}{{c.devices_text}}</span>{% endset %}
+{% set facts %}{% if c.pay == 'prepaid' %}<span class="bal{{ ' low' if c.balance < 0.05 else '' }}" title="الرصيد المسبق">رصيد <b dir="ltr">{{ usd(c.balance) }}</b></span>{% endif %}{% if c.free %}<span class="fre" title="خدمات مجانية لهذا المستخدم">مجاني <b>{% for k in c.free %}{{ svc[k] }}{% if not loop.last %} · {% endif %}{% endfor %}</b></span>{% endif %}{% if c.own %}<span class="fre" title="سعر خاص لهذا المستخدم بدل السعر العام">سعر خاص <b>{% for k, v in c.own.items() %}{{ svc[k] }} <bdi dir="ltr">${{ '%g'|format(v) }}</bdi>{% if not loop.last %} · {% endif %}{% endfor %}</b></span>{% endif %}{% if c.bot %}<span class="fre">البوت <b>مفعّل</b></span>{% endif %}<span><b>{{ '{:,}'.format(c.usage.total) }}</b> تعليق</span><span title="التكلفة التقديرية"><b>${{ '%.2f'|format(c.usage.cost) }}</b></span><span class="dev{{ ' on' if c.device_count else '' }}">{{ic('phone')}}{{c.devices_text}}</span>{% endset %}
 {% if c.usage.accounts %}<details class="acc"><summary class="facts" title="التعليقات حسب حساب X">{{facts}}{{ic('chev')}}</summary>
 <p class="alh">حسابات X ({{c.usage.accounts|length}})</p><ul class="al">
 {% for a in c.usage.accounts %}<li><b><bdi>{{ ('@' ~ a.name) if a.name else ('#' ~ a.id[:8]) }}</bdi></b><span>{{ '{:,}'.format(a.n) }} تعليق</span><span>${{ '%.2f'|format(a.cost) }}</span><div class="pg"><i style="width:{{ ((a.n * 100 / c.usage.total)|round|int) if c.usage.total else 0 }}%"></i></div></li>{% endfor %}
@@ -5473,7 +5491,7 @@ PANEL_USERS = r"""{% if codes %}<div class="note" id="nokey" role="status"{% if 
 </div>
 <div class="fr">
 <div class="seg" id="flt" role="group" aria-label="تصفية حسب الحالة"><button type="button" data-f="all" aria-pressed="true">الكل</button><button type="button" data-f="on" aria-pressed="false">يعمل</button><button type="button" data-f="off" aria-pressed="false">موقوف</button></div>
-<label class="sort">{{ic('sort')}}<span id="sol">الأحدث</span><select id="so" aria-label="ترتيب المستخدمين"><option value="new" data-s="الأحدث">الأحدث إضافةً</option><option value="seen" data-s="آخر نشاط">آخر نشاط</option><option value="top" data-s="الأكثر تعليقًا">الأكثر تعليقًا</option><option value="acts" data-s="الأكثر تنفيذًا">الأكثر تنفيذًا</option><option value="name" data-s="الاسم">الاسم</option></select></label>
+<label class="sort">{{ic('sort')}}<span id="sol">الأحدث</span><select id="so" aria-label="ترتيب المستخدمين"><option value="new" data-s="الأحدث">الأحدث إضافةً</option><option value="seen" data-s="آخر نشاط">آخر نشاط</option><option value="top" data-s="الأكثر تعليقًا">الأكثر تعليقًا</option><option value="acts" data-s="الأكثر تنفيذًا">الأكثر تنفيذًا</option><option value="name" data-s="الاسم">الاسم</option><option value="bot" data-s="البوت">المفعّل لهم البوت أولًا</option></select></label>
 </div>
 {% endif %}
 <div data-b="rows">{{ rows|safe }}</div>
@@ -7597,6 +7615,29 @@ def code_free():
     return redirect(f"/{ADMIN}")
 
 
+@app.post(f"/{ADMIN}/code/bot")
+def code_bot():
+    """«البوت» on or off for one user."""
+    if not logged_in():
+        return redirect(f"/{ADMIN}")
+    code_id, on = request.form.get("id"), request.form.get("on") == "1"
+    with LOCK:
+        codes = load_codes()
+        row = next((item for item in codes if item.get("id") == code_id), None)
+        if row is None:
+            flash("bad", "المستخدم غير موجود.")
+            return redirect(f"/{ADMIN}")
+        if on:
+            row["bot"] = True
+        else:
+            row.pop("bot", None)
+        save_codes(codes)
+    name = f"«{row['label']}»" if row.get("label") else " هذا المستخدم"
+    flash("ok", f"تم تفعيل البوت لـ{name}، ويظهر في تطبيقه خلال دقيقة." if on else
+          f"تم إيقاف البوت لـ{name}، ويختفي من تطبيقه. إن كان يعمل الآن أكمل ما بدأه ثم توقف.")
+    return redirect(f"/{ADMIN}")
+
+
 @app.post(f"/{ADMIN}/code/prices")
 def code_prices():
     """«سعر خاص» for one user: a price per service in place of the general one, from now on (what was counted stays).
@@ -8669,14 +8710,14 @@ def api_activate():
         target["last_seen"] = int(time.time())
         save_codes(codes)
     engine, _, _, _ = active_engine()
-    return api_ok(token=make_token(row["id"], device), engine=engine or "none", move_key=SECRETS.get("move_public", ""))
+    return api_ok(token=make_token(row["id"], device), engine=engine or "none", move_key=SECRETS.get("move_public", ""), bot=bot_on(row))
 
 
 def signed_in(row: dict, device: str):
     """The answer for a phone that may come in (as for a code): its token."""
     engine, _, _, _ = active_engine()
     return api_ok(token=make_token(row["id"], device), engine=engine or "none", move_key=SECRETS.get("move_public", ""),
-                  pay=pay_of(row), balance=round(balance_of(row), 4))
+                  pay=pay_of(row), balance=round(balance_of(row), 4), bot=bot_on(row))
 
 
 def _device_of(body: dict) -> str:
@@ -8808,7 +8849,8 @@ def api_welcome_claim():
 @app.post(f"/{API}/check")
 def api_check():
     body = request.get_json(silent=True) or {}
-    return api_ok(active=bool(code_from_token(body.get("token"))), move_key=SECRETS.get("move_public", ""))
+    row = code_from_token(body.get("token"))
+    return api_ok(active=bool(row), move_key=SECRETS.get("move_public", ""), bot=bot_on(row))
 
 
 @app.post(f"/{API}/usage")
@@ -8821,7 +8863,7 @@ def api_usage():
         return api_err("انتهت صلاحية الدخول أو أوقِف الرمز أو نُقل لجهاز آخر. أعد إدخال الرمز.", 200)
     group_choice(row["id"], body.get("group_log"))
     return api_ok(**usage_by_account(row["id"], row), pay=pay_of(row), balance=round(balance_of(row), 4), payment=public_payment(),
-                  group_log=groups_on())
+                  group_log=groups_on(), bot=bot_on(row))
 
 
 @app.post(f"/{API}/topup")
@@ -8914,6 +8956,8 @@ def api_task_start():
     row = code_from_token(body.get("token"))
     if not row:
         return api_err("انتهت صلاحية الدخول أو أوقِف الرمز أو نُقل لجهاز آخر. أعد إدخال الرمز.", 200)
+    if body.get("bot") is True and not bot_on(row):       # («البوت» asks as it starts, and before each round it takes on)
+        return api_err(BOT_OFF)
     touch_activity(row["id"])
     base = load_prices()
     prices = prices_for(row, base)                  # (this user's free services cost them nothing)
@@ -8923,7 +8967,7 @@ def api_task_start():
     if pay_of(row) == PAY_PREPAID and paid and balance + 1e-9 < min(paid):
         return api_err(f"رصيدك {money(balance)} لا يكفي لبدء مهمة جديدة. قم بشحن رصيدك.")
     return api_ok(**{"pass": make_task_pass(row["id"]), "pay": pay_of(row), "balance": round(balance, 4), "prices": prices,
-                     "free": free_for_app(row, base), "pace": load_pace(), "group_log": groups_on()})
+                     "free": free_for_app(row, base), "pace": load_pace(), "group_log": groups_on(), "bot": bot_on(row)})
 
 
 @app.post(f"/{API}/charge")

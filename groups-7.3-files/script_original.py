@@ -19316,7 +19316,7 @@ def support_rounds(rows: list[dict], name: str, now: int, since: int | None = No
 # done, what the groups send meanwhile is asked for beside them, and added to them (RoundItems); a group is done once its
 # round is over and nothing of it is left. One that closed a little while ago is done too; else its opening is awaited.
 ROUND_GROUPS_MAX = 20               # groups in one task
-ROUND_OLD = 30 * 60_000             # (ms) a round that ended longer ago than this, as the task begins, is not done
+ROUND_OLD = 45 * 60_000             # (ms) a round that ended longer ago than this, as the task begins, is not done
 ROUND_SEEK = 4 * 3_600_000          # (ms) its beginning is looked for so far back…
 ROUND_SEEK_MESSAGES = 5000          # …and through so many messages
 ROUND_USUAL = 20 * 60_000           # (ms) how long a round is taken to be, where the name does not say when it ends

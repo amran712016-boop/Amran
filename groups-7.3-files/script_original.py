@@ -18963,6 +18963,7 @@ ROUND_DONES = 3                     # so many members' «تم»s tell that it en
 ROUND_DONE_QUIET = 6 * 60_000       # …with no tweet for so long after them, where the name still says ✅
 ROUND_CLOCK_QUIET = 3 * 60_000      # the end minute written in the name is past, and no tweet for so long
 DONE_WORDS = re.compile(r"(?:تم+|ت|تمت|تمام|تن|تك|حل|تم تم|تم للكل|تم الكل|f+|fy|tm|t|d|ö|done|ok|tamam|bitti)", re.I)
+DONE_WAYS = ("تم", "F", "D")         # what a group's members say, most of them one of these (or they put 🔥 on its admin's message)
 
 
 def seq_time(seq) -> int:
@@ -18994,7 +18995,7 @@ def name_end_minute(name) -> int | None:
 NAME_WORDS = {
     "repost": "rt rts retweet retweets repost reposts رت رتويت ريتويت ريتوت رتوت ريتيوت رتيوت رتويتات ريبوست",
     "like": "like likes fav favs fave favorite favourite begeni begen لايك لايكات اعجاب اعجابات",
-    "bookmark": "book books bookmark bookmarks bm yerimi مرجعيه مرجعيات مرجعي مرجع بوك بوكمارك",
+    "bookmark": "book books bok bookmark bookmarks bm yer yerimi مرجعيه مرجعيات مرجعي مرجع بوك بوكمارك",
     "comment": "comment comments cmt cmnt yorum كومنت كومنتات كمنت كومينت تعليق تعليقات",
 }
 NAME_WORD = {word: action for action, words in NAME_WORDS.items() for word in words.split()}
@@ -19045,6 +19046,12 @@ def clock_end(at: int, minute: int) -> int:
 def is_done_word(text) -> bool:
     words = re.sub(r"[^\w\s]|[ـ_]", " ", str(text or ""))
     return bool(DONE_WORDS.fullmatch(re.sub(r"\s+", " ", words).strip()))
+
+
+def done_way(text) -> str:
+    """Which of DONE_WAYS such a word is."""
+    word = re.sub(r"[\W_]", "", str(text or "")).lower()
+    return "F" if word.startswith("f") else "D" if word in ("d", "done") else "تم"
 
 
 def support_rounds(rows: list[dict], name: str, now: int, since: int | None = None, whole: bool = False) -> list[dict]:
@@ -20850,9 +20857,11 @@ BOT_CLOSED_LOOK = 150               # seconds between two looks at a closed grou
 BOT_LOOKS_A_MINUTE = 20
 BOT_SETTLED = 90_000                # (ms) that it is done is told so long after the end, at the soonest: what came late is done first…
 BOT_WAY_WAIT = 20 * 60_000          # …how its members tell it is waited for so long…
-BOT_LAST_CALL = 40 * 60_000         # …and it is not told later than this (or than the time its admin gave)
+BOT_LAST_CALL = 40 * 60_000         # …and it is not told later than this (but after the time its admin gave it is: who tells late is
+                                    # hardly ever put out, who does not tell at all often is)
 BOT_SLACK = 12 * 60_000             # (ms) beside others, a round is taken on when its tweets can be done by so long after its end
-BOT_USUAL = (90, 40)                # its tweets, as long as how many it usually has is not known (where replies are asked for: fewer)
+BOT_USUAL = (90, 20)                # its tweets, as long as how many it usually has is not known (where replies are asked for: fewer)
+BOT_NEW = 0.6                       # of the tweets still to come in it, so many come in none of the others: members send the same one in many
 BOT_TWEET_SECONDS = 5.0             # what a tweet takes, before any was done
 BOT_TRIES = 6                       # how many times a message is tried (one in the group's own page counts for two)…
 BOT_SENDS = 3                       # …or that it left and did not show in the group…
@@ -21006,7 +21015,7 @@ BOT_CHAT_JS = r"""
 
 class BotTask(GroupsTask):
     """What the bot is asked for: its groups, the tweet it sends in them, for how many hours, and how each group's members
-    tell that they are done, as far as was learned before (ways: {"g…": "تم", "F" or 🔥})."""
+    tell that they are done, as far as was learned before (ways: {"g…": one of DONE_WAYS or 🔥})."""
 
     def __init__(self, rows: list[dict], actions: list[str], tweet: str, hours: int, ways: dict):
         super().__init__(rows, actions)
@@ -21210,7 +21219,7 @@ class BotGroup(RoundGroup):
         super().__init__(at, row)
         self.notes = None
         self.me = self.tweet = ""                   # the account's own number, as its messages carry it; the tweet the bot sends
-        self.way = ""                               # how its members tell that they are done: "تم", "F", 🔥 ("": not known yet)
+        self.way = ""                               # how its members tell that they are done: one of DONE_WAYS, or 🔥 ("": not known yet)
         self.usual = 0                              # how many tweets its last round had
         self.count_done, self.told = 0, ""          # rounds done; how that was told in the last one ("": it was not, and note says why)
         self.shared = 0                             # when the tweet was sent in the round (ms)
@@ -21293,21 +21302,6 @@ class BotGroup(RoundGroup):
         """Since when its members could tell that they are done: its end, or when sending was opened to them again after it."""
         return max([self.end] + [row["at"] for row in self.rows.values() if row["k"] == "l" and not row["v"] and row["at"] > self.end])
 
-    def last_call(self) -> int:
-        """Until when that it is done can be told: the time given after the end («آخر وقت للتميم 00:40»), else BOT_LAST_CALL."""
-        for seq in sorted(self.rows):
-            row = self.rows[seq]
-            if row["k"] not in ("w", "f") or not self.end - 15_000 <= row["at"] <= self.end + 5 * 60_000 or not re.search(r"تم|شرار|وقت|تدق", row["t"]):
-                continue
-            due = 0
-            if found := re.search(r"(?<!\d)\d{1,2}\s*[:٫.]\s*([0-5]\d)(?!\d)", row["t"]):
-                due = row["at"] + (int(found.group(1)) * 60_000 - row["at"]) % 3_600_000
-            elif found := re.search(r"(?<!\d)(\d{1,2})\s*(?:دقيق|دقائق|دقايق|min)", row["t"]):
-                due = row["at"] + int(found.group(1)) * 60_000
-            if due:
-                return min(max(due, self.end + 5 * 60_000) + 2 * 60_000, self.end + BOT_LAST_CALL)
-        return self.end + BOT_LAST_CALL
-
     def sign(self) -> tuple[str, str]:
         """How its members tell that they are done, by what they do since the round's end: (their word, ""), (🔥, the message it
         is put on), or ("", "") while that is not known."""
@@ -21317,7 +21311,7 @@ class BotGroup(RoundGroup):
         fires: dict[int, set] = {}
         for row in after.values():
             if row["k"] == "w" and row["at"] >= self.end and is_done_word(row["t"]):
-                told[row["u"]] = "F" if re.match(r"\W*f", row["t"], re.I) else "تم"
+                told[row["u"]] = done_way(row["t"])
             elif row["k"] == "r":
                 who = fires.setdefault(int(row["r"]), set())
                 (who.discard if row["x"] else who.add)(row["u"])
@@ -21330,8 +21324,8 @@ class BotGroup(RoundGroup):
             return FIRE, after[call]["i"]
         if len(told) >= 2:
             words = list(told.values())
-            return max(("تم", "F"), key=words.count), ""
-        return (self.way, "") if self.way in ("تم", "F") else ("", "")
+            return max(DONE_WAYS, key=words.count), ""
+        return (self.way, "") if self.way in DONE_WAYS else ("", "")
 
     def own_sign(self) -> str:
         """What the account itself told since the round's end ("": nothing)."""
@@ -21341,7 +21335,7 @@ class BotGroup(RoundGroup):
             if not self.me or row["u"] != self.me or row["at"] < self.end:
                 continue
             if row["k"] == "w" and is_done_word(row["t"]):
-                return "F" if re.match(r"\W*f", row["t"], re.I) else "تم"
+                return done_way(row["t"])
             if row["k"] == "r" and int(row["r"]) in self.rows and self.rows[int(row["r"])]["at"] >= self.end - 15_000:
                 marks[int(row["r"])] = not row["x"]
         return FIRE if any(marks.values()) else ""
@@ -21566,16 +21560,19 @@ class BotRun(RoundRun):
 
     def room(self, group: RoundGroup) -> bool:
         """Whether the tweets of this group's round can be done in time beside those of the rounds it is in already: a group
-        puts out a member who does not finish."""
-        rows = [(group.ends(), group.usual or BOT_USUAL["comment" in group.actions])]
-        for one in self.groups:
-            if one is not group and one.state in ("on", "over"):
-                done, total = self.count(one)
-                rows.append((one.ends(), max(total if one.end else max(total, one.usual or BOT_USUAL["comment" in one.actions]), done) - done))
-        at = self.clock()
-        for ends, count in sorted(rows) if len(rows) > 1 else []:
-            at += count * self.pace * 1000
-            if at > ends + BOT_SLACK:
+        puts out a member who does not finish. (A tweet that several of them were sent is done once for all.)"""
+        rows = sorted([group, *(one for one in self.groups if one is not group and one.state in ("on", "over"))], key=RoundGroup.ends)
+        did: dict[str, set] = {}
+        for item in self.items[:self.done]:
+            did.setdefault(tweet_status_id(item["url"]), set()).update(item["only"])
+        at, known = self.clock(), set()
+        for one in rows if len(rows) > 1 else []:
+            sent = one.tweets if one.state in ("on", "over") else one.linked(one.rounds()[-1]["tweets"])
+            left = {tweet for tweet in sent if not did.get(tweet, set()).issuperset(one.actions)}
+            more = 0 if one.end else max(0, (one.usual or BOT_USUAL["comment" in one.actions]) - len(sent))
+            at += (len(left - known) + more * (BOT_NEW if one is not rows[0] else 1)) * self.pace * 1000
+            known |= left
+            if at > one.ends() + BOT_SLACK:
                 return False
         return True
 
@@ -21989,7 +21986,7 @@ class BotRun(RoundRun):
         if replies or failed > BOT_FAILS:
             self.close_round(group, "", "لم أرسل «تم»: " + ("فشل تعليق" if replies == 1 else f"فشلت {replies} تعليقات" if replies else f"فشلت {tweets_count(failed)}"), True)
             return False
-        if clock > group.last_call():
+        if clock > group.end + BOT_LAST_CALL:
             self.close_round(group, "", "انتهى وقت «تم» قبل إرساله", True)
             return False
         if any(one["at"] > group.end and not one["end"] for one in group.rounds()):
@@ -23885,7 +23882,7 @@ def clean_bot(value) -> dict:
     """What the user chose for the bot last: the tweet it sends, for how many hours, in every group that opens or in those
     chosen; the groups it leaves alone (off); how each group's members tell that they are done, as it saw (ways); its last job."""
     value = value if isinstance(value, dict) else {}
-    ways = {"g" + group_digits(group): way for group, way in value["ways"].items() if group_digits(group) and way in ("تم", "F", FIRE)} if isinstance(value.get("ways"), dict) else {}
+    ways = {"g" + group_digits(group): way for group, way in value["ways"].items() if group_digits(group) and way in (*DONE_WAYS, FIRE)} if isinstance(value.get("ways"), dict) else {}
     groups, off = (["g" + digits for digits in dict.fromkeys(map(group_digits, value[name])) if digits][-300:] if isinstance(value.get(name), list) else [] for name in ("groups", "off"))
     return {"tweet": tweet_address(value.get("tweet")), "hours": max(1, min(BOT_HOURS_MAX, parse_requested_count(value.get("hours")) or 2)), "every": value.get("every") is not False,
             "groups": groups, "off": off, "ways": dict(list(ways.items())[-300:]), "job_id": str(value.get("job_id") or ""), "job_key": str(value.get("job_key") or "")}

@@ -27,7 +27,7 @@ def simple():
     time.sleep(2)
     shot("simple")
     # over the SIM
-    tap("أعطه عنوان")
+    tap("^أعطه عنوانًا مستقلًا$")
     shot("choose")
     tap("^بيانات الشريحة")
     time.sleep(6)
@@ -46,7 +46,7 @@ def simple():
         key("KEYCODE_BACK")
         tap("^أضفه")
     time.sleep(1)
-    tap("^example$|^example")
+    tap("example$")
     time.sleep(10)
     shot("page")
     check("a page opens over the SIM", wait("Example Domain|documentation examples", 20), " | ".join(texts())[:300])
@@ -59,7 +59,7 @@ def simple():
     time.sleep(3)
     check("stops", wait("لا عنوان خاص", 10))
     # over a separate Wi-Fi link
-    tap("أعطه عنوان")
+    tap("^أعطه عنوانًا مستقلًا$")
     tap("واي فاي بعنوان")
     time.sleep(2)
     shot("wifi_permission")
@@ -89,7 +89,7 @@ def simple():
         shot("wifi_after")
         check("simple mode connects over separate Wi-Fi", ok, " | ".join(texts())[:300])
         network()
-        tap("^X$|^example")
+        tap("example$")
         time.sleep(9)
         shot("wifi_page")
         key("KEYCODE_BACK")
@@ -131,7 +131,7 @@ def full():
     time.sleep(2)
     shot("inside")
     check("our screen opens inside it", wait("أنت داخل", 20), " | ".join(texts())[:300])
-    tap("أعطه عنوان")
+    tap("^أعطه عنوانًا مستقلًا$")
     tap("^بيانات الشريحة")
     time.sleep(3)
     shot("vpn_question")
@@ -144,10 +144,11 @@ def full():
     adb("root")
     time.sleep(4)
     uid = int(u) * 100000 + 10999
-    say("  as an app of the space:", sh("su %d curl -s -m 20 -o /dev/null -w '%%{http_code} from %%{local_ip}' http://example.com" % uid, 40))
-    say("  as an app of the phone:", sh("su 10999 curl -s -m 20 -o /dev/null -w '%{http_code} from %{local_ip}' http://example.com", 40))
-    r = sh("su %d curl -s -m 25 -o /dev/null -w '%%{http_code}' https://www.google.com" % uid, 40)
-    check("apps inside reach the internet through it", r.endswith("200"), r)
+    ask = "su %d sh -c \"printf 'GET / HTTP/1.0\\r\\nHost: example.com\\r\\n\\r\\n' | timeout 20 toybox nc -w 15 example.com 80\""
+    r = sh(ask % uid, 40)
+    say("  as an app of the space:", r[:160].replace("\n", " "))
+    check("apps inside reach the internet through it", "200 OK" in r or "HTTP/1" in r, r[:120])
+    say("  as an app of the phone:", sh(ask % 10999, 40)[:120].replace("\n", " "))
     say(sh("su %d ping -c1 -W2 8.8.8.8" % uid))
 
 

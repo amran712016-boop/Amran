@@ -1,0 +1,129 @@
+"""Small helpers to use a real Android from the outside: look at the screen, tap by text, take pictures."""
+import os, re, subprocess, sys, time, xml.etree.ElementTree as ET
+
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
+os.makedirs(OUT, exist_ok=True)
+_log = open(os.path.join(OUT, "log.txt"), "a", encoding="utf-8")
+_n = [0]
+
+
+def say(*a):
+    line = " ".join(str(x) for x in a)
+    print(line, flush=True)
+    _log.write(line + "\n")
+    _log.flush()
+
+
+def adb(*a, timeout=60, raw=False):
+    r = subprocess.run(["adb", *a], capture_output=True, timeout=timeout)
+    return r.stdout if raw else (r.stdout + r.stderr).decode("utf-8", "replace").strip()
+
+
+def sh(cmd, timeout=60):
+    return adb("shell", cmd, timeout=timeout)
+
+
+def shot(name):
+    _n[0] += 1
+    f = "%02d_%s.png" % (_n[0], name)
+    data = adb("exec-out", "screencap", "-p", raw=True)
+    open(os.path.join(OUT, f), "wb").write(data)
+    say("  [shot]", f)
+
+
+def nodes():
+    """Everything readable on the screen: (text, x, y, clickable, package)."""
+    for _ in range(4):
+        sh("rm -f /sdcard/w.xml; uiautomator dump /sdcard/w.xml >/dev/null 2>&1", timeout=40)
+        x = adb("exec-out", "cat", "/sdcard/w.xml", raw=True).decode("utf-8", "replace")
+        if "<hierarchy" in x:
+            break
+        time.sleep(1)
+    else:
+        return []
+    out = []
+    try:
+        root = ET.fromstring(x[x.index("<hierarchy"):])
+    except Exception as e:
+        say("  dump unreadable", e)
+        return []
+    for n in root.iter("node"):
+        t = n.get("text") or n.get("content-desc") or ""
+        m = re.findall(r"-?\d+", n.get("bounds", ""))
+        if len(m) == 4:
+            l, tp, r, b = map(int, m)
+            if r > l and b > tp:
+                out.append((t.strip(), (l + r) // 2, (tp + b) // 2, n.get("clickable") == "true", n.get("package"), n.get("resource-id") or ""))
+    return out
+
+
+def texts():
+    return [n[0] for n in nodes() if n[0]]
+
+
+def find(pattern, ns=None):
+    for n in ns if ns is not None else nodes():
+        if n[0] and re.search(pattern, n[0]):
+            return n
+    return None
+
+
+def wait(pattern, seconds=20):
+    end = time.time() + seconds
+    while True:
+        n = find(pattern)
+        if n or time.time() > end:
+            return n
+        time.sleep(1)
+
+
+def swipe_up():
+    w, h = size()
+    sh("input swipe %d %d %d %d 350" % (w // 2, h * 3 // 4, w // 2, h // 3))
+    time.sleep(1)
+
+
+def swipe_down():
+    w, h = size()
+    sh("input swipe %d %d %d %d 350" % (w // 2, h // 3, w // 2, h * 3 // 4))
+    time.sleep(1)
+
+
+def size():
+    m = re.findall(r"(\d+)x(\d+)", sh("wm size"))
+    return tuple(map(int, m[-1]))
+
+
+def tap(pattern, seconds=15, scroll=4):
+    """Taps the first thing whose text matches; scrolls down to look for it."""
+    n = wait(pattern, seconds)
+    k = 0
+    while not n and k < scroll:
+        swipe_up()
+        n = find(pattern)
+        k += 1
+    if not n:
+        say("  NOT FOUND:", pattern, "| on screen:", " | ".join(texts())[:600])
+        return False
+    w, h = size()
+    if n[2] > h - 60:
+        swipe_up()
+        n = find(pattern) or n
+    say("  tap:", n[0][:60])
+    sh("input tap %d %d" % (n[1], n[2]))
+    time.sleep(1.2)
+    return True
+
+
+def key(k):
+    sh("input keyevent " + k)
+    time.sleep(0.8)
+
+
+def check(name, ok, extra=""):
+    say(("PASS " if ok else "FAIL ") + name, extra)
+    RESULTS.append((name, bool(ok)))
+    return ok
+
+
+RESULTS = []

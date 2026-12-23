@@ -1,0 +1,5 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/back" />
+    <foreground android:drawable="@drawable/fore" />
+    <monochrome android:drawable="@drawable/mono" />
+</adaptive-icon>

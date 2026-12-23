@@ -21020,7 +21020,7 @@ BOT_SETTLED = 90_000                # (ms) that it is done is told so long after
 BOT_WAY_WAIT = 20 * 60_000          # …how its members tell it is waited for so long…
 BOT_LAST_CALL = 40 * 60_000         # …and it is not told later than this (but after the time its admin gave it is: who tells late is
                                     # hardly ever put out, who does not tell at all often is)
-BOT_SLACK = 12 * 60_000             # (ms) beside others, a round is taken on when its tweets can be done by so long after its end
+BOT_SLACK = 25 * 60_000             # (ms) beside others, a round is taken on when its tweets can be done by so long after its end
 BOT_USUAL = (90, 20)                # its tweets, as long as how many it usually has is not known (where replies are asked for: fewer)
 BOT_NEW = 0.6                       # of the tweets still to come in it, so many come in none of the others: members send the same one in many
 BOT_TWEET_SECONDS = 5.0             # what a tweet takes, before any was done

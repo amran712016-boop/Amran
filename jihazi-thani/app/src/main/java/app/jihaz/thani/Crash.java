@@ -10,7 +10,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 
 /** Keeps a short error log on the phone, so a fault can be copied and reported. */
-final class Crash implements Thread.UncaughtExceptionHandler {
+public final class Crash implements Thread.UncaughtExceptionHandler {
     private static final int MAX = 12000;
     private final Context c;
     private final Thread.UncaughtExceptionHandler next;
@@ -20,7 +20,7 @@ final class Crash implements Thread.UncaughtExceptionHandler {
         this.next = next;
     }
 
-    static void install(Context c) {
+    public static void install(Context c) {
         Thread.UncaughtExceptionHandler h = Thread.getDefaultUncaughtExceptionHandler();
         if (!(h instanceof Crash)) Thread.setDefaultUncaughtExceptionHandler(new Crash(c, h));
     }
@@ -30,7 +30,7 @@ final class Crash implements Thread.UncaughtExceptionHandler {
         if (next != null) next.uncaughtException(t, e);
     }
 
-    static void note(Context c, String where, Throwable e) {
+    public static void note(Context c, String where, Throwable e) {
         StringWriter w = new StringWriter();
         if (e != null) e.printStackTrace(new PrintWriter(w));
         String s = "[" + where + "] " + Build.MANUFACTURER + " " + Build.MODEL
@@ -43,7 +43,7 @@ final class Crash implements Thread.UncaughtExceptionHandler {
         return new File(c.getFilesDir(), "log.txt");
     }
 
-    static String read(Context c) {
+    public static String read(Context c) {
         try {
             File f = file(c);
             if (!f.exists()) return "";
@@ -62,7 +62,7 @@ final class Crash implements Thread.UncaughtExceptionHandler {
         }
     }
 
-    static void write(Context c, String s) {
+    public static void write(Context c, String s) {
         try {
             FileOutputStream out = new FileOutputStream(file(c));
             out.write(s.getBytes("UTF-8"));

@@ -23,17 +23,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * TCP connection, opens a real socket on the chosen network, and copies the data
  * both ways. All connection state lives on one thread, so there are no locks.
  */
-final class Relay {
+public final class Relay {
 
     /** The tun interface. read() may wait a short while; 0 means nothing came, -1 means closed. */
-    interface Tun {
+    public interface Tun {
         int read(byte[] buf) throws IOException;
         void write(byte[] buf, int len) throws IOException;
         void close();
     }
 
     /** Ties a new socket to the chosen network before it connects. */
-    interface Binder {
+    public interface Binder {
         void tcp(SocketChannel c) throws IOException;
         void udp(DatagramChannel c) throws IOException;
     }

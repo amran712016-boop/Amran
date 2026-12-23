@@ -7,29 +7,12 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: write
+env:
+  ONLY_COMPILE: ${{ contains(github.event.head_commit.message, '[compile]') }}
 jobs:
-  recon:
-    if: contains(github.event.head_commit.message, '[recon]')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: jihazi-thani
-    steps:
-      - uses: actions/checkout@v4
-      - run: bash ci/recon.sh
-      - name: Publish notes
-        if: always()
-        run: |
-          cd ci/out
-          git init -q -b results
-          git add -A
-          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "run ${{ github.run_number }}"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:jihazi-thani-results
   build-and-try:
-    if: "!contains(github.event.head_commit.message, '[recon]')"
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     defaults:
       run:
         working-directory: jihazi-thani
@@ -42,17 +25,30 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.10.2
-      - name: Build
+          cache-read-only: false
+      - name: Fonts
         run: |
           mkdir -p ci/out
+          bash ci/fonts.sh | tee ci/out/fonts.txt
+      - name: Compile
+        run: |
           set -o pipefail
-          gradle --no-daemon assembleDebug 2>&1 | tee ci/out/build.txt | tail -60
+          gradle :app:compileTrialKotlin 2>&1 | tee ci/out/build.txt | grep -vE "^> Task|^$" | tail -80
+      - name: Build
+        if: env.ONLY_COMPILE == 'false'
+        run: |
+          set -o pipefail
+          gradle :app:assembleTrial :app:assembleRelease 2>&1 | tee -a ci/out/build.txt | grep -vE "^> Task|^$" | tail -60
+          find app/build/outputs/apk -name '*.apk' -exec ls -la {} \;
+          cp app/build/outputs/apk/release/app-release-unsigned.apk ci/out/release.apk
       - name: Allow hardware acceleration
+        if: env.ONLY_COMPILE == 'false'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Use the app on Android 14
+        if: env.ONLY_COMPILE == 'false'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -62,7 +58,7 @@ jobs:
           ram-size: 4096M
           disable-animations: true
           working-directory: jihazi-thani
-          script: python3 ci/drive.py app/build/outputs/apk/debug/app-debug.apk
+          script: python3 ci/drive.py app/build/outputs/apk/trial/app-trial.apk
       - name: Publish pictures and logs
         if: always()
         run: |

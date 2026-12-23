@@ -1,37 +1,51 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Android shows Wi-Fi networks to an app only with this one -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- copying the phone's apps into the second device, and listing them on both sides -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <!-- asked only when a site in a web device wants them -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-        <intent>
-            <action android:name="app.jihaz.thani.CLONE" />
-        </intent>
-    </queries>
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
 
     <application
+        android:name=".App"
         android:allowBackup="false"
         android:icon="@mipmap/ic"
         android:label="جهازي الثاني"
+        android:largeHeap="true"
         android:supportsRtl="true"
+        android:theme="@style/Plain"
         android:usesCleartextTraffic="true">
+
         <activity
-            android:name="app.jihaz.thani.MainActivity"
+            android:name=".MainActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTask"
-            android:theme="@android:style/Theme.Light.NoTitleBar"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -42,27 +56,75 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
         <activity
-            android:name="app.jihaz.thani.BoxActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden"
-            android:exported="false"
-            android:theme="@android:style/Theme.Light.NoTitleBar"
-            android:windowSoftInputMode="adjustResize" />
-        <activity
-            android:name="app.jihaz.thani.CloneActivity"
+            android:name=".CopyActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden"
             android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTask"
-            android:taskAffinity="app.jihaz.thani.clone"
-            android:theme="@android:style/Theme.Light.NoTitleBar">
+            android:taskAffinity="app.jihaz.thani.copy">
             <intent-filter>
-                <action android:name="app.jihaz.thani.CLONE" />
+                <action android:name="app.jihaz.thani.COPY" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
         <receiver
-            android:name="app.jihaz.thani.AdminReceiver"
+            android:name=".CopyReceiver"
+            android:exported="false" />
+
+        <!-- one process and one place in the recent list for each web device -->
+        <activity
+            android:name=".web.Web1"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:process=":web1"
+            android:taskAffinity="app.jihaz.thani.web1"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".web.Web2"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:process=":web2"
+            android:taskAffinity="app.jihaz.thani.web2"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".web.Web3"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:process=":web3"
+            android:taskAffinity="app.jihaz.thani.web3"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".web.Web4"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:process=":web4"
+            android:taskAffinity="app.jihaz.thani.web4"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".web.Web5"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:process=":web5"
+            android:taskAffinity="app.jihaz.thani.web5"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".web.Web6"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:process=":web6"
+            android:taskAffinity="app.jihaz.thani.web6"
+            android:windowSoftInputMode="adjustResize" />
+
+        <receiver
+            android:name=".AdminReceiver"
             android:exported="true"
             android:permission="android.permission.BIND_DEVICE_ADMIN">
             <meta-data
@@ -73,13 +135,20 @@
                 <action android:name="android.app.action.PROFILE_PROVISIONING_COMPLETE" />
             </intent-filter>
         </receiver>
+
         <service
-            android:name="app.jihaz.thani.TunnelService"
+            android:name=".LinkService"
             android:exported="true"
             android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>
         </service>
+        <service
+            android:name=".FeedService"
+            android:exported="false" />
+        <service
+            android:name=".shell.PairService"
+            android:exported="false" />
     </application>
 </manifest>

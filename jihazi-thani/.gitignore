@@ -1,8 +1,10 @@
 build/
 .gradle/
+.kotlin/
 local.properties
 *.jks
 *.pem
 *.keystore
 ci/out/
 __pycache__/
+app/src/main/res/font/

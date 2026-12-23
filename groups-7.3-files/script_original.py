@@ -19518,6 +19518,11 @@ class RoundGroup:
         minute = name_end_minute(self.name)
         return self.end or (clock_end(self.begun, minute) if minute is not None else self.begun + ROUND_USUAL)
 
+    def rank(self) -> tuple[int, int]:
+        """Its place among the groups: the one whose round began first has its tweets done first, the next ones' only while
+        none of its own is left. (So another's are done while it is on and waits for more; once it is over, all of its own.)"""
+        return self.begun, self.ends()
+
 
 class GroupCollect:
     """A group's messages, straight from X: from its newest one back to where its round began (or to the tweet given), or
@@ -20006,7 +20011,7 @@ class RoundRun:
     # ---- between two tweets
 
     def arrange(self, index: int) -> None:
-        """The tweets still to come, anew from what the groups sent: first those of the round that ends first, each group's
+        """The tweets still to come, anew from what the groups sent: first those of the round that began first, each group's
         oldest first. (Those gone through stay, and the next one: its reply may be being written.)"""
         self.changed = False
         for group in self.groups:
@@ -20017,7 +20022,7 @@ class RoundRun:
             held.setdefault(tweet_status_id(item["url"]), []).append(item)
         waiting = self.items[index + 1] if kept == index + 2 else None
         rest: dict[str, dict] = {}
-        for group in sorted((one for one in self.groups if one.state != "stop"), key=RoundGroup.ends):
+        for group in sorted((one for one in self.groups if one.state != "stop"), key=RoundGroup.rank):
             for tweet, url in group.tweets.items():
                 asked = held.get(tweet, []) + ([rest[tweet]] if tweet in rest else [])
                 for item in asked:
@@ -21654,9 +21659,12 @@ class BotRun(RoundRun):
     # ---- the tweets
 
     def arrange(self, index: int) -> None:
+        kept = min(index + 2, len(self.items))
         super().arrange(index)
-        kept = self.items[:min(index + 2, len(self.items))]
-        self.items += [item for item in self.redo if all(item is not one for one in kept)]
+        again = [item for item in self.redo if all(item is not one for one in self.items[:kept])]
+        if again:                                   # (in their group's turn: it is told as done after them)
+            ranks = {group.at: rank for rank, group in enumerate(sorted(self.groups, key=RoundGroup.rank))}
+            self.items[kept:] = sorted(again + self.items[kept:], key=lambda item: ranks.get(item["g"][0], len(ranks)))
 
     def notes_of(self, group: RoundGroup) -> dict[str, dict]:
         """What came of its round's tweets so far: tweet -> action -> note."""
@@ -21751,7 +21759,7 @@ class BotRun(RoundRun):
     def room(self, group: RoundGroup) -> bool:
         """Whether the tweets of this group's round can be done in time beside those of the rounds it is in already: a group
         puts out a member who does not finish. (A tweet that several of them were sent is done once for all.)"""
-        rows = sorted([group, *(one for one in self.groups if one is not group and one.state in ("on", "over"))], key=RoundGroup.ends)
+        rows = sorted([group, *(one for one in self.groups if one is not group and one.state in ("on", "over"))], key=RoundGroup.rank)
         did: dict[str, set] = {}
         for item in self.items[:self.done]:
             did.setdefault(tweet_status_id(item["url"]), set()).update(item["only"])

@@ -19115,7 +19115,8 @@ ROUND_DONES = 3                     # so many members' «تم»s tell that it en
 ROUND_DONE_QUIET = 6 * 60_000       # …with no tweet for so long after them, where the name still says ✅
 ROUND_CLOCK_QUIET = 3 * 60_000      # the end minute written in the name is past, and no tweet for so long
 DONE_WORDS = re.compile(r"(?:تم+|ت|تمت|تمام|تن|تك|حل|تم تم|تم للكل|تم الكل|f+|fy|tm|t|d|ö|done|ok|tamam|bitti)", re.I)
-DONE_WAYS = ("تم", "F", "D")         # what a group's members say, most of them one of these (or they put 🔥 on its admin's message)
+DONE_WAYS = ("تم", "F", "D", "@")    # what a group's members say, most of them one of these (@: each their own name, alone), or they put 🔥 on its admin's message
+ONE_HANDLE = re.compile(r"\W*@[A-Za-z0-9_]{1,15}\W*")
 
 
 def seq_time(seq) -> int:
@@ -19197,11 +19198,13 @@ def clock_end(at: int, minute: int) -> int:
 
 def is_done_word(text) -> bool:
     words = re.sub(r"[^\w\s]|[ـ_]", " ", str(text or ""))
-    return bool(DONE_WORDS.fullmatch(re.sub(r"\s+", " ", words).strip()))
+    return bool(DONE_WORDS.fullmatch(re.sub(r"\s+", " ", words).strip()) or ONE_HANDLE.fullmatch(str(text or "")))
 
 
 def done_way(text) -> str:
     """Which of DONE_WAYS such a word is."""
+    if ONE_HANDLE.fullmatch(str(text or "")):
+        return "@"
     word = re.sub(r"[\W_]", "", str(text or "")).lower()
     return "F" if word.startswith("f") else "D" if word in ("d", "done") else "تم"
 
@@ -19243,6 +19246,14 @@ def support_rounds(rows: list[dict], name: str, now: int, since: int | None = No
         on.update(end=at, why=why)
         on, strays = None, []
 
+    def shut(at: int, why: str) -> None:                    # (a sign that it is closed, while none was taken to be on)
+        nonlocal strays
+        last = rounds[-1] if rounds else None
+        if last and last["signed"] and last["why"] == "quiet" and not last["flood"]:
+            last["tweets"] += strays                        # (it was only quiet under its ✅: it is over now, with what came since)
+            last.update(end=at, why=why)
+            strays = []
+
     def look(at: int) -> None:                              # (what the time alone tells, up to this moment)
         if on is None:
             return
@@ -19266,12 +19277,12 @@ def support_rounds(rows: list[dict], name: str, now: int, since: int | None = No
                 begin(at, True)
             elif said > 0:
                 on["signed"] = True
-            elif said < 0 and on is not None:
-                finish(at, "name")
+            elif said < 0:
+                (finish if on is not None else shut)(at, "name")
             sign = said or sign
         elif kind == "l":
-            if row["v"] and not locked and on is not None and on["tweets"]:
-                finish(at, "lock")
+            if row["v"] and not locked and (on["tweets"] if on is not None else rounds and rounds[-1]["tweets"]):
+                (finish if on is not None else shut)(at, "lock")
             locked = row["v"]
         elif kind == "t":
             if on is not None:
@@ -19281,7 +19292,7 @@ def support_rounds(rows: list[dict], name: str, now: int, since: int | None = No
             if last and at - last["end"] < ROUND_LATE:
                 last["tweets"].append(row)
                 late = {one["u"] for one in last["tweets"] if one["at"] > last["end"] and at - one["at"] < ROUND_BURST}
-                if len(late) >= ROUND_MEMBERS and last["why"] in ("quiet", "clock", "done"):
+                if len(late) >= ROUND_MEMBERS and (last["why"] in ("quiet", "clock", "done") or last["end"] - last["at"] < ROUND_LATE):       # (or it was closed for a moment only, as it was set up)
                     begin(at, False, True)
                 continue
             if strays and at - strays[-1]["at"] >= ROUND_GAP:
@@ -21049,6 +21060,9 @@ FIRE_CALL = re.compile(r"شرار|spark", re.I)
 BOT_FIRES = 8                       # so many put a 🔥 on a message that does not ask for one, for that to be how they tell it
 # Instead of «تم», an admin may ask all of the group for a video of what they did, with the group locked: that is the user's to make.
 PROOF_CALL = re.compile(r"في?دي?و|(?<!\w)فيد(?!\w)|تصوير|[يت]صور|صورو|توثيق|(?<!م)وثق|video|screen ?record|verif", re.I)
+DONE_TALK = re.compile(r"(?<!\w)(?:ب?ال)?تم(?:ك|كم|ه|م+\w*)?(?!\w)|(?<!\w)[تي]تمم\w*|(?<!\w)(?:f|handles?|sign ?out)(?!\w)", re.I)      # (what speaks of «تم» asks for that, not for a video…)
+NO_DONE = re.compile(r"(?<!\w)(?:لا ?[اأ]?حد|[لم]حد|ممنوع)\W+(?:[يت]?(?:كتب|رسل|قول|حط)\w*\W+(?:ال)?تم+|[يت]تمم\w*)(?!\w)(?![^\n.،]*(?:كذب|وهم|ناقص|قبل|[اأإ]لا(?!\w)|و[اأ]نا|وهو|لين|حتى|بدون))")      # (…unless it says that nobody is to tell it)
+BOT_ENOUGH = ((2, 25), (3, 10))     # so many members at least, and one in so many of the round's, tell «تم» before the bot does: as a rule; and where an admin asked for something else
 BOT_PROOF_WAIT = 5 * 60_000         # (ms) it is told of so long after it was asked for, when no member tells «تم» by then
 BOT_PROOF = "طلب المشرف فيديو توثيق، ولم أرسل «تم»"
 
@@ -21437,8 +21451,6 @@ class BotGroup(RoundGroup):
         self.whole, self.state = True, "wait"       # (from here on what comes follows what was read)
         if on and not on["known"]:
             self.passed, self.note = on["at"], "لم تُعرف بداية الفترة الحالية، ويبدأ من التالية"
-        elif last and last["end"]:
-            self.passed, self.usual = last["at"], len(self.linked(last["tweets"]))
         self.judge()
         return False
 
@@ -21452,17 +21464,20 @@ class BotGroup(RoundGroup):
         if last is None or last["at"] <= self.passed:
             return
         if last["end"]:                             # (it ended before the tweet was sent in it, or it was the user's own)
-            self.passed, self.state, self.hand = last["at"], "wait", 0
+            if self.looked - last["end"] >= ROUND_AGAIN:
+                self.passed = last["at"]            # (until then it may go on: admins close a group for a moment as they open its round)
+            self.state, self.hand = "wait", 0
             self.usual = len(self.linked(last["tweets"])) or self.usual
             return
-        own, new = next((row["at"] for row in last["tweets"] if self.mine(row)), 0), self.state == "wait" or last["at"] > self.round
+        own, new = next((row["at"] for row in last["tweets"] if self.mine(row)), 0), last["at"] > self.round       # (else it goes on after such a moment)
         if new and self.put < last["at"] - 15_000:  # (that was in a round before; else in this one, by its last run)
             self.put = 0
         if own and not self.put:                    # (by the user's own hand: this round is not the bot's)
             self.state, self.note, self.hand = "wait", "", own
             return
+        self.state = "open"
         if new:
-            self.state, self.note, self.told, self.hand, self.proof, self.proof_told = "open", "", "", 0, "", 0
+            self.note, self.told, self.hand, self.proof, self.proof_told = "", "", 0, "", 0
             self.sends, self.fails, self.barred, self.next_try, self.said = 0, 0, 0, 0.0, {}
             trace_click(f"القروب {self.id[-6:]}: فُتحت فترة عند {time.strftime('%H:%M:%S', time.localtime(last['at'] / 1000))}")
         self.round, self.begun, self.end = last["at"], last["at"], 0
@@ -21494,13 +21509,31 @@ class BotGroup(RoundGroup):
         rows = {seq: self.rows[seq] for seq in put if put[seq] and seq in self.rows and self.rows[seq]["at"] >= self.end - 15_000 and self.rows[seq].get("i")}
         return {seq: put[seq] for seq, row in rows.items() if FIRE_CALL.search(row["t"]) or len(put[seq]) >= BOT_FIRES and not PROOF_CALL.search(row["t"])}
 
+    def this_round(self) -> dict | None:
+        """Its round here, as its messages tell of it now."""
+        return next((one for one in self.rounds() if one["at"] == self.round), None)
+
+    def only_quiet(self) -> bool:
+        """Whether its round is taken to be over only because no tweet came for long, while its name still says that it is on."""
+        mine = self.this_round()
+        return bool(mine) and mine["why"] == "quiet" and mine["signed"] and name_sign(self.name) > 0
+
+    def tellers(self) -> dict[str, str]:
+        """Who told that they are done since the round's end, and how (one of DONE_WAYS)."""
+        gone = {int(seq) for row in self.rows.values() if row["k"] == "d" for seq in row["d"]}
+        told = {row["u"]: done_way(row["t"]) for seq, row in sorted(self.rows.items())
+                if row["k"] == "w" and row["at"] >= self.end and seq not in gone and not self.mine(row) and is_done_word(row["t"])}
+        named = {who for who, way in told.items() if way == "@" and who not in self.admins}          # (an admin's, or one or two, are of somebody else)
+        return {who: way for who, way in told.items() if way != "@" or who in named and len(named) >= 3}
+
     def sign(self) -> tuple[str, str]:
-        """How its members tell that they are done, by what they do since this round's end: (their word, ""), (🔥, the message it is
-        put on), or ("", "") while that is not known. (How they did in the rounds before does not say that they do now: the group
-        may be locked, and something else asked for.)"""
+        """How its members tell that they are done, by what enough of them do since this round's end: (their word, ""), (🔥, the
+        message it is put on), or ("", "") while that is not known. (How they did in the rounds before does not say that they do
+        now: the group may be locked, and something else asked for.)"""
         gone = {int(seq) for row in self.rows.values() if row["k"] == "d" for seq in row["d"]}
         after = {seq: self.rows[seq] for seq in sorted(self.rows) if self.rows[seq]["at"] >= self.end - 15_000 and seq not in gone and not self.mine(self.rows[seq])}
-        told = {row["u"]: done_way(row["t"]) for row in after.values() if row["k"] == "w" and row["at"] >= self.end and is_done_word(row["t"])}
+        other = self.video() is not None or self.hushed()
+        told = self.tellers()
         fires = {seq: who - {self.me} for seq, who in self.fires().items() if seq in after and who - {self.me}}
         best = max(fires, key=lambda seq: (len(fires[seq]), -seq), default=0)
         call = next((seq for seq, row in after.items() if row.get("i") and FIRE_CALL.search(row["t"])), 0)
@@ -21508,23 +21541,44 @@ class BotGroup(RoundGroup):
             return FIRE, after[best]["i"]
         if call and (self.way == FIRE or call in fires):
             return FIRE, after[call]["i"]
-        if len(told) >= 2:
+        if len(told) >= self.enough(other):
             words = list(told.values())
             return max(DONE_WAYS, key=words.count), ""
         return "", ""
 
-    def proof_call(self) -> str:
-        """The video an admin asks all of them for since the round's end, in their words ("": nothing of the kind, or it was not read
-        for long enough after it: members may yet tell «تم» as ever)."""
-        shut, call = False, None
+    def orders(self) -> list[dict]:
+        """What its admins said to all of them since the round's end."""
+        shut, said = False, []
         for seq in sorted(self.rows):
             row = self.rows[seq]
             shut = bool(row["v"]) if row["k"] == "l" else shut
             if row["k"] in ("n", "l") or shut and row["k"] in ("w", "f"):
                 self.admins.add(row["u"])
-            if call is None and row["k"] in ("w", "f") and row["at"] >= self.end - 60_000 and not row.get("q") and row["u"] in self.admins and PROOF_CALL.search(row["t"]):
-                call = row
-        if call is None or self.looked < max(call["at"], self.end) + BOT_PROOF_WAIT or self.sign()[0]:
+            if row["k"] in ("w", "f") and row["at"] >= self.end - 60_000 and not row.get("q"):
+                said.append(row)
+        return [row for row in said if row["u"] in self.admins and row["u"] != self.me]
+
+    def hushed(self) -> bool:
+        """Whether an admin said that nobody is to tell «تم» now."""
+        return any(NO_DONE.search(row["t"]) for row in self.orders())
+
+    def video(self) -> dict | None:
+        """The message by which an admin asks all of them for a video since the round's end."""
+        return next((row for row in self.orders() if PROOF_CALL.search(row["t"]) and (NO_DONE.search(row["t"]) or not DONE_TALK.search(row["t"]))), None)
+
+    def enough(self, other: bool) -> int:
+        """So many members have to tell «تم», for that to be what is done after this round. (In a big group a few write it whatever
+        was asked for. other: an admin asked for something else.)"""
+        mine = self.this_round()
+        members = len({row["u"] for row in mine["tweets"]} - {self.me}) if mine else 0
+        least, among = BOT_ENOUGH[other]
+        return max(least, math.ceil(members / among))
+
+    def proof_call(self) -> str:
+        """The video an admin asks all of them for since the round's end, in their words ("": nothing of the kind, or it was not read
+        for long enough after it: members may yet tell «تم» as ever)."""
+        call = self.video()
+        if call is None or self.looked < max(call["at"], self.end) + BOT_PROOF_WAIT or self.sign()[0] or len(self.tellers()) >= self.enough(False):
             return ""
         return re.sub(r"\s+", " ", call["t"]).strip()[:200]
 
@@ -22260,11 +22314,17 @@ class BotRun(RoundRun):
             return False
         way, message = group.sign()
         if not way:
-            if clock > group.told_from() + BOT_WAY_WAIT and not group.locked():
-                untold("لم يرسل الأعضاء «تم» بعد الإغلاق، فلم أرسله", bool(group.way))
+            if group.looked > group.told_from() + BOT_WAY_WAIT and not group.locked() and not group.only_quiet():
+                hushed = group.hushed()
+                untold("طلب المشرف ألا يُرسل «تم»، فلم أرسله" if hushed else "لم يرسل الأعضاء «تم» بعد الإغلاق، فلم أرسله", bool(group.way) and not hushed)
             return False
         if way != FIRE and group.locked():          # (only its admins send there now: they open it for the «تم»s)
             return False
+        if way == "@":                              # (each member's own name)
+            way = self.own_name()
+            if way == "@":
+                untold("أكملتُه، لكن لم يُعرف اسم حسابك لأرسله. أرسله بنفسك", True)
+                return False
         why, got, count = "", None, 1
         if group.sends and not self.fresh(page, group):         # (it left before: sent again only when the group was read since)
             why = "لم يُعرف هل وصل"
@@ -22289,6 +22349,9 @@ class BotRun(RoundRun):
             self.close_round(group, "", f"أكملتُه، لكن {why}. " + (f"ضع {FIRE} بنفسك" if way == FIRE else f"أرسل «{way}» بنفسك"), True)
         return True
 
+    def own_name(self) -> str:
+        return "@" + str(account_names.get(self.account) or "")
+
     def close_round(self, group: RoundGroup, told: str, note: str = "", alert: bool = False) -> None:
         """That group's round is dealt with. told: how it was told there that all of it is done ("": it was not, and note says why)."""
         total = self.count(group)[1]
@@ -22299,6 +22362,7 @@ class BotRun(RoundRun):
             group.way = told
             self.keep(ways={group.id: told})
         group.turn("done" if group.count_done >= self.asked.hours or self.clock() >= self.until else "wait")
+        told = self.own_name() if told == "@" else told
         group.told, group.note, self.changed = told, note, True
         self.note("told" if told else "miss", (f"وضعتُ {FIRE}" if told == FIRE else f"أرسلتُ «{told}»") + f" بعد {tweets_count(total)}" if told else note, group)
         if alert:

@@ -2485,6 +2485,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .bot-stop { color: var(--bad); }
     .bot-foot:empty { display: none; }
     .bot-sure { margin: 0; font-size: 12.5px; line-height: 1.7; color: var(--text-2); }
+    .bot-sure b { color: var(--text); font-weight: 600; }
     .bot-turn { display: flex; align-items: flex-end; gap: 7px; margin-top: 10px; }
     .bot-turn:first-child { margin-top: 0; }
     .bot-turn .bot-face { font-size: 26px; }
@@ -7482,6 +7483,9 @@ EMBEDDED_PAGE = r'''<!doctype html>
     const face = () => head.firstElementChild.cloneNode(true);
     const clock = (at) => { const when = new Date(Number(at) || 0); return String(when.getHours()).padStart(2, "0") + ":" + String(when.getMinutes()).padStart(2, "0"); };
     const running = () => !!b.job && b.job.status === "running";
+    const parting = () => !!(b.job && b.job.bot && b.job.bot.leaves);          // (it was told to stop once the rounds it is in are done…
+    const leaves = () => running() && parting();                            // …and they are not yet)
+    const begun = () => (Array.isArray(b.job.groups) ? b.job.groups : []).filter((row) => ["on", "over", "say"].includes(row.state) || row.sent);
     const pinOk = () => /^\d{4,8}$/.test(pinField.value.trim());
     const known = (id) => { const row = groupOf(id); return groupActs[id] || (row ? row.acts : []); };
     const reach = () => groupRows.filter((row) => b.every ? !b.off.includes(row.id) : b.picked.includes(row.id));
@@ -7742,13 +7746,14 @@ EMBEDDED_PAGE = r'''<!doctype html>
       paint();
       tick();
     }
-    async function stop() {
+    async function stop(finish) {                          // (finish: once the rounds it is in are done)
       b.sure = false;
-      b.busy = "stop";
+      b.busy = finish ? "leave" : "stop";
       paint();
       let data = null;
-      try { data = await postJson("/stop", {job_id: b.kept.job_id, job_key: b.kept.job_key}); } catch (_) {}
-      b.busy = data && data.success ? "stopping" : "";
+      try { data = await postJson("/stop", {job_id: b.kept.job_id, job_key: b.kept.job_key, finish: finish}); } catch (_) {}
+      b.busy = data && data.success && !finish ? "stopping" : "";
+      if (data && data.success && finish && b.job) b.job.bot = Object.assign({}, b.job.bot, {leaves: true});
       paint();
       tick();
     }
@@ -7944,8 +7949,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
     // ---- what it does, and what it did
     const STATES = {look: "أتعرّف عليه…", wait: "مغلق، أنتظر فتحه", over: "أُغلق: نظرة أخيرة على ما أُرسل فيه", say: "أكملتُه، وأنتظر وقت «تم»", done: "أكملتُ كل فتراته", stop: "أُوقف"};
     function groupLine(row) {
-      const words = row.hand ? "شاركتَ فيه بنفسك" : row.state === "open" ? "مفتوح" + (row.note ? "" : ": أتأكد أن الأعضاء يشاركون") : row.state === "on" ? (row.done < row.total ? "أنفّذ " + row.done + " من " + row.total : "نفّذتُ " + row.total + "، وأنتظر الجديد")
-        : row.state === "skip" ? "" : STATES[row.state] || "";
+      const words = row.hand ? "شاركتَ فيه بنفسك" : row.sent ? "أرسل التغريدة فيه، وأتأكد من وصولها" : row.state === "open" ? "مفتوح" + (row.note ? "" : ": أتأكد أن الأعضاء يشاركون") : row.state === "on" ? (row.done < row.total ? "أنفّذ " + row.done + " من " + row.total : "نفّذتُ " + row.total + "، وأنتظر الجديد")
+        : row.state === "skip" ? "" : row.state === "done" && parting() ? "أكملتُه" : STATES[row.state] || "";
       const name = make("b", "", row.name || row.label), lines = make("div", "", name);
       name.dir = "auto";
       if (words) lines.append(make("span", "", words + (row.missed ? "، ولم يكتمل " + row.missed : "")));
@@ -7989,10 +7994,10 @@ EMBEDDED_PAGE = r'''<!doctype html>
         .map(([n, label]) => make("div", "bot-sum", make("b", "", String(n)), make("span", "", label))))]);
       part("live", [busy, told, own, running()], () => [[busy.concat(told), busy.length ? "أعمل فيها" : "القروبات"], [own, running() ? "أتركها لك هذه الفترة" : "تركتُها لك"]]
         .flatMap(([rows, title]) => rows.length ? [make("p", "bot-part", title), make("ul", "bot-list", ...rows.map(groupLine))] : []));
-      const holder = byId("bot-part-rest"), open = holder.firstElementChild && holder.firstElementChild.open;
-      part("rest", [quiet, running()], () => {
+      const holder = byId("bot-part-rest"), open = holder.firstElementChild && holder.firstElementChild.open, awaits = running() && !leaves();
+      part("rest", [quiet, awaits], () => {
         if (!quiet.length) return [];
-        const more = make("details", "bot-more", make("summary", "", (running() ? "أراقب " : "لم أشارك فيها: ") + groupsCount(quiet.length) + (running() ? " لم يُفتح بعد" : "")), make("ul", "bot-list", ...quiet.map(groupLine)));
+        const more = make("details", "bot-more", make("summary", "", (awaits ? "أراقب " : "لم أشارك فيها: ") + groupsCount(quiet.length) + (awaits ? " لم يُفتح بعد" : "")), make("ul", "bot-list", ...quiet.map(groupLine)));
         more.open = !!open;
         return [more];
       });
@@ -8010,11 +8015,18 @@ EMBEDDED_PAGE = r'''<!doctype html>
       const nodes = [], main = (words, press, off) => { const node = button("btn btn-pine" + (b.busy ? " is-busy" : ""), words, press); node.disabled = !!off; nodes.push(node); };
       const working = running(), ended = b.job && !working && !b.fresh;
       if (working) {
-        if (b.sure) {
-          nodes.push(make("p", "bot-sure", "أتوقف؟ ما شاركتُ فيه ولم يكتمل تكمله أنت بنفسك."), button("btn btn-danger", "نعم، توقف", stop), button("btn btn-ghost", "لا، أكمل", () => { b.sure = false; paintFoot(); }));
+        const left = begun(), one = left.length === 1, back = () => { b.sure = false; paintFoot(); };
+        if (b.sure && left.length && !leaves()) {
+          nodes.push(
+            make("p", "bot-sure", make("b", "", "شاركتُ في ", one ? make("bdi", "", left[0].name || left[0].label) : groupsCount(left.length), one ? " ولم أكمله بعد." : " ولم أكملها بعد."),
+              one ? " أكمله ثم أتوقف، أو أتوقف الآن وتكمله أنت بنفسك؟" : " أكملها ثم أتوقف، أو أتوقف الآن وتكملها أنت بنفسك؟"),
+            button("btn btn-pine", one ? "أكمله ثم توقف" : "أكملها ثم توقف", () => stop(true)), button("btn btn-ghost bot-stop", "توقف الآن بدون إكمال", () => stop(false)), button("btn btn-ghost", "رجوع", back));
+        } else if (b.sure) {
+          nodes.push(make("p", "bot-sure", left.length ? "أتوقف الآن؟ ما شاركتُ فيه ولم يكتمل تكمله أنت بنفسك." : "أتوقف عن متابعة القروبات؟"), button("btn btn-danger", "نعم، توقف", () => stop(false)), button("btn btn-ghost", "لا، أكمل", back));
         } else {
-          const node = button("btn btn-ghost bot-stop", b.busy ? "أتوقف…" : "إيقاف البوت", () => { b.sure = true; paintFoot(); });
-          node.disabled = b.busy === "stop" || b.busy === "stopping";
+          if (leaves()) nodes.push(make("p", "bot-sure", "أُكمل ما بدأتُه ثم أتوقف، ولا أدخل فترة جديدة."));
+          const node = button("btn btn-ghost bot-stop", b.busy ? "أتوقف…" : leaves() ? "توقف الآن بدون إكمال" : "إيقاف البوت", () => { b.sure = true; paintFoot(); });
+          node.disabled = ["stop", "stopping", "leave"].includes(b.busy);
           nodes.push(node);
         }
       } else if (ended) main("تشغيل من جديد", () => { b.fresh = true; go("tweet"); });
@@ -8048,7 +8060,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       b.sad = b.wrong;
       eyes.mood(bad ? "alert" : b.busy === "groups" || b.busy === "start" ? "think" : !on ? "calm" : acting ? "work" : "watch");
       fab.setAttribute("aria-label", "البوت" + (on ? "، يعمل الآن" : "") + (bad ? "، لديه تنبيه" : ""));
-      sub.textContent = on ? "يعمل" + (bot.until ? " · حتى الساعة " + clock(bot.until) : "") : ABOUT;
+      sub.textContent = leaves() ? "يُكمل ما بدأه ثم يتوقف" : on ? "يعمل" + (bot.until ? " · حتى الساعة " + clock(bot.until) : "") : ABOUT;
       if (!b.open) return;
       if (b.job && (on || !b.fresh)) paintWork(); else paintSetup();
     }
@@ -20490,6 +20502,13 @@ def job_cancelled(job_id: str) -> bool:
         return bool(job.get("cancel"))
 
 
+def job_leaves(job_id: str) -> bool:
+    """Whether the user wants the bot to stop once the rounds it is in are done."""
+    with jobs_lock:
+        job = jobs.get(job_id) or {}
+        return bool(job.get("leaves"))
+
+
 # Each account's line of tasks. A task added while its account is working waits («في الانتظار») and starts
 # by itself when the ones before it end, first come first served. Accounts do not wait for one another.
 MAX_TASKS_PER_ACCOUNT = 10          # in one account's line: the working one and those waiting
@@ -20842,7 +20861,8 @@ def run_group_job(job_id: str, auth_token: str, pin: str, title: str, requested_
 # groups does), then tells that it is done as that group's members do: with their word («تم», F), or a 🔥 on the message put
 # there for it. A round in which the user already sent a tweet by hand is theirs: nothing is sent, done or told in it. It is
 # apart from «تنفيذ»: a job of its own kind ("bot"), with a loop of its own. Another task of the account goes before it
-# whenever nothing of a round is left to do.
+# whenever nothing of a round is left to do. Stopped by the user while it is in rounds, it ends those first and takes on no
+# other, or stops at once and tells what it leaves: as they choose.
 BOT_GROUPS_MAX = 60
 BOT_HOURS_MAX = 12
 BOT_SHUT = "الإرسال مغلق في القروب الآن"
@@ -21381,9 +21401,10 @@ class BotRun(RoundRun):
     kind = BotGroup
     asks = {"marks": True}                          # (which message is which, and the 🔥s put on them, are asked for too)
 
-    def __init__(self, asked: BotTask, account: str, pin: str, should_stop, publish, on_progress, others_wait, may_go_on, keep):
+    def __init__(self, asked: BotTask, account: str, pin: str, should_stop, publish, on_progress, others_wait, may_go_on, keep, leaves):
         super().__init__(asked, account, pin, should_stop, publish, on_progress)
-        self.others_wait, self.may_go_on, self.keep = others_wait, may_go_on, keep          # (keep: see keep_bot)
+        self.others_wait, self.may_go_on, self.keep, self.leaves = others_wait, may_go_on, keep, leaves          # (see keep_bot, job_leaves)
+        self.parting = False                        # it told that it ends what it is in, then stops
         self.chat = BotChat(pin, should_stop)
         self.page = None                            # the one it works in now (its browser is opened anew after a pause)
         self.me = ""
@@ -21420,7 +21441,8 @@ class BotRun(RoundRun):
                           "feed": list(self.feed), "rounds": self.rounds_done, "said": self.said_done})
 
     def line(self, group: RoundGroup) -> dict:
-        return {**super().line(group), "shared": group.shared, "told": group.told, "rounds": group.count_done, "way": group.way, "hand": bool(group.hand)}
+        return {**super().line(group), "shared": group.shared, "told": group.told, "rounds": group.count_done, "way": group.way, "hand": bool(group.hand),
+                "sent": group.state == "open" and group.put > 0}
 
     def seeking(self, group: RoundGroup | None) -> None:
         if not self.working:
@@ -21431,6 +21453,10 @@ class BotRun(RoundRun):
         """The groups in these states: «هذا», «هذا وقروبين غيره»… ("" when there is none)"""
         names = [group.name for group in self.groups if group.state in states]
         return names[0] + (f" و{groups_count(len(names) - 1)} غيره" if len(names) > 1 else "") if names else ""
+
+    def begun(self) -> list[RoundGroup]:
+        """The groups it sent the tweet in, whose round is not dealt with yet. ("open": it left, and was not seen there yet)"""
+        return [group for group in self.groups if group.state in ("on", "over", "say") or group.state == "open" and group.sends]
 
     def besides(self) -> str:
         """(Beside what is said to be open now, or that nothing is.) The rounds that are on and left to the user."""
@@ -21796,8 +21822,10 @@ class BotRun(RoundRun):
 
     def errand(self, page) -> bool:
         """(Between two tweets.) What is to be sent in a group now, one thing at a time. Whether the page was used for it."""
-        now = time.monotonic()
-        if not self.pen and self.pen_tries < BOT_PEN[0] and now >= self.pen_next and not self.in_rounds():
+        now, leaves = time.monotonic(), self.leaves()
+        if leaves:
+            self.leave_off()
+        elif not self.pen and self.pen_tries < BOT_PEN[0] and now >= self.pen_next and not self.in_rounds():
             self.get_pen(page)
             return True
         for group in sorted((one for one in self.groups if one.state == "open"), key=RoundGroup.ends):
@@ -21809,10 +21837,22 @@ class BotRun(RoundRun):
                 return True
         return False
 
+    def leave_off(self) -> None:
+        """(The user wants it to stop once what it began is done.) The rounds it sent the tweet in go on to their end; every other
+        group is let go."""
+        others = [group for group in self.groups if group.state == "wait" or group.state == "open" and not group.sends]
+        for group in others:
+            group.state = "done" if group.count_done else "skip"
+        if others:
+            self.show()
+        if not self.parting and self.begun():
+            self.parting = True
+            self.note("start", f"أُكمل {self.names('open', 'on', 'over', 'say')} ثم أتوقف، ولا أدخل فترة جديدة")
+
     def may_share(self, group: RoundGroup) -> bool:
         """Whether the tweet is to be sent in this group now: a round is on there, its members are sending, and it can be done."""
         clock = self.clock()
-        if self.broke or group.count_done >= self.asked.hours or clock >= self.until or clock - group.looked > 90_000 or group.locked() or not group.joined_by_others():
+        if self.broke or (self.leaves() and not group.sends) or group.count_done >= self.asked.hours or clock >= self.until or clock - group.looked > 90_000 or group.locked() or not group.joined_by_others():
             return False
         if name_end_minute(group.name) is not None and group.ends() - clock < 45_000:
             return False                            # (it is about to close)
@@ -21917,6 +21957,8 @@ class BotRun(RoundRun):
                 return self.joined(group)
             if not read:
                 return self.missing(group, "لم يُعرف هل وصلت المشاركة")
+            if self.leaves():                       # (it is to stop: not sent once more)
+                return self.missing(group, "لم تظهر المشاركة في القروب", BOT_TRIES)
         elif not group.fails and (why := self.may_go_on()):
             self.broke = why
             self.note("bad", why)
@@ -21967,6 +22009,7 @@ class BotRun(RoundRun):
         by it the next one knows this round for its own."""
         group.put = at
         self.keep(sent={group.id: at})
+        self.show()
 
     def joined(self, group: RoundGroup) -> None:
         group.sends, group.fails, group.barred, group.next_try, self.changed = 0, 0, 0, 0.0, True
@@ -22071,13 +22114,14 @@ class BotRun(RoundRun):
     # ---- whether it goes on
 
     def awaited(self) -> bool:
-        if any(group.state in ("look", "on", "over", "say") for group in self.groups):
+        leaves = self.leaves()
+        if any(group.state in ("look", "on", "over", "say") for group in self.groups) or leaves and self.begun():
             return True
         left = [group for group in self.groups if group.state in ("wait", "open")]
         if not self.broke and not bot_allowed():    # (turned off since it began)
             self.broke = BOT_OFF
             self.note("bad", BOT_OFF)
-        if not left or self.broke or self.clock() >= self.until:
+        if not left or leaves or self.broke or self.clock() >= self.until:
             for group in left:
                 group.state = "done" if group.count_done else "skip"
             self.show()
@@ -22106,10 +22150,10 @@ class BotRun(RoundRun):
 
     def unfinished(self) -> str:
         """(It stops now.) What it leaves unfinished in the groups it sent the tweet in, for the user to end by hand."""
-        groups = [group for group in self.groups if group.state in ("on", "over", "say")]
+        groups = self.begun()
         for group in groups:
             done, total = self.count(group)
-            group.note = "أكملتُ تغريداته ولم أرسل «تم»" if group.state == "say" else f"شاركتُ فيه ولم أُكمله: نفّذتُ {done} من {total}"
+            group.note = "أكملتُ تغريداته ولم أرسل «تم»" if group.state == "say" else "أرسلتُ التغريدة فيه ولم أتأكد من وصولها" if group.state == "open" else f"شاركتُ فيه ولم أُكمله: نفّذتُ {done} من {total}"
             self.note("miss", group.note, group)
         names = "، ".join(group.name for group in groups[:3]) + (f"، و{groups_count(len(groups) - 3)} غيرها" if len(groups) > 3 else "")
         return f" بقي عليك إكمال: {names}." if groups else ""
@@ -22119,7 +22163,8 @@ class BotRun(RoundRun):
         if not rounds:
             notes = {group.note.rstrip(".") for group in self.groups if group.note}
             none = "لم يُفتح دعم خلال المدة" + (" غير ما شاركتَ فيه بنفسك" if self.left_rounds else "")
-            return False, self.broke or f"لم أشارك في أي فترة: {notes.pop() if len(notes) == 1 else none}."
+            why = notes.pop() if len(notes) == 1 else "" if self.leaves() else none
+            return False, self.broke or "لم أشارك في أي فترة" + (f": {why}." if why else ".")
         said = "أكملتُ " + ("فترة واحدة" if rounds == 1 else "فترتين" if rounds == 2 else f"{rounds} فترات" if rounds <= 10 else f"{rounds} فترة")
         said += f" في {groups_count(sum(group.count_done > 0 for group in self.groups))}"
         said += "، وأرسلتُ «تم» فيها." if not untold else "، ولم يُرسل «تم»." if untold == rounds else f"، ولم يُرسل «تم» في {untold} منها."
@@ -22150,7 +22195,7 @@ def run_bot(job_id: str, auth_digest: str, auth_token: str, pin: str, task: BotT
         app_task_running(True)                      # (it goes on working in the background between two browsers too)
         on_progress = task_words(job_id)
         run = BotRun(task, account, pin, stopped, publish, on_progress, lambda: account_line_size(auth_digest) > 1, may_go_on,
-                     lambda **news: keep_bot(auth_token, **news))
+                     lambda **news: keep_bot(auth_token, **news), lambda: job_leaves(job_id))
         begun = False
 
         def end(success: bool, message: str) -> None:
@@ -22211,7 +22256,8 @@ def run_bot(job_id: str, auth_digest: str, auth_token: str, pin: str, task: BotT
                 return end(False, "X ما زال يرفض التفاعل لهذا الحساب بعد انتظارين، فتوقف البوت. شغّله لاحقًا." if stop.why == "limited" else
                            "تعذّر فتح التغريدات ثلاث مرات، والأرجح أن X يمنع هذا الحساب من فتحها الآن، فتوقف البوت.")
             if not task.turn:
-                end(*run.summary())
+                success, message = run.summary()
+                end(success, message + (" توقفتُ كما طلبتَ." if run.leaves() else ""))
 
         try:
             if refused := task_may_start(account, task.actions, bot=True):
@@ -22220,7 +22266,7 @@ def run_bot(job_id: str, auth_digest: str, auth_token: str, pin: str, task: BotT
             while True:
                 task.turn, waits = "", False
                 while account_line_join(auth_digest, job_id):       # (0: its turn)
-                    if stopped():
+                    if stopped() or run.leaves():
                         raise JobStopped
                     if not waits:
                         waits = True
@@ -23842,7 +23888,7 @@ def public_job(job: dict, light: bool = False, links: bool = False) -> dict:
         "items": job.get("items") or [],
         "results": job.get("results") or [],
         "groups": job.get("groups") or [],              # (a task on groups: where each stands, see RoundRun.show)
-        **({"bot": job.get("bot") or {}} if job.get("kind") == "bot" else {}),      # (see BotRun.tell)
+        **({"bot": {**(job.get("bot") or {}), "leaves": bool(job.get("leaves"))}} if job.get("kind") == "bot" else {}),      # (see BotRun.tell)
         "resumable": bool(job.get("resumable")) and job.get("status") == "done",
         "retry_failed": failed_retry_count(job),
         "failed": failed_summary(job) if (job.get("kind") or "") == "execute" else {},
@@ -24562,6 +24608,9 @@ def stop_job_endpoint(access_path: str):
             return jsonify(success=False, message="لا توجد عملية تعمل الآن."), 404
         if job.get("status") != "running":
             return jsonify(success=True, message="التنفيذ متوقف أصلًا.")
+        if data.get("finish") is True and job.get("kind") == "bot":     # (once the rounds it is in are done: see BotRun.leave_off)
+            job["leaves"], job["updated_at"] = True, time.time()
+            return jsonify(success=True, message="يُكمل البوت ما بدأه ثم يتوقف.")
         job["cancel"] = True
         job["message"] = "جارٍ إيقاف التنفيذ…"
         job["updated_at"] = time.time()

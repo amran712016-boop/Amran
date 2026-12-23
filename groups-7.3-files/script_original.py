@@ -7944,7 +7944,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     // ---- what it does, and what it did
     const STATES = {look: "أتعرّف عليه…", wait: "مغلق، أنتظر فتحه", over: "أُغلق: نظرة أخيرة على ما أُرسل فيه", say: "أكملتُه، وأنتظر وقت «تم»", done: "أكملتُ كل فتراته", stop: "أُوقف"};
     function groupLine(row) {
-      const words = row.state === "open" ? "مفتوح" + (row.note ? "" : ": أتأكد أن الأعضاء يشاركون") : row.state === "on" ? (row.done < row.total ? "أنفّذ " + row.done + " من " + row.total : "نفّذتُ " + row.total + "، وأنتظر الجديد")
+      const words = row.hand ? "شاركتَ فيه بنفسك" : row.state === "open" ? "مفتوح" + (row.note ? "" : ": أتأكد أن الأعضاء يشاركون") : row.state === "on" ? (row.done < row.total ? "أنفّذ " + row.done + " من " + row.total : "نفّذتُ " + row.total + "، وأنتظر الجديد")
         : row.state === "skip" ? "" : STATES[row.state] || "";
       const name = make("b", "", row.name || row.label), lines = make("div", "", name);
       name.dir = "auto";
@@ -7982,16 +7982,17 @@ EMBEDDED_PAGE = r'''<!doctype html>
         }
         return [card];
       });
-      const busy = groups.filter((row) => ["open", "on", "over", "say"].includes(row.state));
-      const rest = groups.filter((row) => !busy.includes(row)), told = rest.filter((row) => row.rounds || row.note || row.state === "done"), quiet = rest.filter((row) => !told.includes(row));
+      const busy = groups.filter((row) => ["open", "on", "over", "say"].includes(row.state)), own = groups.filter((row) => row.hand);     // (own: the user took part there by hand)
+      const rest = groups.filter((row) => !busy.includes(row) && !own.includes(row)), told = rest.filter((row) => row.rounds || row.note || row.state === "done"), quiet = rest.filter((row) => !told.includes(row));
       const watched = groups.filter((row) => ["look", "wait", "open", "on", "over", "say"].includes(row.state)).length;
       part("sums", [bot.rounds, bot.said, watched, running()], () => [make("div", "bot-sums", ...[[bot.rounds || 0, "فترة أكملتُها"], [bot.said || 0, "«تم» أرسلتُه"], [running() ? watched : groups.length, running() ? "أراقبه الآن" : "قروب راقبتُه"]]
         .map(([n, label]) => make("div", "bot-sum", make("b", "", String(n)), make("span", "", label))))]);
-      part("live", busy.concat(told), () => busy.length + told.length ? [make("p", "bot-part", busy.length ? "أعمل فيها" : "القروبات"), make("ul", "bot-list", ...busy.concat(told).map(groupLine))] : []);
+      part("live", [busy, told, own, running()], () => [[busy.concat(told), busy.length ? "أعمل فيها" : "القروبات"], [own, running() ? "أتركها لك هذه الفترة" : "تركتُها لك"]]
+        .flatMap(([rows, title]) => rows.length ? [make("p", "bot-part", title), make("ul", "bot-list", ...rows.map(groupLine))] : []));
       const holder = byId("bot-part-rest"), open = holder.firstElementChild && holder.firstElementChild.open;
       part("rest", [quiet, running()], () => {
         if (!quiet.length) return [];
-        const more = make("details", "bot-more", make("summary", "", (running() ? "أراقب " : "لم تُفتح: ") + groupsCount(quiet.length) + (running() ? " لم يُفتح بعد" : "")), make("ul", "bot-list", ...quiet.map(groupLine)));
+        const more = make("details", "bot-more", make("summary", "", (running() ? "أراقب " : "لم أشارك فيها: ") + groupsCount(quiet.length) + (running() ? " لم يُفتح بعد" : "")), make("ul", "bot-list", ...quiet.map(groupLine)));
         more.open = !!open;
         return [more];
       });
@@ -20839,8 +20840,9 @@ def run_group_job(job_id: str, auth_token: str, pin: str, title: str, requested_
 # «البوت»: the user's rounds by themselves, for as many hours as asked. It watches the groups; when the support of one opens
 # and its members are sending there, it sends the user's tweet in it too, does the round's tweets to its end (as a task on
 # groups does), then tells that it is done as that group's members do: with their word («تم», F), or a 🔥 on the message put
-# there for it. It is apart from «تنفيذ»: a job of its own kind ("bot"), with a loop of its own. Another task of the account
-# goes before it whenever nothing of a round is left to do.
+# there for it. A round in which the user already sent a tweet by hand is theirs: nothing is sent, done or told in it. It is
+# apart from «تنفيذ»: a job of its own kind ("bot"), with a loop of its own. Another task of the account goes before it
+# whenever nothing of a round is left to do.
 BOT_GROUPS_MAX = 60
 BOT_HOURS_MAX = 12
 BOT_SHUT = "الإرسال مغلق في القروب الآن"
@@ -21014,12 +21016,13 @@ BOT_CHAT_JS = r"""
 
 
 class BotTask(GroupsTask):
-    """What the bot is asked for: its groups, the tweet it sends in them, for how many hours, and how each group's members
-    tell that they are done, as far as was learned before (ways: {"g…": one of DONE_WAYS or 🔥})."""
+    """What the bot is asked for: its groups, the tweet it sends in them, for how many hours, how each group's members tell
+    that they are done, as far as was learned before (ways: {"g…": one of DONE_WAYS or 🔥}), and when the bot itself last sent
+    a tweet in each (sent: {"g…": ms})."""
 
-    def __init__(self, rows: list[dict], actions: list[str], tweet: str, hours: int, ways: dict):
+    def __init__(self, rows: list[dict], actions: list[str], tweet: str, hours: int, ways: dict, sent: dict):
         super().__init__(rows, actions)
-        self.tweet, self.hours, self.ways = tweet, hours, dict(ways)
+        self.tweet, self.hours, self.ways, self.sent = tweet, hours, dict(ways), dict(sent)
         # Why its loop is over before the bot is: "aside" (another task of the account goes before it), "anew" (nothing is
         # left to do now: the next round gets a loop of its own).
         self.turn = ""
@@ -21232,6 +21235,8 @@ class BotGroup(RoundGroup):
         self.hot = False                            # the list of the groups, or X's live line, says that something came in it
         self.overheard = 0                          # the newest message that line told of
         self.redone: set[str] = set()               # tweets of the round tried once more
+        self.put = 0                                # when the bot itself sent the tweet in this round (ms; 0: it did not)
+        self.hand = self.hand_told = 0              # when the user sent one by hand in the round now on (0: no); the last of these told of
 
     def hear(self, row: dict, now: int) -> None:
         super().hear(row, now)
@@ -21275,18 +21280,23 @@ class BotGroup(RoundGroup):
         last = rounds[-1] if rounds else None
         if last is None or last["at"] <= self.passed:
             return
-        if last["end"]:                             # (it ended before the tweet was sent in it)
-            self.passed, self.state = last["at"], "wait"
+        if last["end"]:                             # (it ended before the tweet was sent in it, or it was the user's own)
+            self.passed, self.state, self.hand = last["at"], "wait", 0
             self.usual = len(self.linked(last["tweets"])) or self.usual
             return
-        if self.state == "wait":
-            self.state, self.note, self.told = "open", "", ""
+        own, new = next((row["at"] for row in last["tweets"] if self.mine(row)), 0), self.state == "wait" or last["at"] > self.round
+        if new and self.put < last["at"] - 15_000:  # (that was in a round before; else in this one, by its last run)
+            self.put = 0
+        if own and not self.put:                    # (by the user's own hand: this round is not the bot's)
+            self.state, self.note, self.hand = "wait", "", own
+            return
+        if new:
+            self.state, self.note, self.told, self.hand = "open", "", "", 0
             self.sends, self.fails, self.barred, self.next_try, self.said = 0, 0, 0, 0.0, {}
             trace_click(f"القروب {self.id[-6:]}: فُتحت فترة عند {time.strftime('%H:%M:%S', time.localtime(last['at'] / 1000))}")
         self.round, self.begun, self.end = last["at"], last["at"], 0
-        own = next((row["at"] for row in last["tweets"] if self.mine(row)), 0)
-        if own:                                     # (by the bot, or by the user's own hand)
-            self.shared, self.state, self.redone = own, "on", set()
+        if own:
+            self.shared, self.put, self.state, self.redone = own, own, "on", set()
             super().judge()
 
     def joined_by_others(self) -> bool:
@@ -21346,7 +21356,7 @@ class BotGroup(RoundGroup):
         self.usual = len(self.tweets) or self.usual
         self.prune(self.round)
         self.tweets, self.placed, self.redone, self.logged = {}, set(), set(), ()
-        self.begun = self.end = self.shared = self.shut = 0
+        self.begun = self.end = self.shared = self.shut = self.put = 0
         self.sends, self.fails, self.barred, self.next_try, self.said = 0, 0, 0, 0.0, {}
 
     def told_by(self, me: str, came: dict, words: str = "", mark: int = 0) -> None:
@@ -21371,9 +21381,9 @@ class BotRun(RoundRun):
     kind = BotGroup
     asks = {"marks": True}                          # (which message is which, and the 🔥s put on them, are asked for too)
 
-    def __init__(self, asked: BotTask, account: str, pin: str, should_stop, publish, on_progress, others_wait, may_go_on, learn):
+    def __init__(self, asked: BotTask, account: str, pin: str, should_stop, publish, on_progress, others_wait, may_go_on, keep):
         super().__init__(asked, account, pin, should_stop, publish, on_progress)
-        self.others_wait, self.may_go_on, self.learn = others_wait, may_go_on, learn
+        self.others_wait, self.may_go_on, self.keep = others_wait, may_go_on, keep          # (keep: see keep_bot)
         self.chat = BotChat(pin, should_stop)
         self.page = None                            # the one it works in now (its browser is opened anew after a pause)
         self.me = ""
@@ -21394,7 +21404,7 @@ class BotRun(RoundRun):
         self.redo: list[dict] = []                  # tweets tried once more
         self.pace, self.handed = BOT_TWEET_SECONDS, 0.0
         self.feed: list[dict] = []
-        self.rounds_done = self.said_done = 0
+        self.rounds_done = self.said_done = self.left_rounds = 0          # (left: to the user, who took part in them by hand)
         self.broke = ""                             # why it takes on no new round (its balance, or it was turned off)
 
     # ---- what is told
@@ -21410,7 +21420,7 @@ class BotRun(RoundRun):
                           "feed": list(self.feed), "rounds": self.rounds_done, "said": self.said_done})
 
     def line(self, group: RoundGroup) -> dict:
-        return {**super().line(group), "shared": group.shared, "told": group.told, "rounds": group.count_done, "way": group.way}
+        return {**super().line(group), "shared": group.shared, "told": group.told, "rounds": group.count_done, "way": group.way, "hand": bool(group.hand)}
 
     def seeking(self, group: RoundGroup | None) -> None:
         if not self.working:
@@ -21422,6 +21432,10 @@ class BotRun(RoundRun):
         names = [group.name for group in self.groups if group.state in states]
         return names[0] + (f" و{groups_count(len(names) - 1)} غيره" if len(names) > 1 else "") if names else ""
 
+    def besides(self) -> str:
+        """(Beside what is said to be open now, or that nothing is.) The rounds that are on and left to the user."""
+        return " غير ما شاركتَ فيه بنفسك" if any(group.hand for group in self.groups) else ""
+
     # ---- as it begins, and as each of its loops does
 
     def enrol(self) -> None:
@@ -21429,6 +21443,7 @@ class BotRun(RoundRun):
         for group in self.groups:
             if not group.tweet:
                 group.me, group.tweet, group.way = self.me, extract_status_id(self.asked.tweet), self.asked.ways.get(group.id, "")
+                group.put = self.asked.sent.get(group.id, 0)
 
     def begin(self, page) -> None:
         self.page, self.me = page, session_cookies(page)[1]
@@ -21436,7 +21451,7 @@ class BotRun(RoundRun):
         super().begin(page)
         self.pen = pen_kept(page)
         opened = self.names("open", "on")
-        self.note("start", f"بدأتُ متابعة {groups_count(sum(group.state != 'skip' for group in self.groups))}" + (f"، والمفتوح الآن: {opened}" if opened else "، ولا يوجد دعم مفتوح الآن"))
+        self.note("start", f"بدأتُ متابعة {groups_count(sum(group.state != 'skip' for group in self.groups))}" + (f"، والمفتوح الآن{self.besides()}: {opened}" if opened else f"، ولا يوجد دعم مفتوح الآن{self.besides()}"))
 
     def find(self, page) -> None:
         self.glance(page)
@@ -21499,6 +21514,9 @@ class BotRun(RoundRun):
 
     def settle(self) -> None:
         for group in self.groups:
+            if group.hand not in (0, group.hand_told) and self.feed:         # (not before it told that it has begun)
+                group.hand_told, self.left_rounds = group.hand, self.left_rounds + 1
+                self.note("skip", "شاركتَ فيه بنفسك، فأتركه لك هذه الفترة", group)
             if group.broken:
                 self.rest(group)
             if group.state not in ("over", "say"):
@@ -21648,7 +21666,7 @@ class BotRun(RoundRun):
                 group.asked = now - BOT_LIST_BLIND * group.at / max(1, len(self.groups))       # (its own turn: not all of them at once)
             elif group.state == "wait" and last > group.top:
                 opened = name_sign(name) > 0 and name != group.name
-                quiet = not opened and name_sign(name or group.name) < 0        # (closed: these are its members' «تم»s)
+                quiet = not opened and (name_sign(name or group.name) < 0 or group.hand > 0)       # (closed: these are its members' «تم»s; or left to the user)
                 group.hot = group.hot or not quiet or now - group.asked >= BOT_CLOSED_LOOK
 
     def beside(self, page) -> None:
@@ -21916,15 +21934,18 @@ class BotRun(RoundRun):
                     return
                 if there():
                     return self.joined(group)
-                if group.state != "open":
-                    return self.note("skip", "أُغلق قبل أن أشارك فيه", group)
+                if group.state != "open":           # (closed meanwhile; or the user has just sent one there, which settle() tells)
+                    return None if group.hand else self.note("skip", "أُغلق قبل أن أشارك فيه", group)
                 if not self.may_share(group):
                     return
+                self.own_round(group, self.clock())
                 if straight:
                     how, why = self.speak(page, group, self.asked.tweet)
                 else:
                     why = self.chat.send(page, group.id, self.asked.tweet)
                     how = "unsent" if why else "unsure"
+                if straight and how == "unsent" and not group.sends:
+                    self.own_round(group, 0)        # (X did not take it: what the account sends there now is by the user's own hand)
                 if how != "no":
                     break
             group.sends += how == "unsure"
@@ -21934,15 +21955,22 @@ class BotRun(RoundRun):
         if there():
             return self.joined(group)
         if group.state != "open":
-            return self.note("skip", "أُغلق قبل أن تصل المشاركة", group)
+            return None if group.hand else self.note("skip", "أُغلق قبل أن تصل المشاركة", group)
         if why == BOT_SHUT:                         # (it may be opened to its members a moment later)
             group.barred += 1
             group.next_try = time.monotonic() + BOT_BARRED * group.barred
             return
         self.missing(group, why or ("لم تظهر المشاركة في القروب" if got is False else "لم يُعرف هل وصلت المشاركة"), 1 if straight else 2)
 
+    def own_round(self, group: RoundGroup, at: int) -> None:
+        """The bot itself sends the tweet there now (0: it did not). That is kept before it leaves, whatever happens to this run:
+        by it the next one knows this round for its own."""
+        group.put = at
+        self.keep(sent={group.id: at})
+
     def joined(self, group: RoundGroup) -> None:
         group.sends, group.fails, group.barred, group.next_try, self.changed = 0, 0, 0, 0.0, True
+        self.own_round(group, group.put)            # (as X tells its moment: the phone's clock may be wrong)
         self.note("share", "شاركتُ التغريدة، وأنفّذ تغريدات الفترة", group)
 
     def missing(self, group: RoundGroup, why: str, count: int = 1) -> None:
@@ -21951,6 +21979,8 @@ class BotRun(RoundRun):
         if group.fails < BOT_TRIES and group.sends < BOT_SENDS:
             trace_click(f"القروب {group.id[-6:]}: {why}. تُعاد المحاولة")
             return
+        if not group.sends:                         # (it never left: the user is to send it by hand)
+            self.own_round(group, 0)
         group.turn("wait")
         group.note = f"تعذّرت المشاركة: {why}"
         self.note("bad", group.note, group)
@@ -22031,7 +22061,7 @@ class BotRun(RoundRun):
         self.said_done += bool(told)
         if told and group.way != told:
             group.way = told
-            self.learn(group.id, told)
+            self.keep(ways={group.id: told})
         group.turn("done" if group.count_done >= self.asked.hours or self.clock() >= self.until else "wait")
         group.told, group.note, self.changed = told, note, True
         self.note("told" if told else "miss", (f"وضعتُ {FIRE}" if told == FIRE else f"أرسلتُ «{told}»") + f" بعد {tweets_count(total)}" if told else note, group)
@@ -22072,7 +22102,7 @@ class BotRun(RoundRun):
             return f"أُغلق {name}: نظرة أخيرة على ما أُرسل في آخر لحظة…"
         if name := self.names("open"):
             return f"فُتح {name}، وأتأكد أن الأعضاء يشاركون فيه…"
-        return f"أراقب {groups_count(sum(group.state == 'wait' for group in self.groups))}، ولا يوجد دعم مفتوح الآن."
+        return f"أراقب {groups_count(sum(group.state == 'wait' for group in self.groups))}، ولا يوجد دعم مفتوح الآن{self.besides()}."
 
     def unfinished(self) -> str:
         """(It stops now.) What it leaves unfinished in the groups it sent the tweet in, for the user to end by hand."""
@@ -22088,7 +22118,8 @@ class BotRun(RoundRun):
         rounds, untold = self.rounds_done, self.rounds_done - self.said_done
         if not rounds:
             notes = {group.note.rstrip(".") for group in self.groups if group.note}
-            return False, self.broke or f"لم أشارك في أي فترة: {notes.pop() if len(notes) == 1 else 'لم يُفتح دعم خلال المدة'}."
+            none = "لم يُفتح دعم خلال المدة" + (" غير ما شاركتَ فيه بنفسك" if self.left_rounds else "")
+            return False, self.broke or f"لم أشارك في أي فترة: {notes.pop() if len(notes) == 1 else none}."
         said = "أكملتُ " + ("فترة واحدة" if rounds == 1 else "فترتين" if rounds == 2 else f"{rounds} فترات" if rounds <= 10 else f"{rounds} فترة")
         said += f" في {groups_count(sum(group.count_done > 0 for group in self.groups))}"
         said += "، وأرسلتُ «تم» فيها." if not untold else "، ولم يُرسل «تم»." if untold == rounds else f"، ولم يُرسل «تم» في {untold} منها."
@@ -22119,7 +22150,7 @@ def run_bot(job_id: str, auth_digest: str, auth_token: str, pin: str, task: BotT
         app_task_running(True)                      # (it goes on working in the background between two browsers too)
         on_progress = task_words(job_id)
         run = BotRun(task, account, pin, stopped, publish, on_progress, lambda: account_line_size(auth_digest) > 1, may_go_on,
-                     lambda group, way: keep_bot(auth_token, ways={group: way}))
+                     lambda **news: keep_bot(auth_token, **news))
         begun = False
 
         def end(success: bool, message: str) -> None:
@@ -23880,12 +23911,14 @@ def tweet_address(link) -> str:
 
 def clean_bot(value) -> dict:
     """What the user chose for the bot last: the tweet it sends, for how many hours, in every group that opens or in those
-    chosen; the groups it leaves alone (off); how each group's members tell that they are done, as it saw (ways); its last job."""
+    chosen; the groups it leaves alone (off); how each group's members tell that they are done, as it saw (ways); when it last
+    sent a tweet in each (sent: ms), by which it knows its own from those the user sends by hand; its last job."""
     value = value if isinstance(value, dict) else {}
     ways = {"g" + group_digits(group): way for group, way in value["ways"].items() if group_digits(group) and way in (*DONE_WAYS, FIRE)} if isinstance(value.get("ways"), dict) else {}
+    sent = {"g" + group_digits(group): int(at) for group, at in value["sent"].items() if group_digits(group) and type(at) in (int, float) and 0 < at < 1e14} if isinstance(value.get("sent"), dict) else {}
     groups, off = (["g" + digits for digits in dict.fromkeys(map(group_digits, value[name])) if digits][-300:] if isinstance(value.get(name), list) else [] for name in ("groups", "off"))
     return {"tweet": tweet_address(value.get("tweet")), "hours": max(1, min(BOT_HOURS_MAX, parse_requested_count(value.get("hours")) or 2)), "every": value.get("every") is not False,
-            "groups": groups, "off": off, "ways": dict(list(ways.items())[-300:]), "job_id": str(value.get("job_id") or ""), "job_key": str(value.get("job_key") or "")}
+            "groups": groups, "off": off, "ways": dict(list(ways.items())[-300:]), "sent": dict(list(sent.items())[-300:]), "job_id": str(value.get("job_id") or ""), "job_key": str(value.get("job_key") or "")}
 
 
 def clean_screen(loaded: dict) -> dict:
@@ -23995,11 +24028,11 @@ def save_screen(**fields) -> None:
             pass
 
 
-def keep_bot(token: str, ways: dict | None = None, **chosen) -> dict:
-    """Keep what was chosen for this account's bot (the rest stays as it was; ways are added to those known). All of it now."""
+def keep_bot(token: str, ways: dict | None = None, sent: dict | None = None, **chosen) -> dict:
+    """Keep what was chosen for this account's bot (the rest stays as it was; ways and sent are added to those known). All of it now."""
     with screen_lock:
         row = account_screen_unlocked(token)
-        row["bot"] = clean_bot({**row["bot"], **chosen, "ways": {**row["bot"]["ways"], **(ways or {})}})
+        row["bot"] = clean_bot({**row["bot"], **chosen, "ways": {**row["bot"]["ways"], **(ways or {})}, "sent": {**row["bot"]["sent"], **(sent or {})}})
         try:
             persist_account_screen_unlocked(token)
         except Exception:
@@ -24386,7 +24419,7 @@ def bot_run_endpoint(access_path: str):
     save_screen(auth_token=auth_token, chat_pin=pin)
     account_line_join(auth_digest, job_id)
     threading.Thread(target=run_bot, daemon=True, args=(
-        job_id, auth_digest, auth_token, pin, BotTask(groups, actions, tweet, kept["hours"], kept["ways"]), gemini_api_key, gemini_model,
+        job_id, auth_digest, auth_token, pin, BotTask(groups, actions, tweet, kept["hours"], kept["ways"], kept["sent"]), gemini_api_key, gemini_model,
         voice if voice in REPLY_VOICES else DEFAULT_REPLY_VOICE)).start()
     return jsonify(success=True, job_id=job_id, job_key=job_key)
 

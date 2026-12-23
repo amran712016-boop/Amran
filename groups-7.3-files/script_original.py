@@ -3775,9 +3775,11 @@ EMBEDDED_PAGE = r'''<!doctype html>
       retryFailedButton.hidden = !failedCount;
       if (failedCount) retryFailedButton.textContent = "إعادة المحاولة للفاشلة (" + failedCount + ")";
       const missed = FAIL_ORDER.filter((key) => data.failed && data.failed[key] > 0);
-      failsButton.hidden = !missed.length;
-      if (missed.length) {
-        failsButton.textContent = "لم يُنفَّذ: " + missed.map((key) => FAIL_NAMES[key] + " في " + tweetsCount(data.failed[key])).join(" · ");
+      const blocked = Number(data.blocked || 0);               // (tweets whose authors have blocked the account: told, not failed)
+      failsButton.hidden = !missed.length && !blocked;
+      if (!failsButton.hidden) {
+        failsButton.textContent = (missed.length ? ["لم يُنفَّذ: " + missed.map((key) => FAIL_NAMES[key] + " في " + tweetsCount(data.failed[key])).join(" · ")] : [])
+          .concat(blocked ? [(blocked === 1 ? "صاحبها حاظر حسابك: " : "أصحابها حاظرون حسابك: ") + tweetsCount(blocked)] : []).join(" · ");
       }
       if (Array.isArray(data.items) && data.items.length) links = data.items.map((item) => item && item.url).filter(Boolean);
       if (!links.length && linksWanted && (phase === "act" || phase === "watch")) loadLinks();
@@ -4639,11 +4641,11 @@ EMBEDDED_PAGE = r'''<!doctype html>
       failsNote.textContent = error.message || "تعذّر تحميل التفاصيل.";
       return;
     }
-    const items = data.items || [];
-    failsNote.textContent = items.length
-      ? (data.total > items.length ? "آخر " + items.length + " من " + data.total + " تغريدة. " : "")
+    const items = data.items || [], failed = items.filter((row) => !row.blocked).length;
+    failsNote.textContent = failed
+      ? (data.total > failed ? "آخر " + failed + " من " + data.total + " تغريدة. " : "")
         + "«إعادة المحاولة للفاشلة» تعيدها بعد انتهاء المهمة."
-      : "لا شيء لم يُنفَّذ.";
+      : items.length ? "لا يوجد فشل." : "لا شيء لم يُنفَّذ.";
     items.slice().reverse().forEach((row) => {
       const item = document.createElement("li");
       const link = document.createElement("a");
@@ -4662,6 +4664,11 @@ EMBEDDED_PAGE = r'''<!doctype html>
         line.appendChild(document.createTextNode(row.actions[key]));
         item.appendChild(line);
       });
+      if (row.blocked) {
+        const line = document.createElement("p");
+        line.textContent = "صاحب التغريدة حاظر حسابك، فلا يقبل X أي تفاعل منك عليها. لا تُحسب فشلًا.";
+        item.appendChild(line);
+      }
       failsList.appendChild(item);
     });
   }
@@ -9771,6 +9778,7 @@ X_REPLY_LIMITED = "رفض X الرد (تقييد مؤقت)"
 X_LIMIT_CODES = {88, 185, 226, 326, 344, 348}       # rate limit, daily limit, «looks automated», locked…
 X_ALREADY_CODES = {139, 327}                        # already liked / already reposted
 X_DUPLICATE_CODE = 187                              # a post with the same words as one this account already posted
+X_BLOCKED_CODE = 136                                # «You have been blocked from the author of this tweet.»
 X_LIMIT_WORDS = re.compile(r"rate.?limit|over the .{0,16}limit|too many|automated|try again later|temporar", re.I)
 # A press X never answered (its request lost on the way: a weak or dropped connection; X's refusals always come as an
 # answer, read above) or that X's own servers failed (5xx): not a refusal. It neither counts towards the pause nor
@@ -9778,6 +9786,10 @@ X_LIMIT_WORDS = re.compile(r"rate.?limit|over the .{0,16}limit|too many|automate
 # (the page's requests are heard): before that, a button put back with no answer is still taken as X's refusal.
 X_NO_ANSWER = "تعذر الاتصال بـ X: لم يكتمل الطلب (ضعف الإنترنت)"
 _x_answers_seen = False
+# The tweet's author has blocked the account: X takes nothing from it on that tweet. Told as the reason, and not counted as
+# a failure (action_failed): there is nothing to try again.
+AUTHOR_BLOCKS = "صاحب التغريدة حاظر حسابك — تم التخطي"
+PRESS_SAID = {"ok": "تم التنفيذ", "already": "تم التنفيذ", "limited": X_LIMITED, "unreachable": X_NO_ANSWER, "blocked": AUTHOR_BLOCKS}
 
 
 def x_post_made(body) -> str | None:
@@ -9803,7 +9815,7 @@ def x_post_made(body) -> str | None:
 
 
 def x_answer(request, bodies: dict | None = None) -> str:
-    """"ok", "already", "limited", "duplicate" (a reply with the same words as one already posted), "dropped" (X took
+    """"ok", "already", "limited", "blocked" (by the tweet's author), "duplicate" (a reply with the same words as one already posted), "dropped" (X took
     a new post's request but made no post: x_post_made), "error", "unreachable" (X's servers failed), or "" when
     there is no answer. bodies: X's answer is kept there too (under "body"), when it could be read."""
     try:
@@ -9832,6 +9844,8 @@ def x_answer(request, bodies: dict | None = None) -> str:
         words = " ".join(str(row.get("message") or "") for row in rows)
         if codes & X_ALREADY_CODES:
             return "already"
+        if X_BLOCKED_CODE in codes:
+            return "blocked"
         if X_DUPLICATE_CODE in codes:
             return "duplicate"
         if codes & X_LIMIT_CODES or X_LIMIT_WORDS.search(words):
@@ -10046,7 +10060,7 @@ def confirm_press(page, answers: XAnswers, since: int, action: str, status_id: s
     while True:
         said = answers.answer(action, since)
         if said:
-            return {"ok": "تم التنفيذ", "already": "تم التنفيذ", "limited": X_LIMITED, "unreachable": X_NO_ANSWER}.get(said, X_ERROR)
+            return PRESS_SAID.get(said, X_ERROR)
         row = (read_action_state(page, status_id, [action]) or {}).get(action) or {}
         now = time.monotonic()
         if row.get("on"):
@@ -10059,7 +10073,7 @@ def confirm_press(page, answers: XAnswers, since: int, action: str, status_id: s
             # them apart, so it is waited for; with none, the button once the page has settled.
             said = _answer_within(page, answers, action, since, TURNED_BACK_WAIT_SECONDS)
             if said:
-                outcome = {"ok": "تم التنفيذ", "already": "تم التنفيذ", "limited": X_LIMITED, "unreachable": X_NO_ANSWER}.get(said, X_ERROR)
+                outcome = PRESS_SAID.get(said, X_ERROR)
                 trace_click(f"{action} ظهر الزر غير مفعّل بعد النقر، وجواب X: {outcome}")
                 return outcome
             page.wait_for_timeout(1200)
@@ -10079,6 +10093,22 @@ def confirm_press(page, answers: XAnswers, since: int, action: str, status_id: s
 
 
 TURNED_BACK_WAIT_SECONDS = 3.0
+
+AUTHOR_BLOCKS_JS = r"""
+() => [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="alert"], [aria-modal="true"], [data-testid="sheetDialog"], [data-testid="toast"]')]
+  .some((node) => node.getClientRects().length && !node.querySelector('[data-testid="tweetText"], textarea, [contenteditable="true"]')
+    && /blocked you|you.{0,12}blocked|حظرك|حاظرك|محظور من/i.test(node.textContent || ""))
+"""
+
+
+def author_blocks_shown(page) -> bool:
+    """Whether X's page says, over the tweet, that its author has blocked the account (as it does once a button is pressed)."""
+    try:
+        return bool(page.evaluate(AUTHOR_BLOCKS_JS))
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise BrowserClosed() from exc
+        return False
 
 
 def _answer_within(page, answers: XAnswers, action: str, since: int, seconds: float) -> str:
@@ -10232,9 +10262,14 @@ def _press_actions(page, path: str, status_id: str, actions: list[str], state: d
                 outcome[action] = blocker if blocker.startswith("تعذر") else COVERED + blocker
                 continue
             outcome[action] = confirm_press(page, answers, since, action, status_id)
+            if outcome[action] == UNCONFIRMED and author_blocks_shown(page):
+                outcome[action] = AUTHOR_BLOCKS
             if outcome[action] == "تم التنفيذ":
                 service_used(action)
             trace_click(f"{action} النتيجة: {outcome[action]}")
+            if outcome[action] == AUTHOR_BLOCKS:    # (so it is for the tweet's other buttons: they are not pressed)
+                outcome.update({other: AUTHOR_BLOCKS for other in actions if other not in outcome})
+                break
         except Exception as exc:
             if browser_closed_error(exc):
                 raise BrowserClosed() from exc
@@ -11709,7 +11744,7 @@ X_REPLY_DROPPED = "لم ينشر X الرد: قبل الطلب دون أن يُ�
 REPLY_SENT_SECONDS = 6
 REPLY_ANSWER_SECONDS = 60
 REPLY_SAID = {"limited": X_REPLY_LIMITED, "duplicate": REPLY_DUPLICATE, "dropped": X_REPLY_DROPPED,
-              "unreachable": REPLY_NO_ANSWER}
+              "unreachable": REPLY_NO_ANSWER, "blocked": AUTHOR_BLOCKS}
 
 
 def publish_reply(page, text: str, path: str) -> tuple[bool, str]:
@@ -11988,7 +12023,7 @@ def _execute_comment_actions(page, items: list[dict], task_actions: list[str], a
                 failures.opened()
             index -= 1
             continue
-        if opened or reason == "gone":
+        if opened or reason in TWEET_SKIPPED:
             failures.opened()
         else:
             back = failures.failed(index)
@@ -12016,7 +12051,7 @@ def _execute_comment_actions(page, items: list[dict], task_actions: list[str], a
                 refused.fresh()
                 continue
         if not opened:
-            note = "محذوفة — تم التخطي" if reason == "gone" else "تعذر فتح التغريدة"
+            note = TWEET_SKIPPED.get(reason, "تعذر فتح التغريدة")
             result["actions"] = {key: note for key in actions}
             results.append(result)
             if on_snapshot:
@@ -12056,6 +12091,8 @@ def _execute_comment_actions(page, items: list[dict], task_actions: list[str], a
                 result["actions"].update(redo_lost_presses(page, "https://x.com" + target_path, pressed, outage))
             if replied_before or ("comment" in actions and already_done_recently(account, tweet_status_id(target_path), ["comment"])):
                 result["actions"]["comment"] = "سبق الرد خلال ٨ ساعات — تم التخطي"
+            elif "comment" in actions and AUTHOR_BLOCKS in result["actions"].values():
+                result["actions"]["comment"] = AUTHOR_BLOCKS
             elif "comment" in off:
                 result["actions"]["comment"] = BUTTON_OFF
             elif "comment" in actions:
@@ -12090,7 +12127,7 @@ def _execute_comment_actions(page, items: list[dict], task_actions: list[str], a
                 raise BrowserClosed() from exc
             print(f"X reply failed on {path}: {type(exc).__name__}: {str(exc).splitlines()[0][:180]}", flush=True)
             if "comment" in actions and "comment" not in result["actions"]:
-                result["actions"]["comment"] = "تعذر نشر التعليق: " + comment_failure_text(exc)
+                result["actions"]["comment"] = AUTHOR_BLOCKS if author_blocks_shown(page) else "تعذر نشر التعليق: " + comment_failure_text(exc)
             for action in left:
                 result["actions"].setdefault(action, "تعذر التنفيذ")
         # Save what was done, for the tweet in the group and for the tweet actually replied to.
@@ -15723,8 +15760,58 @@ BUTTONS_READY_JS = r"""
 """
 
 
+# A tweet that opens and takes no press, as X's own answer about it says: an older version of one its author has edited
+# («stale_tweet»: X's page says there is a new version, with a link to it; only the latest takes presses), and one whose
+# author has blocked the account («blocked_viewer»).
+def newer_version(tweet: dict, status_id: str) -> str:
+    """The number of the edited tweet's latest version, when this one is older; else ""."""
+    edits = tweet.get("edit_control")
+    edits = edits if isinstance(edits, dict) else {}
+    first = edits.get("edit_control_initial")               # (on a version after the first, the list is kept there)
+    ids = (first if isinstance(first, dict) else edits).get("edit_tweet_ids")
+    latest = max((str(one) for one in ids if str(one).isdigit()), key=int, default="") if isinstance(ids, list) else ""
+    return latest if latest and int(latest) > int(status_id) else ""
+
+
+def author_blocks(tweet: dict) -> bool:
+    author = tweet
+    for key in ("core", "user_results", "result"):
+        author = author.get(key) if isinstance(author.get(key), dict) else {}
+    ways = [author.get("legacy"), author.get("relationship_perspectives")]
+    return tweet["legacy"].get("limited_actions") == "blocked_viewer" or any(isinstance(one, dict) and one.get("blocked_by") is True for one in ways)
+
+
+# The same by the page itself, when X's answer was not heard (the page came with the tweet in it): the link to the newer
+# version, and whether the tweet's buttons are off.
+OLDER_VERSION_JS = r"""
+(statusId) => {
+  if (window.__ggUi) window.__ggUi.look();
+  const idOf = (link) => (/\/status\/(\d+)\/?(?:[?#].*)?$/.exec(link.getAttribute("href") || "") || [])[1] || "";
+  const nameOf = (link) => (/\/([A-Za-z0-9_]{1,15})\/status\//.exec(link.getAttribute("href") || "") || [])[1] || "";
+  const card = [...document.querySelectorAll('article[data-testid="tweet"]')].find((article) => [...article.querySelectorAll('a[href*="/status/"]')]
+    .some((link) => (link.getAttribute("href") || "").includes("/status/" + statusId)));
+  if (!card) return {off: false, latest: ""};
+  const buttons = [...card.querySelectorAll('[data-testid="like"], [data-testid="unlike"], [data-testid="retweet"], [data-testid="unretweet"]')];
+  const off = buttons.length > 0 && buttons.every((node) => node.disabled || node.getAttribute("aria-disabled") === "true");
+  const names = new Set([...card.querySelectorAll('a[href*="/status/' + statusId + '"]')].map((link) => nameOf(link).toLowerCase()).filter((name) => name && name !== "web"));
+  const newer = (id) => id.length > statusId.length || (id.length === statusId.length && id > statusId);
+  const said = /(?:new(?:er)?|latest) (?:version|post|tweet)|أحدث|احدث|(?:نسخة|نسخه|إصدار|اصدار) (?:جديد|أخرى)/i;
+  for (const link of document.querySelectorAll('a[href*="/status/"]')) {
+    const id = idOf(link), article = link.closest("article");
+    if (!id || !newer(id) || (article ? article !== card : !link.closest('[data-testid="primaryColumn"]'))) continue;
+    if (link.closest('[data-testid="tweetText"], [data-slot="embedded-tweet-frame"], [data-testid="cellInnerDiv"] [role="link"]:not(a)')) continue;       // (a link its author wrote, a tweet it quotes)
+    const words = [link.textContent, link.getAttribute("aria-label"), ((link.parentElement || link).textContent || "").slice(0, 200)].join(" ");
+    if (said.test(words) || (off && article && names.has(nameOf(link).toLowerCase()))) return {off, latest: id};
+  }
+  return {off, latest: ""};
+}
+"""
+OFF_WAIT_SECONDS = 3                        # the tweet's buttons are off: so long is X's answer about it (or its link) waited for
+
+
 def tweet_flags_from_api(data, status_id: str) -> dict | None:
-    """Find the tweet in X's own API reply and read its like / repost / bookmark state."""
+    """Find the tweet in X's own API reply and read its like / repost / bookmark state, the number of its latest version
+    if this is an older one ("latest"), and whether its author has blocked the account ("blocked")."""
     stack = [data]
     seen = 0
     while stack and seen < 20000:
@@ -15737,6 +15824,8 @@ def tweet_flags_from_api(data, status_id: str) -> dict | None:
                     "like": bool(legacy.get("favorited")),
                     "repost": bool(legacy.get("retweeted")),
                     "bookmark": bool(legacy.get("bookmarked")),
+                    "latest": newer_version(node, status_id),
+                    "blocked": author_blocks(node),
                 }
             stack.extend(node.values())
         elif isinstance(node, list):
@@ -16049,11 +16138,32 @@ def reopen_in_page(page, status_id: str, path: str) -> bool:
     return True
 
 
+TWEET_SKIPPED = {"gone": "محذوفة — تم التخطي", "blocked": AUTHOR_BLOCKS}      # (it opened, as far as X lets it: nothing to try again)
+EDITS_FOLLOWED = 3
+
+
 def open_status_page(page, url: str, skip_if_on: list[str] | None = None, patience: float = 1.0) -> tuple[str | None, str]:
     """Open a tweet. With skip_if_on, return (path, "already_on") the moment the
     tweet's buttons show every listed action already on, without waiting for the
-    rest of the page to load. Inside the page already on X when it can (see move_in_page)."""
-    note = {"fell_back": False}
+    rest of the page to load. Inside the page already on X when it can (see move_in_page).
+    An older version of an edited tweet takes no press: its latest version is opened instead (the path is that one's).
+    (None, "blocked"): its author has blocked the account."""
+    for _ in range(EDITS_FOLLOWED):
+        note = {"fell_back": False, "said": {}}
+        opened, reason = _open_status_known(page, url, skip_if_on, note, patience)
+        if opened and note["said"].get("blocked") and reason != "already_on":
+            trace_click(f"التغريدة {tweet_status_id(url)}: صاحبها حاظر هذا الحساب، فتُتخطى ولا تُحسب فشلًا")
+            return None, "blocked"
+        latest = note["said"].get("latest") if opened else ""
+        if not latest:
+            break
+        trace_click(f"التغريدة {tweet_status_id(url)} نسخة قديمة عدّلها صاحبها: تُفتح أحدث نسخة ({latest})")
+        url = "https://x.com" + re.sub(r"\d+$", latest, opened)
+    return opened, reason
+
+
+def _open_status_known(page, url: str, skip_if_on, note: dict, patience: float) -> tuple[str | None, str]:
+    """Open this very version of it. note["said"]: what X says of it, once it is there (tweet_flags_from_api, OLDER_VERSION_JS)."""
     opened, reason = _open_status_page(page, url, skip_if_on, note, patience)
     if reason == "gone" and note.get("loaded") and x_interface(page) == "new":
         # (X's newer interface: a tweet not found by one of its addresses is asked for by the other before it is taken as
@@ -16129,7 +16239,28 @@ def _open_status_page(page, url: str, skip_if_on, note: dict, patience: float = 
                 print(f"tweet {status_id} api state: {flags}", flush=True)
         return flags
 
-    if quick and status_id:
+    def there(shown_at: str, reason: str = "") -> tuple[str, str]:
+        """The tweet is there: what X says of it (its answer about it, else its page) goes along in `note`."""
+        said = dict(api_flags or read_replies() or {})
+        if status_id and not said.get("latest") and not said.get("blocked"):
+            limit = time.monotonic() + (0 if reason == "already_on" else OFF_WAIT_SECONDS)
+            while True:
+                try:
+                    look = page.evaluate(OLDER_VERSION_JS, status_id) or {}
+                except Exception as exc:
+                    if browser_closed_error(exc):
+                        raise
+                    look = {}
+                if look.get("latest"):
+                    said["latest"] = str(look["latest"])
+                if said or not look.get("off") or time.monotonic() >= limit:
+                    break
+                page.wait_for_timeout(200)          # (its buttons are off, and X's answer was not heard yet)
+                said = dict(read_replies() or {})
+        note["said"] = said
+        return shown_at, reason
+
+    if status_id:
         page.on("requestfinished", on_finished)
     try:
         moved = not address and move_in_page(page, status_id, canonical)
@@ -16142,7 +16273,7 @@ def _open_status_page(page, url: str, skip_if_on, note: dict, patience: float = 
                     api_flags = read_replies()
                     if api_flags is not None and all(api_flags.get(name) for name in quick):
                         in_page_moved(page, True)
-                        return canonical or f"/i/web/status/{status_id}", "already_on"
+                        return there(canonical or f"/i/web/status/{status_id}", "already_on")
                 try:
                     shown = page.evaluate(MOVED_STATE_JS, status_id) or ""
                 except Exception:
@@ -16170,12 +16301,12 @@ def _open_status_page(page, url: str, skip_if_on, note: dict, patience: float = 
             if quick and status_id:
                 api_flags = read_replies()
                 if api_flags is not None and all(api_flags.get(name) for name in quick):
-                    return canonical or f"/i/web/status/{status_id}", "already_on"
+                    return there(canonical or f"/i/web/status/{status_id}", "already_on")
                 try:
                     if page.evaluate(QUICK_ACTIONS_ON_JS, {"statusId": status_id, "names": quick}):
-                        return canonical or f"/i/web/status/{status_id}", "already_on"
+                        return there(canonical or f"/i/web/status/{status_id}", "already_on")
                     if page.evaluate(BUTTONS_READY_JS, {"statusId": status_id, "names": quick}):
-                        return canonical or f"/i/web/status/{status_id}", ""
+                        return there(canonical or f"/i/web/status/{status_id}")
                 except Exception:
                     pass
             state = read_status_gate(page)
@@ -16195,7 +16326,7 @@ def _open_status_page(page, url: str, skip_if_on, note: dict, patience: float = 
                         ) or ""
                     except Exception:
                         href = ""
-                return normalize_status_path(str(href)) or canonical or f"/i/web/status/{status_id}", ""
+                return there(normalize_status_path(str(href)) or canonical or f"/i/web/status/{status_id}")
             if not revealed and time.monotonic() + 5 < deadline:
                 pass
             elif not revealed:
@@ -16209,7 +16340,7 @@ def _open_status_page(page, url: str, skip_if_on, note: dict, patience: float = 
         sketch_page(page, "post")
         return None, "fail"
     finally:
-        if quick and status_id:
+        if status_id:
             try:
                 page.remove_listener("requestfinished", on_finished)
             except Exception:
@@ -16570,17 +16701,17 @@ def open_task_tweet(page, url: str, skip_if_on, patience: float = 1.0, should_st
     if patience > 1:
         trace_click(f"التغريدة السابقة لم تُفتح: انتظار هذه التغريدة {patience:g} أضعاف المعتاد (قد يكون الإنترنت ضعف لحظيًا)")
     opened, reason = open_status_page(page, url, skip_if_on, patience)
-    if not opened and reason != "gone":
+    if not opened and reason not in TWEET_SKIPPED:
         if net_down():
             return None, "offline"
         opened, reason = open_status_page(page, url, skip_if_on, patience)
-    while (patience > 1 and not opened and reason != "gone" and time.monotonic() - began < TWEET_OPEN_SECONDS * patience
+    while (patience > 1 and not opened and reason not in TWEET_SKIPPED and time.monotonic() - began < TWEET_OPEN_SECONDS * patience
            and not (should_stop and should_stop())):
         page.wait_for_timeout(TWEET_RETRY_GAP_MS)
         opened, reason = open_status_page(page, url, skip_if_on, patience)
     if patience > 1:
         trace_click(f"التغريدة بعد الانتظار الأطول: {'فُتحت' if opened else 'لم تُفتح'} ({time.monotonic() - began:.0f} ث)")
-    if not opened and reason != "gone" and net_down():
+    if not opened and reason not in TWEET_SKIPPED and net_down():
         return None, "offline"
     return opened, reason
 
@@ -17110,6 +17241,12 @@ def failed_rows(job: dict) -> list[dict]:
     return rows
 
 
+def blocked_rows(job: dict) -> list[dict]:
+    """The task's tweets whose authors have blocked the account: shown with what was not done, and not counted as failed."""
+    return [{"url": str(row.get("url") or ""), "blocked": True} for row in job.get("results") or []
+            if isinstance(row, dict) and AUTHOR_BLOCKS in (row.get("actions") or {}).values()]
+
+
 def failed_summary(job: dict) -> dict:
     """How many tweets each action was not done on: {"like": 12, "bookmark": 30}."""
     counts: dict[str, int] = {}
@@ -17210,7 +17347,7 @@ def visit_and_apply(page, items: list[dict], task_actions: list[str], on_progres
                 failures.opened()
             index -= 1
             continue
-        if opened or reason == "gone":
+        if opened or reason in TWEET_SKIPPED:
             failures.opened()
         else:
             back = failures.failed(index)
@@ -17238,7 +17375,7 @@ def visit_and_apply(page, items: list[dict], task_actions: list[str], on_progres
                 refused.fresh()
                 continue
         if not opened:
-            note = "محذوفة — تم التخطي" if reason == "gone" else "تعذر فتح التغريدة"
+            note = TWEET_SKIPPED.get(reason, "تعذر فتح التغريدة")
             result["actions"] = {key: note for key in actions}
             results.append(result)
             if on_snapshot:
@@ -17262,7 +17399,8 @@ def visit_and_apply(page, items: list[dict], task_actions: list[str], on_progres
             already_on = False
         if already_on:
             result["actions"] = {key: (BUTTON_OFF if key in off else "مفعّل مسبقًا — تم التجاوز") for key in actions}
-            remember_done(account, status_id or tweet_status_id(opened), result["actions"])
+            for done_id in {status_id, tweet_status_id(opened)}:        # (an edited tweet's older version, and its latest one)
+                remember_done(account, done_id, result["actions"])
             results.append(result)
             if on_snapshot:
                 on_snapshot(list(results))
@@ -17278,7 +17416,8 @@ def visit_and_apply(page, items: list[dict], task_actions: list[str], on_progres
             pressed = {key: "تعذر تنفيذ الإجراء بعد فتح التغريدة" for key in press}
         pressed = redo_lost_presses(page, str(item.get("url") or ""), pressed, outage)
         result["actions"] = {key: (BUTTON_OFF if key in off else pressed.get(key, "تعذر التنفيذ")) for key in actions}
-        remember_done(account, status_id or tweet_status_id(opened), result["actions"])
+        for done_id in {status_id, tweet_status_id(opened)}:
+            remember_done(account, done_id, result["actions"])
         count_successes(result["actions"], account, result.get("url") or "")
         results.append(result)
         if on_snapshot:
@@ -21519,16 +21658,21 @@ class BotRun(RoundRun):
         kept = self.items[:min(index + 2, len(self.items))]
         self.items += [item for item in self.redo if all(item is not one for one in kept)]
 
-    def outcome(self, group: RoundGroup) -> tuple[int, int, list[dict]]:
-        """(how many tweets of its round something failed on, how many of its replies failed, those worth another try, as items)"""
-        if not group.tweets:
-            return 0, 0, []
+    def notes_of(self, group: RoundGroup) -> dict[str, dict]:
+        """What came of its round's tweets so far: tweet -> action -> note."""
         whose = {id(item["g"]): tweet_status_id(item["url"]) for item in self.items}        # (a result holds its item's own list)
         notes: dict[str, dict] = {}
         for row in self.results:
             tweet = whose.get(id(row.get("g")))
             if tweet in group.tweets:
                 notes.setdefault(tweet, {}).update(row.get("actions") or {})
+        return notes
+
+    def outcome(self, group: RoundGroup) -> tuple[int, int, list[dict]]:
+        """(how many tweets of its round something failed on, how many of its replies failed, those worth another try, as items)"""
+        if not group.tweets:
+            return 0, 0, []
+        notes = self.notes_of(group)
         failed = {tweet: [action for action in group.actions if action in row and action_failed(row[action])] for tweet, row in notes.items()}
         failed = {tweet: actions for tweet, actions in failed.items() if actions}
         again = [{"url": group.tweets[tweet], "text": "تغريدة", "g": [group.at], "only": [action for action in actions if action_retryable(action, notes[tweet][action])], "again": True}
@@ -21559,7 +21703,9 @@ class BotRun(RoundRun):
                     trace_click(f"القروب {group.id[-6:]}: تُعاد {len(again)} تغريدة لم تكتمل")
                     continue
                 group.state, group.asked = "say", 0.0
-                self.note("done", (f"أكملتُ {tweets_count(total)}" if total else "لم يشارك غيري في هذه الفترة") + (f"، ولم يكتمل {failed} منها" if failed else ""), group)
+                blocked = sum(AUTHOR_BLOCKS in notes.values() for notes in self.notes_of(group).values())
+                self.note("done", (f"أكملتُ {tweets_count(total)}" if total else "لم يشارك غيري في هذه الفترة") + (f"، ولم يكتمل {failed} منها" if failed else "")
+                          + (f"، وتخطيتُ {'واحدة' if blocked == 1 else blocked} منها لأن {'صاحبها حاظر' if blocked == 1 else 'أصحابها حاظرون'} حسابك" if blocked else ""), group)
 
     def rest(self, group: RoundGroup) -> None:
         """Its messages do not come: it is left alone for a while, then asked for again; given up when they never do."""
@@ -23892,6 +24038,7 @@ def public_job(job: dict, light: bool = False, links: bool = False) -> dict:
         "resumable": bool(job.get("resumable")) and job.get("status") == "done",
         "retry_failed": failed_retry_count(job),
         "failed": failed_summary(job) if (job.get("kind") or "") == "execute" else {},
+        "blocked": len(blocked_rows(job)) if (job.get("kind") or "") == "execute" else 0,
         "old_run": job.get("run") != ENGINE_RUN,          # (from before the program started anew)
     }
     if light and job["status"] == "running":
@@ -24689,7 +24836,8 @@ def job_status(access_path: str, job_id: str):
 
 @app.get("/<access_path>/jobs/<job_id>/failed")
 def job_failed(access_path: str, job_id: str):
-    """«ما لم يُنفَّذ» in a task card: its tweets with an action not done, and why (the same keys as the task)."""
+    """«ما لم يُنفَّذ» in a task card: its tweets with an action not done, and why (the same keys as the task); then those whose
+    authors have blocked the account ("blocked"), which are not in `total`."""
     if not hmac.compare_digest(access_path, ACCESS_PATH):
         abort(404)
     with jobs_lock:
@@ -24701,8 +24849,8 @@ def job_failed(access_path: str, job_id: str):
                 return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
             if not (bool(job.get("owner")) and job.get("owner") == session.get("csrf_token", "")):
                 return jsonify(success=False, message="لا توجد عملية بهذا المعرّف."), 404
-        rows = failed_rows(job)
-    return jsonify(success=True, total=len(rows), items=rows[-FAILED_SHOWN:])
+        rows, blocked = failed_rows(job), blocked_rows(job)
+    return jsonify(success=True, total=len(rows), items=blocked[-FAILED_SHOWN:] + rows[-FAILED_SHOWN:])        # (the page shows the last first)
 
 
 @app.get("/<access_path>/sessions")

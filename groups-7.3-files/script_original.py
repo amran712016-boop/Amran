@@ -18140,17 +18140,17 @@ CHAT_TOOLS_JS = r"""
   };
 
   // What the account says in a group, put straight to X: made as X's own chat makes it, closed with the group's key, signed
-  // with the account's signing key, and put once. (id: the message's own; the same one again when it is put again.) A text,
-  // with the card of the tweet it links to; or a mark ({on: a message's number, is: "🔥"}).
+  // with the account's signing key, and put once. (id: the message's own; the same one again when it is put again.) Words;
+  // or a tweet, by its link: its card alone and no words, as members' own shares are (with the link written too, X shows the
+  // two, one under the other); or a mark ({on: a message's number, is: "🔥"}).
   const say = async (job) => {
     const {group, id, words = "", mark} = job.given;
     const [keys, held] = [(await kept()).map((row) => row.key), await pens()];
     if (!held.length) return "unsigned";
     const ring = ringOf(group);
-    const link = !mark && /https:\/\/\S+\/status\/(\d+)\S*/.exec(words);
-    const plain = mark ? write([[1, 12, [[2, 12, [[1, 11, mark.on], [2, 11, mark.is]]]]]]) : write([[1, 12, [[1, 12, [[1, 11, words], ...(link ? [
-      [2, 15, [[[1, 8, link.index], [2, 8, link.index + link[0].length], [3, 12, [[4, 12, []]]]]]],
-      [3, 15, [[[2, 12, [[1, 11, link[1]], [2, 11, link[0]], [3, 11, job.given.card]]]]]]] : [])]]]]]);
+    const tweet = !mark && /^https:\/\/\S+\/status\/(\d+)\S*$/.exec(words);
+    const plain = mark ? write([[1, 12, [[2, 12, [[1, 11, mark.on], [2, 11, mark.is]]]]]]) : write([[1, 12, [[1, 12, tweet
+      ? [[1, 11, ""], [3, 15, [[[2, 12, [[1, 11, tweet[1]], [2, 11, words], [3, 11, job.given.card]]]]]]] : [[1, 11, words]]]]]]);
     const refused = new Set();
     for (let turn = 0; ; turn += 1) {
       if (turn || Date.now() - ring.read > 60000) await askPage(job, ring, keys, group, NEWEST, 5);

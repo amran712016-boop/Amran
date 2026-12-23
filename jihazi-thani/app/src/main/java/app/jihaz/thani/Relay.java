@@ -50,7 +50,7 @@ public final class Relay {
 
     volatile boolean online;
     volatile int dns = 0x08080808;
-    volatile long up, down;
+    public volatile long up, down;
     volatile int live;
     volatile String fault = "";
 

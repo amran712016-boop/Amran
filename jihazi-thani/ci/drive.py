@@ -1,174 +1,578 @@
 """Uses the app the way a person would, on a real Android, and keeps pictures and logs of every step."""
-import sys, time, traceback
+import re, sys, time, traceback
+import server
 from phone import *
 
 PKG = "app.jihaz.thani"
-apk = sys.argv[1]
+PROBE = "app.jihaz.probe"
+apk, probe = sys.argv[1], sys.argv[2]
+only = sys.argv[3].split(",") if len(sys.argv) > 3 else None
 
 
-def start(user="0"):
-    sh("am start --user %s -n %s/.MainActivity" % (user, PKG))
+def start(user="0", extra=""):
+    sh("am start --user %s -n %s/.MainActivity %s" % (user, PKG, extra))
+    time.sleep(2.5)
+
+
+def on_screen(n=400):
+    return " | ".join(texts())[:n]
+
+
+def tab(name):
+    tap("^%s$" % name, 8, 0)
+
+
+def spaces():
+    return [u for u in re.findall(r"UserInfo\{(\d+):", sh("pm list users")) if u != "0"]
+
+
+def root(on=True):
+    adb("root" if on else "unroot")
     time.sleep(3)
+    adb("wait-for-device")
+
+
+def sockets(uid):
+    """Local addresses of this app's connections to the test computer, as the kernel sees them."""
+    out = set()
+    for f in ("tcp", "tcp6"):
+        for l in sh("cat /proc/net/%s" % f).split("\n")[1:]:
+            p = l.split()
+            if len(p) > 7 and p[7] == str(uid) and p[2].endswith(":1FA3"):
+                h = p[1].split(":")[0][-8:]
+                out.add(".".join(str(int(h[i:i + 2], 16)) for i in (6, 4, 2, 0)))
+    return out
 
 
 def network():
-    say("--- network")
-    say(sh("ip -4 -o addr | grep -v ' lo '"))
-    say(sh("dumpsys connectivity | grep -E 'NetworkAgentInfo|Active default' | cut -c1-260 | head -12"))
+    say("  net:", sh("ip -4 -o addr | grep -v ' lo ' | awk '{print $2,$4}'").replace("\n", " ; "))
 
 
-def simple():
-    say("== simple mode")
+def allow_notes():
+    if find("(?i)send you notifications"):
+        shot("notes")
+        tap("^Allow$", 4, 0)
+
+
+# ---------------------------------------------------------------- the phone's side
+
+def first():
+    say("== first start")
     start()
-    shot("first")
-    say("  screen:", " | ".join(texts())[:900])
-    check("first screen readable", find("جهازي الثاني"))
-    tap("افتح الوضع البسيط")
-    time.sleep(2)
-    shot("simple")
-    # over the SIM
-    tap("^أعطه عنوانًا مستقلًا$")
-    shot("choose")
-    tap("^بيانات الشريحة")
-    time.sleep(6)
-    ok = wait("^عنوان الجهاز الثاني", 25)
-    shot("sim")
-    check("simple mode connects over the SIM", ok, " | ".join(texts())[:300])
-    network()
-    tap("أضف موقع")
+    allow_notes()
     time.sleep(1)
+    shot("home")
+    check("first screen reads well", find("^جهازي الثاني$") and find("^أنشئ الجهاز الثاني$") and find("^أجهزة ويب$"), on_screen())
+    tab("الفحص")
+    time.sleep(1)
+    shot("check")
+    check("check page lists findings", find("إنشاء مساحة معزولة") and find("اتصالان واي فاي"), on_screen(700))
+    tab("العنوان")
+    time.sleep(1)
+    shot("address")
+    check("address page shows the phone's own address", find(r"^10\.0\.2\.\d+$"), on_screen())
+    tab("الأجهزة")
+
+
+def new_web(name):
+    if not tap("^أضف جهاز ويب$", 3, 2):
+        tap("^أضف جهازًا$", 3, 2)
+    tap("اسمه، مثل", 5, 0)
+    sh("input text %s" % name)
+    time.sleep(.5)
+    shot("name")
+    tap("^أنشئه$", 5, 2)
+    time.sleep(1.5)
+
+
+def add_site(name):
+    tap("^أضف موقعًا$", 8, 3)
+    tap("عنوان الموقع، مثل", 5, 0)
+    sh("input text 'http://10.0.2.2:8099/%s'" % name)
+    tap("الاسم الذي يظهر لك", 5, 0)
+    sh("input text %s" % name)
+    time.sleep(.5)
     shot("site")
-    n = find("example.com") or find("عنوان الموقع")
-    if n:
-        sh("input tap %d %d" % (n[1], n[2] + (0 if n[0] == "example.com" else 90)))
-        time.sleep(1)
-        sh("input text example.com")
-        key("KEYCODE_BACK")
-        tap("^أضفه")
+    tap("^أضفه$", 5, 2)
     time.sleep(1)
-    tap("example$")
-    time.sleep(10)
-    shot("page")
-    check("a page opens over the SIM", wait("Example Domain|documentation examples", 20), " | ".join(texts())[:300])
+
+
+def web():
+    say("== web devices")
+    start()
+    new_web("Work")
+    shot("one_web")
+    check("a web device gets its plate", find("^Work$") and find("^٣$"), on_screen())
+    tap("^Work$")
+    time.sleep(1.5)
+    shot("needs_address")
+    check("it asks for an address first", find("بيانات الشريحة"), on_screen())
+    tap("^بيانات الشريحة$")
+    ok = wait("^مواقعه$", 30)
+    time.sleep(1)
+    shot("web_open")
+    check("it opens by itself once it has an address", ok, on_screen())
+    network()
+    add_site("alpha")
+    tap("^alpha$", 8, 3)
+    time.sleep(6)
+    shot("web_page")
+    check("a page opens in it", wait("Hello guest", 25), on_screen())
+    h = server.hits("/alpha")
+    say("  seen by the site:", h[-1:] if h else "nothing")
+    check("it calls itself a browser, not a view inside an app", h and "; wv" not in h[-1][4] and "Version/" not in h[-1][4])
+    root()
+    ids = re.findall(r"uid:(\d+)", sh("pm list packages -U " + PKG))
+    say("  connection leaves from", sockets(ids[0]) if ids else "?", "cell is", sh("ip -4 -o addr show | grep -v wlan | grep 10.0.2"))
+    root(False)
     key("KEYCODE_BACK")
     time.sleep(1)
+    shot("web_back")
+    check("back returns to its sites", find("^مواقعه$"), on_screen())
+    key("KEYCODE_BACK")
+    time.sleep(1.5)
+    start()
+    new_web("Shop")
+    ok = wait("^مواقعه$", 20)
+    check("a second web device opens at once", ok, on_screen())
+    add_site("alpha")
+    tap("^alpha$", 8, 3)
+    time.sleep(6)
+    shot("web_second")
+    h = server.hits("/alpha")
+    names = [x[2] for x in h]
+    say("  visitors:", [(x[2], x[3]) for x in h])
+    check("each web device has accounts of its own", len(set(names)) == 2, names)
+    start()
+    time.sleep(1)
+    shot("two_web")
+    tap("^Work$", 8, 3)
+    time.sleep(2)
+    if not find("Hello guest"):
+        tap("^alpha$", 8, 3)
+    time.sleep(5)
+    h = server.hits("/alpha")
+    check("the first one still knows its visitor", names and h[-1][2] == names[0], [(x[2], x[3]) for x in h])
+    # the address goes away: nothing may load
+    start()
+    tab("العنوان")
+    time.sleep(1)
+    shot("address_on")
+    tap("^أوقف الاتصال المستقل$", 8, 2)
+    time.sleep(2)
+    tab("الأجهزة")
+    shot("web_off")
+    t = time.time()
+    sh("am start -n %s/.web.Web1" % PKG)
+    time.sleep(1)
+    start()
+    tap("^Work$", 8, 3)
+    time.sleep(4)
+    shot("web_blocked")
+    check("nothing loads without the address", not server.hits("/alpha", t), on_screen())
+
+
+def wifi():
+    say("== a Wi-Fi link of its own")
+    start()
+    tab("العنوان")
+    tap("^واي فاي بعنوان مستقل$", 8, 3)
+    time.sleep(2)
+    shot("wifi_place")
+    if find("^اسمح$"):
+        tap("^اسمح$")
+        time.sleep(1.5)
+        tap("While using the app", 8, 0)
+        time.sleep(4)
+    ok = wait("AndroidWifi", 15)
+    shot("wifi_list")
+    check("networks are listed", ok, on_screen())
+    tap("AndroidWifi")
+    time.sleep(1)
+    shot("wifi_pass")
+    tap("^اتصل$", 5, 2)
+    time.sleep(5)
+    shot("wifi_system")
+    say("  system:", on_screen())
+    if find("AndroidWifi"):
+        tap("AndroidWifi", 5, 0)
+        time.sleep(1)
+    tap("^Connect$", 5, 0)
+    time.sleep(8)
+    ok = wait("^أوقف الاتصال المستقل$", 30)
+    shot("wifi_on")
+    check("it joins over Wi-Fi by itself", ok, on_screen(700))
+    network()
+    say("  link-local:", sh("ip -6 -o addr show scope link | awk '{print $2,$4}'").replace("\n", " ; "))
+    if tap("^اجعله جهازًا مختلفًا$", 4, 1):
+        time.sleep(1)
+        shot("twin")
+        key("KEYCODE_BACK")
+    tap("^أوقف الاتصال المستقل$", 8, 2)
+    time.sleep(3)
+
+
+def picks():
+    say("== an app of the phone on the second address")
+    say(adb("install", "--user", "0", "-r", probe, timeout=120))
+    start()
+    tab("العنوان")
+    tap("^اختر$", 8, 4)
+    time.sleep(1.5)
+    tap("ابحث عن تطبيق", 5, 0)
+    sh("input text Probe")
+    time.sleep(1)
+    tap("^Probe$", 5, 0)
+    shot("picks")
+    tap("^احفظ", 5, 0)
+    time.sleep(1)
+    for _ in range(3):
+        swipe_down()
+    tap("^بيانات الشريحة$", 8, 3)
+    time.sleep(2)
+    shot("vpn_question")
+    tap("^OK$", 6, 0)
+    time.sleep(3)
+    t = time.time()
+    sh("am start -n %s/.Probe" % PROBE)
+    wait(r"^uid ", 25)
+    shot("probe_phone")
+    seen = on_screen(600)
+    check("the chosen app goes through the tunnel", "tun" in seen and "Hello" in seen and server.hits("/probe", t), seen)
+    check("a large page and names work through it", "big 3000000" in seen and "NAME " in seen, seen)
     start()
     for _ in range(3):
         swipe_down()
-    tap("أوقف العنوان")
-    time.sleep(3)
-    check("stops", wait("لا عنوان خاص", 10))
-    # over a separate Wi-Fi link
-    tap("^أعطه عنوانًا مستقلًا$")
-    tap("واي فاي بعنوان")
+    time.sleep(1)
+    shot("traffic")
+    check("the traffic is counted", find("MB$"), on_screen(500))
+    tap("^افحص العنوانين الآن$", 6, 5)
+    time.sleep(9)
+    shot("outside")
+    say("  outside:", on_screen(900))
+    for _ in range(3):
+        swipe_down()
+    tap("^أوقف الاتصال المستقل$", 8, 2)
     time.sleep(2)
-    shot("wifi_permission")
-    if find("^اسمح$"):
-        tap("^اسمح$")
-        time.sleep(2)
-        shot("system_permission")
-        tap("While using the app|أثناء استخدام", 8, 0)
-        time.sleep(3)
-    shot("networks")
-    say("  networks:", " | ".join(texts())[:500])
-    if tap("AndroidWifi", 10):
-        time.sleep(1)
-        shot("password")
-        tap("^اتصل$")
-        time.sleep(4)
-        shot("system_wifi")
-        say("  system:", " | ".join(texts())[:500])
-        if find("AndroidWifi"):
-            tap("AndroidWifi", 15, 0)
-            time.sleep(2)
-        if find("^Connect$"):
-            tap("^Connect$", 5, 0)
-        time.sleep(10)
-        shot("wifi")
-        ok = wait("^عنوان الجهاز الثاني", 30)
-        shot("wifi_after")
-        check("simple mode connects over separate Wi-Fi", ok, " | ".join(texts())[:300])
-        network()
-        tap("example$")
-        time.sleep(9)
-        shot("wifi_page")
-        key("KEYCODE_BACK")
-        start()
-        for _ in range(3):
-            swipe_down()
-        tap("أوقف العنوان", 8)
 
 
-def full():
-    say("== full second device")
+# ---------------------------------------------------------------- the isolated space
+
+def setup_steps():
+    for _ in range(45):
+        ns = nodes()
+        if find("أنت داخل", ns):
+            return True
+        b = find(r"(?i)^(accept & continue|accept and continue|agree|continue|next|i agree|got it|ok)$", ns)
+        if b:
+            say("  setup:", b[0], "|", " | ".join(x[0] for x in ns if x[0])[:160])
+            sh("input tap %d %d" % (b[1], b[2]))
+        time.sleep(2.5)
+    return False
+
+
+def create():
+    say("== the isolated space, the usual way")
     start()
-    n = [x for x in nodes() if x[0] == "خيارات"]
-    if n:
-        sh("input tap %d %d" % (n[0][1], n[0][2]))
-        time.sleep(1)
-        tap("أنشئ مساحة معزولة")
+    tab("الأجهزة")
+    for _ in range(3):
+        swipe_down()
+    tap("^أنشئ الجهاز الثاني$")
     time.sleep(1)
     shot("create")
-    tap("أنشئ الجهاز الثاني|جرّب إنشاءها")
-    for i in range(40):
-        ns = nodes()
-        b = find(r"(?i)^(accept & continue|accept and continue|agree|continue|next|i agree|got it|ok)$", ns)
-        if find("أنت داخل", ns):
-            break
-        if b:
-            shot("setup")
-            say("  setup:", " | ".join(x[0] for x in ns if x[0])[:300])
-            sh("input tap %d %d" % (b[1], b[2]))
-        time.sleep(3)
-    shot("created")
-    say(sh("pm list users"))
-    say("  screen:", " | ".join(texts())[:600])
-    ids = [u for u in re.findall(r"UserInfo\{(\d+):", sh("pm list users")) if u != "0"]
-    if not check("Android creates the isolated space", ids):
-        return
-    u = ids[0]
-    start(u)
-    time.sleep(2)
-    shot("inside")
-    check("our screen opens inside it", wait("أنت داخل", 20), " | ".join(texts())[:300])
-    tap("^أعطه عنوانًا مستقلًا$")
-    tap("^بيانات الشريحة")
+    tap("^أنشئه الآن$")
     time.sleep(3)
-    shot("vpn_question")
-    tap("^OK$|^موافق$", 8, 0)
-    time.sleep(6)
-    ok = wait("^عنوان الجهاز الثاني", 25)
-    shot("inside_on")
-    check("the isolated space gets its own address", ok, " | ".join(texts())[:300])
+    shot("system_setup")
+    ok = setup_steps()
+    shot("created")
+    check("Android makes the space and our screen opens in it", ok and spaces(), on_screen())
+    inside()
+
+
+def inside(way="usual"):
+    u = (spaces() or [""])[0]
+    if not u:
+        return
+    start(u)
+    allow_notes()
+    wait("^تطبيقاته$", 40)
+    time.sleep(3)
+    shot("inside_" + way)
+    say("  inside:", on_screen(900))
+    check("it starts locked: no address, no internet (%s)" % way, find("الإنترنت مقفل"), on_screen())
+    tab("العنوان")
+    time.sleep(1)
+    tap("^بيانات الشريحة$", 8, 3)
+    time.sleep(3)
+    asked = find("^OK$")
+    shot("inside_vpn_" + way)
+    check("no VPN question is needed (%s)" % way, not asked, on_screen())
+    if asked:
+        tap("^OK$", 3, 0)
+    ok = wait("^أوقف الاتصال المستقل$", 25)
+    shot("inside_on_" + way)
+    check("the space gets an address of its own (%s)" % way, ok, on_screen(500))
     network()
-    adb("root")
+
+
+def copy():
+    say("== copying an app of the phone into the space")
+    u = (spaces() or [""])[0]
+    if PROBE not in sh("pm list packages --user 0"):
+        adb("install", "--user", "0", "-r", probe, timeout=120)
+    start()
+    tab("الأجهزة")
+    time.sleep(1)
+    shot("home_ready")
+    tap("^انسخ إليه تطبيقات من هاتفك$", 8, 2)
+    time.sleep(1.5)
+    tap("ابحث عن تطبيق", 5, 0)
+    sh("input text Probe")
+    time.sleep(1)
+    tap("^Probe$", 5, 0)
+    shot("copy_choose")
+    tap("^انسخ", 5, 0)
+    time.sleep(3)
+    shot("copy_permission")
+    if tap("^افتح صفحة الإذن$", 8, 0):
+        time.sleep(2)
+        shot("copy_settings")
+        tap("(?i)allow from this source", 8, 0)
+        time.sleep(1)
+        key("KEYCODE_BACK")
+        time.sleep(2)
+    for _ in range(8):
+        if find("^Install$"):
+            shot("copy_install")
+            tap("^Install$", 3, 0)
+        if find("صار في الجهاز الثاني"):
+            break
+        time.sleep(2)
+    shot("copy_done")
+    check("the app is copied into the space", PROBE in sh("pm list packages --user %s" % u), on_screen())
+    tap("^تم$", 5, 0)
+    t = time.time()
+    sh("am start --user %s -n %s/.Probe" % (u, PROBE))
+    wait(r"^uid ", 25)
+    shot("probe_inside")
+    seen = on_screen(700)
+    check("an app inside reaches the internet through the second address", "tun" in seen and "Hello" in seen and server.hits("/probe", t), seen)
+    check("a large page and names work inside", "big 3000000" in seen and "NAME " in seen, seen)
+    uid = sh("pm list packages -U --user %s %s" % (u, PKG))
+    say("  ", uid)
+
+
+def lock():
+    say("== the lock")
+    u = (spaces() or [""])[0]
+    start(u)
+    tab("العنوان")
+    tap("^أوقف الاتصال المستقل$", 8, 2)
+    time.sleep(3)
+    shot("inside_off")
+    t = time.time()
+    sh("am force-stop --user %s %s" % (u, PROBE))
+    sh("am start --user %s -n %s/.Probe" % (u, PROBE))
+    wait(r"^uid ", 40)
+    shot("probe_locked")
+    seen = on_screen(500)
+    check("with no address, apps inside have no internet at all", "NO " in seen and not server.hits("/probe", t), seen)
+    # the phone's own copy of the app is not affected
+    sh("am force-stop --user 0 " + PROBE)
+    sh("am start --user 0 -n %s/.Probe" % PROBE)
+    wait(r"^uid ", 30)
+    seen = on_screen(500)
+    check("the phone itself keeps its internet", "Hello" in seen and "tun" not in seen, seen)
+
+
+def freeze():
+    say("== freezing")
+    u = (spaces() or [""])[0]
+    start(u)
+    tab("تطبيقاته")
+    time.sleep(1)
+    n = wait("^Probe$", 5)
+    for _ in range(4):
+        if n:
+            break
+        swipe_up()
+        n = find("^Probe$")
+    if n:
+        sh("input swipe %d %d %d %d 900" % (n[1], n[2] - 60, n[1], n[2] - 60))
+        time.sleep(1)
+    shot("app_menu")
+    tap("^جمّده$", 5, 0)
+    time.sleep(2)
+    shot("frozen")
+    check("a frozen app is put away", "hidden=true" in sh("dumpsys package %s | grep 'User %s:'" % (PROBE, u)), on_screen())
+    tap("^أظهرها$", 5, 5)
+    time.sleep(1)
+    tap("^Probe$", 5, 5)
+    time.sleep(2)
+    check("and comes back", "hidden=false" in sh("dumpsys package %s | grep 'User %s:'" % (PROBE, u)))
+
+
+def wipe():
+    say("== deleting the space")
+    u = (spaces() or [""])[0]
+    start(u)
+    tab("الفحص")
+    time.sleep(1)
+    shot("check_inside")
+    tap("^احذف الجهاز الثاني$", 5, 5)
+    time.sleep(1)
+    shot("wipe")
+    tap("^احذفه نهائيًا$", 5, 0)
+    time.sleep(6)
+    check("the space is gone", not spaces(), sh("pm list users"))
+
+
+def wireless():
+    say("== the isolated space, the wireless way")
+    root(False)
+    start()
+    tab("الأجهزة")
+    time.sleep(2)
+    shot("home_again")
+    tap("^أنشئ الجهاز الثاني$", 8, 2)
+    time.sleep(1)
+    tap("^بالتصحيح اللاسلكي$", 8, 3)
+    time.sleep(1)
+    shot("pair_steps")
+    tap("^ابدأ وافتح الإعدادات$", 8, 3)
+    time.sleep(3)
+    shot("pair_settings")
+    say("  settings:", on_screen())
+    if not tap("^Wireless debugging$", 8, 12):
+        return check("wireless debugging is reachable", False)
+    time.sleep(2)
+    n = find("(?i)use wireless debugging")
+    shot("wireless_page")
+    if n:
+        sh("input tap %d %d" % (n[1], n[2]))
+        time.sleep(2)
+        if find("(?i)allow wireless debugging on this network"):
+            shot("wireless_ask")
+            tap("(?i)^always allow", 3, 0)
+            tap("^Allow$", 3, 0)
+            time.sleep(2)
+    shot("wireless_on")
+    tap("(?i)^pair device with pairing code$", 8, 2)
+    time.sleep(3)
+    shot("wireless_code")
+    ts = texts()
+    code = next((t for t in ts if re.fullmatch(r"\d{6}", t)), None)
+    say("  dialog:", " | ".join(ts)[:300])
+    if not check("Android shows the digits", code):
+        return
+    sh("cmd statusbar expand-notifications")
+    time.sleep(2)
+    shot("notification")
+    say("  shade:", on_screen(600))
+    if tap("^اكتب الرمز$", 8, 0):
+        time.sleep(1.5)
+        sh("input text %s" % code)
+        time.sleep(1)
+        shot("typed")
+        if not tap("(?i)^send$|^إرسال$", 3, 0):
+            key("KEYCODE_ENTER")
     time.sleep(4)
-    uid = int(u) * 100000 + 10999
-    ask = "su %d sh -c \"printf 'GET / HTTP/1.0\\r\\nHost: example.com\\r\\n\\r\\n' | timeout 20 toybox nc -w 15 example.com 80\""
-    r = sh(ask % uid, 40)
-    say("  as an app of the space:", r[:160].replace("\n", " "))
-    check("apps inside reach the internet through it", "200 OK" in r or "HTTP/1" in r, r[:120])
-    say("  as an app of the phone:", sh(ask % 10999, 40)[:120].replace("\n", " "))
-    say(sh("su %d ping -c1 -W2 8.8.8.8" % uid))
+    shot("pairing")
+    done = False
+    for _ in range(30):
+        if spaces() and PKG in sh("dumpsys device_policy | grep -A3 'Profile Owner'"):
+            done = True
+            break
+        time.sleep(3)
+    sh("cmd statusbar collapse")
+    time.sleep(3)
+    shot("paired")
+    say("  users:", sh("pm list users"))
+    say("  screen:", on_screen(600))
+    say("  owner:", sh("dumpsys device_policy | grep -A4 'Profile Owner'")[:300])
+    check("the space is made without the usual way", done)
+    start()
+    time.sleep(2)
+    shot("home_after_pairing")
+    check("the phone's screen sees it", wait("^ادخل إليه$", 15), on_screen())
+    tap("^ادخل إليه$", 5, 2)
+    ok = wait("أنت داخل", 25)
+    time.sleep(4)
+    shot("entered")
+    check("one tap goes in", ok, on_screen(600))
+    inside("wireless")
 
 
-from phone import RESULTS
-import re
+def taken():
+    say("== another space holds the place")
+    u = (spaces() or [""])[0]
+    if u:
+        sh("pm remove-user " + u)
+        time.sleep(4)
+    say(sh("pm create-user --profileOf 0 --managed Other"), sh("pm list users"))
+    start()
+    time.sleep(2)
+    tap("^أنشئ الجهاز الثاني$", 8, 2)
+    time.sleep(1)
+    shot("refused")
+    check("the refusal is explained", find("ملف عمل آخر"), on_screen(700))
+    tap("^بالتصحيح اللاسلكي$", 8, 3)
+    time.sleep(1)
+    if find("^ابدأ وافتح الإعدادات$"):
+        tap("^ابدأ وافتح الإعدادات$", 5, 3)
+        time.sleep(1)
+    start()
+    ok = wait("استخدم المساحة الموجودة", 60)
+    shot("taken")
+    check("it connects again without new digits and offers the space that is there", ok, on_screen(700))
+    tap("^ملف عمل$", 5, 1)
+    ok = wait("أنت داخل|جاهز", 40)
+    time.sleep(4)
+    shot("joined")
+    check("it moves into that space", PKG in sh("pm list packages --user %s %s" % ((spaces() or ["0"])[0], PKG)), on_screen(600))
+
+
+def night():
+    say("== dark")
+    sh("cmd uimode night yes")
+    start()
+    time.sleep(1)
+    shot("dark_home")
+    tab("العنوان")
+    shot("dark_address")
+    tab("الفحص")
+    shot("dark_check")
+    sh("cmd uimode night no")
+
+
+ALL = [first, web, wifi, picks, create, copy, lock, freeze, wipe, wireless, taken, night]
 adb("wait-for-device")
 sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; svc power stayon true; input keyevent 82")
+sh("settings put secure show_ime_with_hard_keyboard 0; settings put system screen_off_timeout 1800000")
 say("android", sh("getprop ro.build.version.release"), sh("getprop ro.product.model"))
-say(adb("install", "-r", apk, timeout=180))
+server.start()
+say(adb("install", "--user", "0", "-r", apk, timeout=180))
+adb("logcat", "-G", "16M")
 adb("logcat", "-c")
-for step in (simple, full):
+for step in ALL:
+    if only and step.__name__ not in only:
+        continue
+    t = time.time()
     try:
         step()
     except Exception:
         say("CRASHED STEP", traceback.format_exc())
         shot("crash")
+        RESULTS.append((step.__name__ + " finished", False))
+    say("   (%d s)" % (time.time() - t))
 lc = adb("logcat", "-d", timeout=120)
-open(OUT + "/logcat.txt", "w", encoding="utf-8").write(lc)
-own = [l for l in lc.split("\n") if re.search(r"AndroidRuntime|jihaz|ManagedProvisioning|WifiNetworkFactory|chromium", l)]
-open(OUT + "/logcat_own.txt", "w", encoding="utf-8").write("\n".join(own[-3000:]))
-say("app log:", sh("run-as %s cat files/log.txt" % PKG)[:3000])
+own = [l for l in lc.split("\n") if re.search(r"AndroidRuntime|jihaz|ManagedProvisioning|WifiNetworkFactory|adbd|DevicePolicy|Vpn", l)]
+open(OUT + "/logcat_own.txt", "w", encoding="utf-8").write("\n".join(own[-6000:]))
+crash = [l for l in lc.split("\n") if re.search(r"FATAL EXCEPTION|ANR in app.jihaz", l)]
+check("no crash and no freeze anywhere", not crash, crash[:5])
+root()
+say("app log, phone:", sh("cat /data/data/%s/files/log.txt" % PKG)[:4000])
+for u in spaces():
+    say("app log, space %s:" % u, sh("cat /data/user/%s/%s/files/log.txt" % (u, PKG))[:4000])
 bad = [n for n, ok in RESULTS if not ok]
 say("RESULT %d/%d" % (len(RESULTS) - len(bad), len(RESULTS)), "failed:", bad)

@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "jihazi-thani"
 include(":app")
+include(":probe")

@@ -16,6 +16,17 @@ android {
         versionName '1'
     }
 
+    flavorDimensions = ['kind']
+    productFlavors {
+        plain {
+            manifestPlaceholders = [label: 'Probe']
+        }
+        vpn {
+            applicationIdSuffix '.vpn'
+            manifestPlaceholders = [label: 'Probe VPN']
+        }
+    }
+
     buildTypes {
         release {
             signingConfig signingConfigs.debug

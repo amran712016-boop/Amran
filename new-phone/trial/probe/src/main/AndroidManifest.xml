@@ -7,7 +7,7 @@
 
     <application
         android:icon="@drawable/icon"
-        android:label="Probe"
+        android:label="${label}"
         android:usesCleartextTraffic="true">
         <activity
             android:name=".Probe"
@@ -19,14 +19,5 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- So that it can also stand in for a VPN app -->
-        <service
-            android:name=".Carrier"
-            android:exported="true"
-            android:permission="android.permission.BIND_VPN_SERVICE">
-            <intent-filter>
-                <action android:name="android.net.VpnService" />
-            </intent-filter>
-        </service>
     </application>
 </manifest>

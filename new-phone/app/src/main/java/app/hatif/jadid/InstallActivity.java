@@ -29,7 +29,7 @@ public final class InstallActivity extends Screen {
     private String pkg;
     private String[] files;
     private Uri file;
-    private boolean permitAsked, started;
+    private boolean system, started;
     private int session = -1;
 
     @Override
@@ -62,7 +62,8 @@ public final class InstallActivity extends Screen {
     }
 
     private void take(Intent i) {
-        started = permitAsked = false;
+        started = false;
+        system = i.getBooleanExtra("system", false);
         pkg = i.getStringExtra("package");
         files = i.getStringArrayExtra("files");
         file = i.getClipData() == null ? null : i.getClipData().getItemAt(0).getUri();
@@ -86,7 +87,7 @@ public final class InstallActivity extends Screen {
     }
 
     private void begin() {
-        if (getIntent().getBooleanExtra("system", false) && Phone.owner(this)) {
+        if (system && Phone.owner(this)) {
             started = true;
             try {
                 Phone.policy(this).setApplicationHidden(Phone.admin(this), pkg, false);
@@ -114,10 +115,8 @@ public final class InstallActivity extends Screen {
     /** Android's own switch, once: this app may offer apps for installing. */
     private void permit() {
         status(R.string.install_permit, false);
-        button(R.string.install_permit_button, () -> {
-            permitAsked = true;
-            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", getPackageName(), null)));
-        });
+        button(R.string.install_permit_button, () -> startActivity(new Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", getPackageName(), null))));
     }
 
     private void copy() {

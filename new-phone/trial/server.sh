@@ -8,7 +8,9 @@ up)
     sudo modprobe wireguard || true
     server=$(wg genkey) phone=$(wg genkey)
     sudo ip link add $d type wireguard
-    sudo wg set $d listen-port 51820 private-key <(echo "$server") peer "$(echo "$phone" | wg pubkey)" allowed-ips 10.66.66.2/32
+    key=$(mktemp) && echo "$server" > "$key"               # (sudo does not pass on <(...))
+    sudo wg set $d listen-port 51820 private-key "$key" peer "$(echo "$phone" | wg pubkey)" allowed-ips 10.66.66.2/32
+    rm "$key"
     sudo ip address add 10.66.66.1/24 dev $d
     sudo ip link set $d up mtu 1420
     sudo sysctl -qw net.ipv4.ip_forward=1

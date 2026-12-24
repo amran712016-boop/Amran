@@ -80,7 +80,7 @@ final class AddressCard {
         TextView ip = screen.findViewById(R.id.ip);
         color(on ? same ? BUSY : GOOD : none ? BAD : BUSY);
         screen.text(R.id.label, screen.getString(R.string.address_here));
-        ip.setTextDirection(a == null ? View.TEXT_DIRECTION_LOCALE : View.TEXT_DIRECTION_LTR);
+        ip.setTextDirection(a == null ? View.TEXT_DIRECTION_RTL : View.TEXT_DIRECTION_LTR);
         ip.setText(a != null ? a.ip() : screen.getString(none ? R.string.address_locked : !on ? R.string.address_connecting
                 : asking ? R.string.address_checking : R.string.address_unknown));
         ip.setContentDescription(null);

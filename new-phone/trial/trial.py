@@ -4,15 +4,16 @@
 What the app promises is not read from its own screens: an ordinary app, Probe, is put into the new phone and asked
 what it can reach from there, and the same is asked of it in the main phone.
 
-    trial.py --app app-debug.apk --probe probe-debug.apk --out <folder> [--server <conf>] [step ...]
+    trial.py --app app-debug.apk --probe probe-plain-debug.apk --vpn probe-vpn-debug.apk --out <folder> [--server <conf>] [step ...]
 """
 import argparse, json, os, re, subprocess, sys, time, traceback
 import xml.etree.ElementTree as ET
 
-US, PROBE = "app.hatif.jadid", "app.hatif.probe"
+US, PROBE, VPN = "app.hatif.jadid", "app.hatif.probe", "app.hatif.probe.vpn"
 a = argparse.ArgumentParser()
 a.add_argument("--app", required=True)
 a.add_argument("--probe", required=True)
+a.add_argument("--vpn", required=True)
 a.add_argument("--out", required=True)
 a.add_argument("--server", help="a WireGuard file; its server must answer http://<its address>:8080 with the caller's address")
 a.add_argument("--server-off", default="", help="command that silences the server")
@@ -261,6 +262,19 @@ def copy():
         time.sleep(1)
         shot("android-permission")
         sh("input keyevent KEYCODE_BACK")
+    android_installs()
+    shot("installed")
+    u = user()
+    check("an app was copied into the new phone", PROBE in sh(f"pm list packages --user {u}"), words())
+    tap("act")
+    check("and opens there", wait(lambda: f"u{u} {PROBE}" in top(), 20), top())
+    home()
+    check("and is on its home screen", wait(lambda: find("Probe"), 15), words())
+    shot("home-with-app")
+
+
+def android_installs():
+    """Android's own questions before an installation, however many this version asks."""
     end = time.time() + 120
     while time.time() < end:
         nodes = ui()
@@ -276,14 +290,41 @@ def copy():
             if find("More details", nodes) is not None:
                 tap("More details")
         time.sleep(0.7)
-    shot("installed")
-    u = user()
-    check("an app was copied into the new phone", PROBE in sh(f"pm list packages --user {u}"), words())
-    tap("act")
-    check("and opens there", wait(lambda: f"u{u} {PROBE}" in top(), 20), top())
+
+
+def put(file, name):
+    """A file among the main phone's downloads."""
+    adb("push", file, f"/sdcard/Download/{name}", check=True)
+    sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file:///sdcard/Download/{name.replace(' ', '%20')}'")
+
+
+def choose_file(name):
+    """In Android's own list of files."""
+    n = wait(lambda: find("~" + name), 12)
+    if n is None:                                             # not among the recent ones: in Downloads then
+        tap("Show roots", timeout=10, quiet=True)
+        tap("Downloads", timeout=10, quiet=True)
+        n = wait(lambda: find("~" + name), 12)
+    shot("android-files")
+    if not check(f"the file {name} can be found", n, words()):
+        return False
+    sh("input tap %d %d" % n.xy)
+    return True
+
+
+def file():
+    put(args.vpn, "Probe VPN.apk")
     home()
-    check("and is on its home screen", wait(lambda: find("Probe"), 15), words())
-    shot("home-with-app")
+    tap("أضف تطبيقًا")
+    tap("file")
+    if not choose_file("Probe VPN"):
+        return
+    android_installs()
+    u = user()
+    check("an app was installed from a file of the main phone", VPN in sh(f"pm list packages --user {u}"), words())
+    check("being a VPN app, it is offered as this phone's address", find("اجعله عنوان هذا الهاتف"), words())
+    shot("installed-vpn")
+    tap("close")
 
 
 def locked():
@@ -359,21 +400,14 @@ def crash():
 def server():
     conf = open(args.server).read()
     who = "http://" + re.search(r"# who (\S+)", conf)[1]
-    adb("push", args.server, "/sdcard/Download/Trial Paris.conf", check=True)
+    put(args.server, "Trial Paris.conf")
     address_screen()
     tap("server_add")
     check("the main phone asks for the server's file", wait(lambda: find("paste"), 20), top() + " " + words())
     shot("server-add")
     tap("file")
-    n = wait(lambda: find("~Trial Paris"), 15)
-    if n is None:                                             # not among the recent ones: in Downloads then
-        tap("Show roots", timeout=10, quiet=True)
-        tap("Downloads", timeout=10, quiet=True)
-        n = wait(lambda: find("~Trial Paris"), 15)
-    shot("android-files")
-    if not check("the file can be found", n, words()):
+    if not choose_file("Trial Paris"):
         return
-    sh("input tap %d %d" % n.xy)
     ok = wait(lambda: find("Trial Paris") and shown(), 60)
     check("the server was added, chosen and connected", ok, words())
     shot("server")
@@ -409,7 +443,7 @@ def carrier():
     n = None
     for _ in range(4):
         nodes = ui()
-        n = next((x for x in nodes if x.name == "name" and "Probe" in x["text"]), None)
+        n = next((x for x in nodes if x.name == "name" and "Probe VPN" in x["text"]), None)
         if n:
             break
         sh("input swipe 300 1100 300 500 300")
@@ -419,13 +453,13 @@ def carrier():
     shot("sources")
     sh("input tap %d %d" % n.xy)
     u = user()
-    check("choosing it opens it", wait(lambda: f"u{u} {PROBE}" in top(), 20), top())
+    check("choosing it opens it", wait(lambda: f"u{u} {VPN}" in top(), 20), top())
     p = sh("dumpsys device_policy")
-    check("Android now locks the internet to that app", "mAlwaysOnVpnPackage=" + PROBE in p and "mAlwaysOnVpnLockdown=true" in p, re.findall(r"mAlwaysOnVpn\w+=\S+", p))
+    check("Android now locks the internet to that app", "mAlwaysOnVpnPackage=" + VPN in p and "mAlwaysOnVpnLockdown=true" in p, re.findall(r"mAlwaysOnVpn\w+=\S+", p))
     r = probe(u, "net")
     check("which leads nowhere here, so nothing is online", cannot(r, "https", "tcp", "udp", *around(r)), r)
-    adb("shell", f"pm uninstall --user {u} {PROBE}")
-    check("it cannot be removed while the address depends on it", PROBE in sh(f"pm list packages --user {u}"))
+    sh(f"pm uninstall --user {u} {VPN}")
+    check("it cannot be removed while the address depends on it", VPN in sh(f"pm list packages --user {u}"))
     address_screen()
     shot("app-source")
     tap("sim")
@@ -434,6 +468,8 @@ def carrier():
     address_screen()
     ip = wait(shown, 40)
     check("and the screen shows its address", ip, words())
+    sh(f"pm uninstall --user {u} {VPN}")
+    check("and the VPN app can be removed again", VPN not in sh(f"pm list packages --user {u}"))
 
 
 def isolation():
@@ -535,7 +571,7 @@ def delete():
     check("the main phone's apps are still there", PROBE in sh("pm list packages --user 0"))
 
 
-everything = [prepare, create, copy, locked, sim, sim_lost, crash, server, server_lost, carrier, isolation, sharing, power, reboot, update, delete]
+everything = [prepare, create, copy, locked, file, sim, sim_lost, crash, server, server_lost, carrier, isolation, sharing, power, reboot, update, delete]
 for step in everything:
     if args.steps and step.__name__ not in args.steps or not args.server and step in (server, server_lost):
         continue

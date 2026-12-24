@@ -37,7 +37,7 @@ jobs:
           name: apks
           path: |
             new-phone/app/build/outputs/apk/debug/app-debug.apk
-            new-phone/trial/probe/build/outputs/apk/debug/probe-debug.apk
+            new-phone/trial/probe/build/outputs/apk/*/debug/probe-*-debug.apk
 
   try:
     needs: build
@@ -77,12 +77,13 @@ jobs:
       - name: Try it out
         run: |
           sleep 15
-          timeout 2100 python3 -u trial/trial.py --app apks/app/build/outputs/apk/debug/app-debug.apk --probe apks/trial/probe/build/outputs/apk/debug/probe-debug.apk \
+          timeout 2100 python3 -u trial/trial.py --app apks/app/build/outputs/apk/debug/app-debug.apk \
+              --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
               --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on'
       - name: Screens
         if: always()
         run: |
-          adb logcat -d > /tmp/shots/log.txt || true
+          mkdir -p /tmp/shots; adb logcat -d > /tmp/shots/log.txt || true
           for f in /tmp/shots/*.png; do
               convert "$f" -resize 540x -quality 72 "${f%.png}.jpg" 2> /dev/null && base64 -w 3000 "${f%.png}.jpg" | sed "s|^|SHOT $(basename "$f" .png) |"
           done

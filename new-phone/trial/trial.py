@@ -1169,6 +1169,37 @@ def pause():
         check("when it goes off and on alone it is online again by itself", wait(lambda: can(probe(u, "net"), "https"), 60, 2), state(u))
 
 
+def quiet():
+    """Android's own switch for it, in the list of all apps: the icon then leads to Android's question whether to go on."""
+    u = user()
+
+    def paused():
+        m = re.search(rf"UserInfo\{{{u}:.*:([0-9a-f]+)\}}", sh("pm list users"))
+        return m and int(m[1], 16) & 0x80
+    sh("input keyevent KEYCODE_HOME")
+    time.sleep(2)
+    w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
+    sh(f"input swipe {w // 2} {h * 4 // 5} {w // 2} {h // 5} 200")
+    time.sleep(2)
+    tap("Work", "WORK", timeout=8, quiet=True)
+    for _ in range(5):
+        time.sleep(2)
+        say("  the list of all apps:", words()[:300])
+        shot("quiet")
+        if not tap("Got it", "GOT IT", "Next", "NEXT", "~Pause", "work_mode_toggle", "Work profile", "~Turn off", timeout=5, quiet=True) or wait(paused, 8):
+            break
+    if not paused():
+        return say("  no switch for it here")
+    icon()
+    check("paused by Android's own switch: the icon leads to Android's question", wait(lambda: find("~Turn on") or find("~TURN ON") or find("~Unpause"), 20), top() + " " + words())
+    shot("quiet-question")
+    tap("Turn on", "TURN ON", "Unpause", "OK")
+    if not wait(lambda: find("dock"), 40):
+        icon()
+    check("and with a yes it goes on", wait(lambda: find("dock"), 40) and not paused(), top() + " " + words())
+    check("online by itself", wait(lambda: can(probe(u, "net"), "https"), 90, 2), state(u))
+
+
 def own_pin():
     """The new phone has a PIN of its own, and Android has just started it: the icon then leads to Android's question for that PIN."""
     u = user()
@@ -1442,7 +1473,7 @@ def real_vpn():
     shot("real-home")
 
 
-everything = [prepare, by_hand, given_up, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, update, taken_away, delete, elsewhere]
+everything = [prepare, by_hand, given_up, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, quiet, update, taken_away, delete, elsewhere]
 only_if_asked = [by_hand_in_arabic, real_vpn, births, overload, updates, carrier_updates, restarts, starts, carrier_starts]
 for step in everything + only_if_asked:
     if step.__name__ not in (args.steps or [s.__name__ for s in everything]) or not args.server and step in (server, server_lost, switching):

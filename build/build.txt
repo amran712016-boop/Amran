@@ -1,0 +1,173 @@
+Starting a Gradle Daemon (subsequent builds will be faster)
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preTrialBuild UP-TO-DATE
+> Task :app:generateTrialBuildConfig FROM-CACHE
+> Task :app:generateTrialResValues FROM-CACHE
+> Task :app:checkTrialAarMetadata
+> Task :app:mapTrialSourceSetPaths
+> Task :app:generateTrialResources FROM-CACHE
+> Task :app:mergeTrialResources FROM-CACHE
+> Task :app:packageTrialResources FROM-CACHE
+> Task :app:parseTrialLocalResources FROM-CACHE
+> Task :app:createTrialCompatibleScreenManifests
+> Task :app:extractDeepLinksTrial FROM-CACHE
+> Task :app:processTrialMainManifest FROM-CACHE
+> Task :app:processTrialManifest FROM-CACHE
+> Task :app:processTrialManifestForPackage FROM-CACHE
+> Task :app:processTrialResources FROM-CACHE
+> Task :app:compileTrialKotlin FROM-CACHE
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1798084059512.json
+
+BUILD SUCCESSFUL in 8s
+15 actionable tasks: 3 executed, 12 from cache
+> Task :app:preBuild UP-TO-DATE
+> Task :probe:preBuild UP-TO-DATE
+> Task :probe:preDebugBuild UP-TO-DATE
+> Task :app:preTrialBuild UP-TO-DATE
+> Task :probe:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :probe:javaPreCompileDebug FROM-CACHE
+> Task :probe:checkDebugAarMetadata
+> Task :probe:generateDebugResValues FROM-CACHE
+> Task :probe:mapDebugSourceSetPaths
+> Task :probe:generateDebugResources FROM-CACHE
+> Task :probe:mergeDebugResources FROM-CACHE
+> Task :probe:packageDebugResources FROM-CACHE
+> Task :probe:parseDebugLocalResources FROM-CACHE
+> Task :app:mergeTrialJniLibFolders
+> Task :probe:createDebugCompatibleScreenManifests
+> Task :probe:extractDeepLinksDebug FROM-CACHE
+> Task :probe:processDebugMainManifest FROM-CACHE
+> Task :probe:processDebugManifest FROM-CACHE
+> Task :probe:processDebugManifestForPackage FROM-CACHE
+> Task :probe:processDebugResources FROM-CACHE
+> Task :app:mergeTrialNativeLibs
+> Task :app:buildKotlinToolingMetadata
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+
+> Task :app:stripTrialDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libandroidx.graphics.path.so, libconscrypt_jni.so, libspake2.so.
+
+> Task :app:generateTrialBuildConfig UP-TO-DATE
+> Task :app:extractTrialNativeSymbolTables FROM-CACHE
+> Task :app:mergeTrialNativeDebugMetadata NO-SOURCE
+> Task :app:checkTrialAarMetadata UP-TO-DATE
+> Task :app:generateTrialResValues UP-TO-DATE
+> Task :app:mapTrialSourceSetPaths UP-TO-DATE
+> Task :app:generateTrialResources UP-TO-DATE
+> Task :app:mergeTrialResources UP-TO-DATE
+> Task :app:packageTrialResources UP-TO-DATE
+> Task :app:parseTrialLocalResources UP-TO-DATE
+> Task :app:createTrialCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksTrial UP-TO-DATE
+> Task :app:checkTrialDuplicateClasses
+> Task :app:processTrialMainManifest UP-TO-DATE
+> Task :app:processTrialManifest UP-TO-DATE
+> Task :app:processTrialManifestForPackage UP-TO-DATE
+> Task :app:processTrialResources UP-TO-DATE
+> Task :app:compileTrialKotlin UP-TO-DATE
+> Task :app:javaPreCompileTrial FROM-CACHE
+> Task :probe:compileDebugJavaWithJavac FROM-CACHE
+> Task :probe:mergeDebugShaders
+> Task :probe:compileDebugShaders NO-SOURCE
+> Task :probe:generateDebugAssets UP-TO-DATE
+> Task :probe:mergeDebugAssets
+> Task :probe:compressDebugAssets FROM-CACHE
+> Task :probe:processDebugJavaRes NO-SOURCE
+> Task :probe:checkDebugDuplicateClasses
+> Task :probe:desugarDebugFileDependencies FROM-CACHE
+> Task :probe:mergeExtDexDebug FROM-CACHE
+> Task :probe:mergeLibDexDebug FROM-CACHE
+> Task :probe:dexBuilderDebug FROM-CACHE
+> Task :probe:mergeProjectDexDebug FROM-CACHE
+> Task :probe:mergeDebugJniLibFolders
+> Task :probe:mergeDebugNativeLibs NO-SOURCE
+> Task :probe:stripDebugDebugSymbols NO-SOURCE
+> Task :probe:mergeDebugJavaResource
+> Task :app:compileTrialJavaWithJavac FROM-CACHE
+> Task :app:mergeTrialArtProfile
+> Task :app:extractProguardFiles
+> Task :app:expandTrialArtProfileWildcards FROM-CACHE
+> Task :app:mergeTrialGeneratedProguardFiles
+> Task :app:processTrialJavaRes
+> Task :app:mergeTrialStartupProfile
+> Task :app:mergeTrialShaders
+> Task :app:compileTrialShaders NO-SOURCE
+> Task :app:generateTrialAssets UP-TO-DATE
+> Task :app:mergeTrialAssets
+> Task :app:compressTrialAssets FROM-CACHE
+> Task :app:extractTrialVersionControlInfo
+> Task :app:optimizeTrialResources FROM-CACHE
+> Task :app:collectTrialDependencies
+> Task :app:sdkTrialDependencyData
+> Task :probe:validateSigningDebug
+> Task :app:validateSigningTrial
+> Task :probe:writeDebugAppMetadata
+> Task :app:writeTrialAppMetadata
+> Task :app:writeTrialSigningConfigVersions
+> Task :probe:writeDebugSigningConfigVersions
+> Task :app:preReleaseBuild UP-TO-DATE
+> Task :app:mergeReleaseJniLibFolders
+> Task :app:checkReleaseDuplicateClasses
+> Task :app:generateReleaseBuildConfig FROM-CACHE
+> Task :app:checkReleaseAarMetadata
+> Task :app:generateReleaseResValues FROM-CACHE
+> Task :app:mapReleaseSourceSetPaths
+> Task :app:mergeReleaseNativeLibs
+> Task :app:generateReleaseResources FROM-CACHE
+> Task :app:mergeTrialJavaResource
+
+> Task :app:stripReleaseDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libandroidx.graphics.path.so, libconscrypt_jni.so, libspake2.so.
+
+> Task :probe:packageDebug
+> Task :probe:createDebugApkListingFileRedirect
+> Task :probe:assembleDebug
+> Task :app:minifyTrialWithR8 FROM-CACHE
+> Task :app:compileTrialArtProfile FROM-CACHE
+> Task :app:extractReleaseNativeSymbolTables FROM-CACHE
+> Task :app:mergeReleaseNativeDebugMetadata NO-SOURCE
+> Task :app:mergeReleaseResources FROM-CACHE
+> Task :app:packageReleaseResources FROM-CACHE
+> Task :app:parseReleaseLocalResources FROM-CACHE
+> Task :app:createReleaseCompatibleScreenManifests
+> Task :app:packageTrial
+> Task :app:createTrialApkListingFileRedirect
+> Task :app:assembleTrial
+> Task :app:extractDeepLinksRelease FROM-CACHE
+> Task :app:processReleaseMainManifest FROM-CACHE
+> Task :app:processReleaseManifest FROM-CACHE
+> Task :app:processReleaseManifestForPackage FROM-CACHE
+> Task :app:processReleaseResources FROM-CACHE
+> Task :app:compileReleaseKotlin FROM-CACHE
+> Task :app:javaPreCompileRelease FROM-CACHE
+> Task :app:compileReleaseJavaWithJavac FROM-CACHE
+> Task :app:mergeReleaseGeneratedProguardFiles
+> Task :app:mergeReleaseArtProfile
+> Task :app:expandReleaseArtProfileWildcards FROM-CACHE
+> Task :app:processReleaseJavaRes
+> Task :app:mergeReleaseStartupProfile
+> Task :app:mergeReleaseShaders
+> Task :app:compileReleaseShaders NO-SOURCE
+> Task :app:generateReleaseAssets UP-TO-DATE
+> Task :app:mergeReleaseAssets
+> Task :app:compressReleaseAssets FROM-CACHE
+> Task :app:extractReleaseVersionControlInfo
+> Task :app:convertLinkedResourcesToProtoRelease FROM-CACHE
+> Task :app:collectReleaseDependencies
+> Task :app:sdkReleaseDependencyData
+> Task :app:writeReleaseAppMetadata
+> Task :app:writeReleaseSigningConfigVersions
+> Task :app:mergeReleaseJavaResource
+> Task :app:minifyReleaseWithR8 FROM-CACHE
+> Task :app:compileReleaseArtProfile FROM-CACHE
+> Task :app:shrinkReleaseRes FROM-CACHE
+> Task :app:convertShrunkResourcesToBinaryRelease FROM-CACHE
+> Task :app:optimizeReleaseResources FROM-CACHE
+> Task :app:packageRelease
+> Task :app:createReleaseApkListingFileRedirect
+> Task :app:assembleRelease
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_3-1798084065701.json
+
+BUILD SUCCESSFUL in 5s
+119 actionable tasks: 55 executed, 49 from cache, 15 up-to-date

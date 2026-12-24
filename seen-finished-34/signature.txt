@@ -1,0 +1,10 @@
+dist/jihazi-thani-2.0.apk
+V2 Signer: certificate DN: CN=Jihazi Althani
+V2 Signer: certificate SHA-256 digest: 7213ff87654f414711bea307ea9d7a16d17294598044fb55b7776054785de9d5
+V2 Signer: certificate SHA-1 digest: b05ac22fcf349e24b692faeed5627044ca67a0c1
+V2 Signer: certificate MD5 digest: 25e0684b56e3c2ce953bb7aad37cbd1b
+aligned
+package: name='app.jihaz.thani' versionCode='20' versionName='2.0' platformBuildVersionName='15' platformBuildVersionCode='35' compileSdkVersion='35' compileSdkVersionCodename='15'
+targetSdkVersion:'32'
+application-label:'جهازي الثاني'
+native-code: 'arm64-v8a' 'armeabi-v7a'

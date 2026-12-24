@@ -1,0 +1,101 @@
+  a system dialog was in the way: Pixel Launcher isn't responding | Close app | Wait | 3:50 | Android System notification: | Phone signal full. | 3G | Bat
+android 15 sdk_gphone64_x86_64
+mobile data ready: True
+Performing Streamed Install
+Success
+== the isolated space, the wireless way
+  tap: الأجهزة
+  [shot] 01_home_again.png
+  tap: أنشئ الجهاز الثاني
+  tap: برمز الإقران
+  [shot] 02_pair_steps.png
+  tap: افتح معلومات الهاتف
+  [shot] 03_about_phone.png
+  tap: Build number
+  [shot] 04_notes.png
+  tap: Allow
+  [shot] 05_pair_ready.png
+PASS our page notices that the developer options are on رجوع | برمز الإقران | ميزة في أندرويد تسمح للتطبيق بتنفيذ أمر الإنشاء من هاتفك نفسه. تفعلها مرة واحدة فقط. | تم | فعّل خيارات المطوّر | ٢ | ابدأ الانتظار هنا | يظهر إشعار ستكتب فيه الرمز. | ابدأ وافتح الإعدادات | ٣ | شغّل «تصحيح الأخطاء اللاسلكي» | في خيارات المطوّر، واسمه بالإنجليزية Wireless debugging. يحتاج أن يكون هاتفك على واي فاي. | ٤ | افتحه واضغط «إقران الجهاز باستخدام رمز الإقران» | Pair device with pairing code. تظهر نافذة فيها 6 أرقام، فاتركها مفتوحة. | ٥ | انزل شريط الإشعارات واكتب الأرقام | ثم نكمل وحدنا وترى «جهازك الثاني جاهز». | 3:51 | Android System notification: | Phone three
+  tap: ابدأ وافتح الإعدادات
+  [shot] 06_pair_settings.png
+  settings: Developer options | Navigate up | Search settings | Use developer options | Picture color mode | Use sRGB | WebView implementation | Android System WebView | Automatic system updates | Apply updates when device restarts | DSU Loader | Load a Dynamic System Update Image | System UI demo mode | Quick settings developer tiles | Grammatical gender | Not specified | Debugging | USB debugging | Debug mo
+  tap: Wireless debugging
+  [shot] 07_wireless_page.png
+  [shot] 08_wireless_ask.png
+  tap: Always allow on this network
+  tap: Allow
+  [shot] 09_wireless_on.png
+  tap: Pair device with pairing code
+  [shot] 10_wireless_code.png
+  dialog: Pair with device | Wi‑Fi pairing code | 763218 | IP address & Port | 10.0.2.15:37165 | Cancel | Internet, AndroidWifi | Internet | Bluetooth, On | Bluetooth | Flashlight, Off | Flashlight | Do Not Disturb, Off | Do Not Disturb | اكتب الأرقام الستة هنا | Alerted | اضغط «اكتب الرمز» وأدخل الأرقام الظا
+PASS Android shows the digits 
+  [shot] 11_notification.png
+  shade: Internet, T-Mobile, 3G | Internet | Bluetooth, On | Bluetooth | Flashlight, Off | Flashlight | Do Not Disturb, Off | Do Not Disturb | اكتب الأرقام الستة هنا | Alerted | اضغط «اكتب الرمز» وأدخل الأرقام الظاهرة في النافذة. | Expand | اكتب الرمز | Silent | Android System | Expand | 2 | AT Translated Set 2 keyboard configured | Keyboard layout set to English (US). Tap to change. | Serial console enabled | Performance is impacted. To disable, check bootloader. | Manage | 3:51 | Thu, Dec 24 | Phone signal full. | 3G | Battery charging, 100 percent. | 100%
+  tap: اكتب الرمز
+  [shot] 12_typed.png
+  tap: Send
+  [shot] 13_pairing.png
+  [shot] 14_paired.png
+  users: Users:
+	UserInfo{0:Owner:4c13} running
+	UserInfo{10:جهازي الثاني:1020} running
+  screen: أنت داخل الجهاز الثاني | ٢ | الجهاز الثاني | بلا عنوان الآن | الإنترنت مقفل هنا حتى تعطيه عنوانًا مستقلًا، كي لا يستخدم عنوان هاتفك. | أعطه عنوانًا | تطبيقاته | أضف تطبيقات | Camera | Chrome | Contacts | Files | اضغط مطوّلًا على أي تطبيق لتجميده أو حذفه. | مجمّدة (12) | أظهرها | لا تعمل ولا تظهر في الهاتف. اضغط على التطبيق ليعود. | تطبيقاته | العنوان | الفحص | Internet, T-Mobile, 3G | Internet | Bluetooth, On | Bluetooth | Flashlight, Off | Flashlight | Do Not Disturb, Off | Do Not Disturb | جهازك الثاني جاهز | Alerted | افتح «جهازي الثاني» وادخل إليه. | Expand | جهازي الثاني | Work profile | 
+  owner: Profile Owner (User 10): 
+    admin=ComponentInfo{app.jihaz.thani/app.jihaz.thani.AdminReceiver}
+    package=app.jihaz.thani
+    isOrganizationOwnedDevice=false
+PASS the space is made without the usual way 
+  [shot] 15_home_after_pairing.png
+PASS the phone's screen sees it رجوع | برمز الإقران | ٢ | الجهاز الثاني | جاهز | أُنشئ جهازك الثاني، وأطفأنا «تصحيح الأخطاء اللاسلكي» بعد الانتهاء. | لتظهر تطبيقاته في قائمة تطبيقات هاتفك أيضًا، أعد تشغيل الهاتف مرة واحدة. | ادخل إليه | 3:51 | جهازي الثاني notification: جهازك الثاني جاهز | Android System notification: Disconnected from always-on VPN | Android System notification: | Phone signal full. | 3G | Battery charging, 100
+  tap: ادخل إليه
+  tap: Allow
+  [shot] 16_entered.png
+PASS one tap goes in أنت داخل الجهاز الثاني | ٢ | الجهاز الثاني | بلا عنوان الآن | الإنترنت مقفل هنا حتى تعطيه عنوانًا مستقلًا، كي لا يستخدم عنوان هاتفك. | أعطه عنوانًا | تطبيقاته | أضف تطبيقات | Camera | Chrome | Contacts | Files | اضغط مطوّلًا على أي تطبيق لتجميده أو حذفه. | مجمّدة (12) | أظهرها | لا تعمل ولا تظهر في الهاتف. اضغط على التطبيق ليعود. | تطبيقاته | العنوان | الفحص | 3:52 | Android System notification: Disconnected from always-on VPN | Android System notification: | Work profile | Phone signal full. | 3G | Battery charging, 100 percent.
+  [shot] 17_inside_wireless.png
+  inside: أنت داخل الجهاز الثاني | ٢ | الجهاز الثاني | بلا عنوان الآن | الإنترنت مقفل هنا حتى تعطيه عنوانًا مستقلًا، كي لا يستخدم عنوان هاتفك. | أعطه عنوانًا | تطبيقاته | أضف تطبيقات | Camera | Chrome | Contacts | Files | اضغط مطوّلًا على أي تطبيق لتجميده أو حذفه. | مجمّدة (12) | أظهرها | لا تعمل ولا تظهر في الهاتف. اضغط على التطبيق ليعود. | تطبيقاته | العنوان | الفحص | 3:52 | Android System notification: Disconnected from always-on VPN | Android System notification: | Work profile | Phone signal full. | 3G | Battery charging, 100 percent.
+PASS it starts locked: no address, no internet (wireless) أنت داخل الجهاز الثاني | ٢ | الجهاز الثاني | بلا عنوان الآن | الإنترنت مقفل هنا حتى تعطيه عنوانًا مستقلًا، كي لا يستخدم عنوان هاتفك. | أعطه عنوانًا | تطبيقاته | أضف تطبيقات | Camera | Chrome | Contacts | Files | اضغط مطوّلًا على أي تطبيق لتجميده أو حذفه. | مجمّدة (12) | أظهرها | لا تعمل ولا تظهر في الهاتف. اضغط على التطبيق ليعود. | تطبيقاته | العنوان | الفحص | 3:52 | Android System notification: D
+  tap: العنوان
+  tap: بيانات الشريحة
+  [shot] 18_inside_vpn_wireless.png
+PASS no VPN question is needed (wireless) العنوان على الشبكة | هاتفك | بيانات الشريحة | 10.0.2.15 | الجهاز الثاني | بيانات الشريحة | 10.0.2.15 | هاتفك على الشريحة أيضًا، فالعنوان واحد. شغّل الواي فاي في هاتفك ليختلف العنوانان. | مرّ منه: نزّل | 7.1 MB | رفع | 5.7 KB | أوقف الاتصال المستقل | غيّر طريقة الاتصال | واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | بيانا
+  [shot] 19_inside_on_wireless.png
+PASS the space gets an address of its own (wireless) العنوان على الشبكة | هاتفك | بيانات الشريحة | 10.0.2.15 | الجهاز الثاني | بيانات الشريحة | 10.0.2.15 | هاتفك على الشريحة أيضًا، فالعنوان واحد. شغّل الواي فاي في هاتفك ليختلف العنوانان. | مرّ منه: نزّل | 7.1 MB | رفع | 5.7 KB | أوقف الاتصال المستقل | غيّر طريقة الاتصال | واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | بيانات الشريحة | الجهاز الثاني على الشريحة، وهاتفك على الواي فاي. يختلف العنوان على الإنترنت أيضًا، ويُحس
+  net: eth0 10.0.2.15/24 ; wlan0 10.0.2.16/24 ; tun0 10.77.0.2/30
+   (104 s)
+== another space holds the place
+Success: created user id 11 Users:
+	UserInfo{0:Owner:4c13} running
+	UserInfo{11:Other:1020}
+  the door was closed behind us: 0
+PASS wireless debugging was switched off afterwards 
+  tap: الأجهزة
+  tap: أنشئ الجهاز الثاني
+  [shot] 20_refused.png
+PASS the refusal is explained رجوع | إنشاء الجهاز الثاني | ٢ | الجهاز الثاني | يحتاج طريقة أخرى | هاتفك لا يقبل الطريقة العادية. على الهاتف ملف عمل آخر، ولا يتسع إلا لواحد. | طرق تعمل على هاتفك | ابدأ بالأولى. | برمز الإقران | من هاتفك نفسه وبلا كمبيوتر: تشغّل ميزة في الإعدادات، وتكتب رمزًا من 6 أرقام، وننشئ المساحة. | جرّب الطريقة العادية على أي حال | قد يعرض أندرويد سبب الرفض. | لا تريد إنشاء مساحة؟ | أضف «جهاز ويب» من صفحة الأجهزة. يعطيك حسابات منفصلة وعنوانًا مستقلًا فورًا، على أي هاتف. | 3:52 | Android System notification: | Phone signal full. | 3G | Battery charging, 100 percent.
+  tap: برمز الإقران
+  tap: ابدأ وافتح الإعدادات
+  [shot] 21_taken.png
+PASS it connects again without new digits and offers the space that is there رجوع | برمز الإقران | على هاتفك مساحة أخرى تشغل المكان الوحيد المتاح، فلم تُنشأ مساحة جديدة. | استخدم المساحة الموجودة | نضع «جهازي الثاني» داخلها، فتأخذ كل تطبيقاتها العنوان المستقل. لا يُحذف منها شيء. | ملف عمل | اسمها في النظام: Other (11) | رجوع | Internet, T-Mobile, 3G | Internet | Bluetooth, On | Bluetooth | Flashlight, Off | Flashlight | Do Not Disturb, Off | Do Not Disturb | المكان مشغول بمساحة أخرى | Alerted | افتح «جهازي الثاني» لترى المساحة الموجودة وما يمكنك فعله. | Expand | Wireless debugging connected | Alerted | Tap to turn off wireless debugging | Expand | جهازي الثاني | Phone signal full. | 3G | Battery charging, 100 percent.
+  tap: ملف عمل
+  [shot] 22_joined.png
+PASS it moves into that space أنت داخل الجهاز الثاني | ٢ | الجهاز الثاني | بلا عنوان الآن | يستخدم الآن عنوان هاتفك نفسه حتى تعطيه عنوانًا مستقلًا. | أعطه عنوانًا | تطبيقاته | أضف تطبيقات | Calendar | Camera | Chrome | Clock | Contacts | Drive | Files | Gmail | Maps | Messages | Phone | Photos | Safety | Voice Search | YouTube | YT Music | تطبيقاته | العنوان | الفحص | 3:52 | جهازي الثاني notification: جهازك الثاني جاهز | Android System notification: | Phone three bars. | 3G | Battery charging, 100 percent.
+Performing Streamed Install
+Success
+  tap: Allow
+  tap: العنوان
+  tap: بيانات الشريحة
+  [shot] 23_guest_vpn.png
+  tap: OK
+  [shot] 24_guest_on.png
+PASS a guest gets the space an address too العنوان على الشبكة | هاتفك | بيانات الشريحة | 10.0.2.15 | الجهاز الثاني | بيانات الشريحة | 10.0.2.15 | هاتفك على الشريحة أيضًا، فالعنوان واحد. شغّل الواي فاي في هاتفك ليختلف العنوانان. | أوقف الاتصال المستقل | غيّر طريقة الاتصال | واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | بيانات الشريحة | الجهاز الثاني على الشريحة، وهاتفك على الواي فاي. يختلف العنوان على الإنترنت أيضًا، ويُحسب من باقتك. | الآن | اتصال هاتفك نفسه | 
+PASS and the apps there use it Probe | uid 1110210
+net tun0 [10.77.0.2/30]
+<!doctype html><meta name=viewport content='width=device-width'><title>Test site</title><body style='font:22px sans-serif;padding:30px'><h1>Hello guest1</h1><p>Visit number 1</p><p>Path /probe?uid=1110210</p>
+big 3000000
+NAME 104.20.23.154 | 3:53 | جهازي الثاني notification: جهازك الثاني جاهز | جهازي الثاني notification: الجهاز الثاني | Android System notification: | Work profile | VPN on. | Phone three bars. | 3G | Battery charging, 100 percent.
+   (60 s)
+PASS no crash and no freeze anywhere []
+app log, phone: [no room for a space: Error: android.os.ServiceSpecificException: Cannot add more profiles of type android.os.usertype.profile.MANAGED for user 0 (code 6)
+Error: couldn't create User. [(11, Other)]] Google sdk_gphone64_x86_64 / Android 15 (35)
+app log, space 11: cat: /data/user/11/app.jihaz.thani/files/log.txt: No such file or directory
+RESULT 15/15 failed: []

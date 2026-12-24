@@ -1,0 +1,98 @@
+android 14 sdk_gphone64_x86_64
+mobile data ready: True
+Performing Streamed Install
+Success
+== the isolated space, the usual way
+  [shot] 01_notes.png
+  tap: Allow
+  tap: الأجهزة
+  tap: أنشئ الجهاز الثاني
+  [shot] 02_create.png
+  tap: أنشئه الآن
+  [shot] 03_system_setup.png
+  setup: Accept & continue | 3:50 | Android System notification: | Wifi signal full. | Phone signal full. | Battery charging, 100 percent. | Let's set up your work profile | View terms | Ac
+  setup: Next | 3:50 | Android System notification: | Wifi signal full. | Phone three bars. | Battery charging, 100 percent. | Data in your work profile is visible to your IT a
+  [shot] 04_created.png
+PASS Android makes the space and our screen opens in it 3:51 | Android System notification: Disconnected from always-on VPN | Android System notification: | Work profile | Wifi signal full. | Phone three bars. | Battery charging, 100 percent. | أنت داخل الجهاز الثاني | ٢ | الجهاز الثاني | بلا عنوان الآن | الإنترنت مقفل هنا حتى تعطيه عنوانًا مستقلًا، كي لا يستخدم عنوان هاتفك. | أعطه عنوانًا | تطبيقاته | أضف تطبيقات | Camera | Chrome | Contacts | Files |
+  tap: Allow
+  [shot] 05_inside_usual.png
+  inside: 3:51 | Android System notification: Disconnected from always-on VPN | Android System notification: | Work profile | Wifi signal full. | Phone three bars. | Battery charging, 100 percent. | أنت داخل الجهاز الثاني | ٢ | الجهاز الثاني | بلا عنوان الآن | الإنترنت مقفل هنا حتى تعطيه عنوانًا مستقلًا، كي لا يستخدم عنوان هاتفك. | أعطه عنوانًا | تطبيقاته | أضف تطبيقات | Camera | Chrome | Contacts | Files | Voice Search | اضغط مطوّلًا على أي تطبيق لتجميده أو حذفه. | تطبيقاته | العنوان | الفحص
+PASS it starts locked: no address, no internet (usual) 3:51 | Android System notification: Disconnected from always-on VPN | Android System notification: | Work profile | Wifi signal full. | Phone three bars. | Battery charging, 100 percent. | أنت داخل الجهاز الثاني | ٢ | الجهاز الثاني | بلا عنوان الآن | الإنترنت مقفل هنا حتى تعطيه عنوانًا مستقلًا، كي لا يستخدم عنوان هاتفك. | أعطه عنوانًا | تطبيقاته | أضف تطبيقات | Camera | Chrome | Contacts | Files |
+  tap: العنوان
+  tap: بيانات الشريحة
+  [shot] 06_inside_vpn_usual.png
+PASS no VPN question is needed (usual) 3:51 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | Work profile | VPN on. | Wifi signal full. | Phone signal full. | Battery charging, 100 percent. | العنوان على الشبكة | هاتفك | واي فاي | 10.0.2.16 | الجهاز الثاني | بيانات الشريحة | 10.0.2.15 | عنوانان مختلفان: الجهاز الثاني على الشريحة، وهاتفك على شبكته. | مرّ منه: نزّل | 6.4 MB | رفع | 21.7 KB | أوقف الاتصال المستق
+  [shot] 07_inside_on_usual.png
+PASS the space gets an address of its own (usual) 3:51 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | Work profile | VPN on. | Wifi signal full. | Phone signal full. | Battery charging, 100 percent. | العنوان على الشبكة | هاتفك | واي فاي | 10.0.2.16 | الجهاز الثاني | بيانات الشريحة | 10.0.2.15 | عنوانان مختلفان: الجهاز الثاني على الشريحة، وهاتفك على شبكته. | مرّ منه: نزّل | 6.4 MB | رفع | 21.7 KB | أوقف الاتصال المستقل | غيّر طريقة الاتصال | واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثا
+  net: eth0 10.0.2.15/8 ; wlan0 10.0.2.16/24 ; tun0 10.77.0.2/30
+   (59 s)
+== copying an app of the phone into the space
+  tap: الأجهزة
+  [shot] 08_home_ready.png
+  tap: انسخ إليه تطبيقات من هاتفك
+  tap: ابحث عن تطبيق
+  tap: Probe
+  [shot] 09_copy_choose.png
+  tap: انسخ (١)
+  [shot] 10_copy_permission.png
+  tap: افتح صفحة الإذن
+  [shot] 11_copy_settings.png
+  tap: Allow from this source
+  [shot] 12_copy_install.png
+  tap: Install
+  [shot] 13_copy_done.png
+PASS the app is copied into the space 3:51 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | Work profile | VPN on. | Wifi signal full. | Phone signal full. | Battery charging, 100 percent. | رجوع | انتهى النسخ | Probe | صار في الجهاز الثاني | تم
+  tap: تم
+  [shot] 14_probe_inside.png
+PASS an app inside reaches the internet through the second address 3:51 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | VPN on. | Wifi signal full. | Phone signal full. | Battery charging, 100 percent. | Probe | uid 1010193
+net tun0 [10.77.0.2/30]
+<!doctype html><meta name=viewport content='width=device-width'><title>Test site</title><body style='font:22px sans-serif;padding:30px'><h1>Hello guest1</h1><p>Visit number 1</p><p>Path /probe?uid=1010193</p>
+big 3000000
+NAME 172.66.147.243
+PASS a large page and names work inside 3:51 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | VPN on. | Wifi signal full. | Phone signal full. | Battery charging, 100 percent. | Probe | uid 1010193
+net tun0 [10.77.0.2/30]
+<!doctype html><meta name=viewport content='width=device-width'><title>Test site</title><body style='font:22px sans-serif;padding:30px'><h1>Hello guest1</h1><p>Visit number 1</p><p>Path /probe?uid=1010193</p>
+big 3000000
+NAME 172.66.147.243
+   package:app.jihaz.thani uid:1010192
+   (32 s)
+== steadiness
+PASS there is a space to try 
+  the phone's own Wi-Fi, without us: loop 60/60 worst 504 ms | first visit: ok | the site saw 60 of 60
+  tap: العنوان
+  through the link over the SIM: loop 60/60 worst 100 ms | first visit: ok | the site saw 60 of 60
+  through the link over the SIM: loop 60/60 worst 164 ms | first visit: ok | the site saw 60 of 60
+PASS every visit over the SIM arrives [True, True]
+  tap: العنوان
+  tap: واي فاي بعنوان مستقل
+  tap: اسمح
+  tap: While using the app
+  tap: AndroidWifi
+  tap: اتصل
+  tap: Connect
+  through the link over Wi-Fi: loop 60/60 worst 504 ms | first visit: ok | the site saw 60 of 60
+  through the link over Wi-Fi: loop 60/60 worst 504 ms | first visit: ok | the site saw 60 of 60
+  through the link over Wi-Fi: loop 60/60 worst 504 ms | first visit: ok | the site saw 60 of 60
+PASS every visit over Wi-Fi arrives [True, True, True]
+  tap: العنوان
+  tap: أوقف الاتصال المستقل
+   (148 s)
+== the phone is restarted
+PASS there is a space to try 
+  tap: العنوان
+  tap: بيانات الشريحة
+  net: eth0 10.0.2.15/8 ; wlan0 10.0.2.16/24 ; tun0 10.77.0.2/30
+PASS the second device gets its address back by itself Users:
+	UserInfo{0:Owner:4c13} running
+	UserInfo{10:جهازي الثاني:1030} running
+  [shot] 15_after_restart.png
+PASS its apps are online again, on that address 3:55 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | VPN on. | Wifi signal full. | Phone three bars. | Battery charging, 100 percent. | Probe | uid 1010193
+net tun0 [10.77.0.2/30]
+<!doctype html><meta name=viewport content='width=device-width'><title>Test site</title><body style='font:22px sans-serif;padding:30px'><h1>Hello guest375</h1><p>Visit number 1</p><p>Path /probe?uid=1010193</p>
+big 3000000
+NAME 104.20.23.154
+   (69 s)
+PASS no crash and no freeze anywhere []
+app log, phone: cat: /data/data/app.jihaz.thani/files/log.txt: No such file or directory
+app log, space 10: cat: /data/user/10/app.jihaz.thani/files/log.txt: No such file or directory
+RESULT 14/14 failed: []

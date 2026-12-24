@@ -1,0 +1,164 @@
+android 14 sdk_gphone64_x86_64
+mobile data ready: True
+Performing Streamed Install
+Success
+== first start
+  [shot] 01_notes.png
+  tap: Allow
+  [shot] 02_home.png
+PASS first screen reads well 3:50 | Android System notification: | Phone signal full. | 3G | Battery charging, 100 percent. | جهازي الثاني | هاتفك على بيانات الشريحة | 10.0.2.15 | ٢ | الجهاز الثاني | لم يُنشأ بعد | مساحة معزولة داخل هاتفك: تطبيقاتها وحساباتها وملفاتها منفصلة، ولها عنوان على الشبكة غير عنوان هاتفك. | أنشئ الجهاز الثاني | أجهزة ويب | جهاز من مواقع الويب بحسابات منفصلة، مثل واتساب وفيسبوك وX. يعمل فورًا على العن
+  tap: الفحص
+  [shot] 03_check.png
+PASS check page lists findings 3:50 | Android System notification: | Phone signal full. | 3G | Battery charging, 100 percent. | الفحص | ما يسمح به هاتفك، وما الذي يمنع شيئًا من العمل. | إنشاء مساحة معزولة | يسمح به هاتفك | مساحات أخرى على الهاتف | لا شيء ظاهر | اتصالان واي فاي في وقت واحد | لا يدعمه هاتفك | هاتفك على الشبكة | بيانات الشريحة  10.0.2.15 | الجهاز الثاني على الشبكة | غير متصل | خيارات المطوّر | مطفأة | سجل الأخطاء | فارغ | أرسل التقرير | انسخ التقرير | فيه نوع هاتفك ونتائج هذه الصفحة وسجل الأخطاء. لا يحوي حسابات ولا كلمات مرور. | الأجهزة | العنوان | الفحص
+  tap: العنوان
+  [shot] 04_address.png
+PASS address page shows the phone's own address 3:50 | Android System notification: | Phone signal full. | 3G | Battery charging, 100 percent. | العنوان على الشبكة | هاتفك | بيانات الشريحة | 10.0.2.15 | أجهزة الويب والتطبيقات المختارة | بلا عنوان | — | اختر كيف تتصل أجهزة الويب والتطبيقات التي تختارها. | طريقة الاتصال | واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | بي
+  tap: الأجهزة
+   (13 s)
+== web devices
+  tap: الأجهزة
+  tap: أضف جهاز ويب
+  tap: اسمه، مثل: العمل
+  [shot] 05_name.png
+  tap: أنشئه
+  [shot] 06_one_web.png
+PASS a web device gets its plate 3:50 | Android System notification: | Phone signal full. | 3G | Battery charging, 100 percent. | جهازي الثاني | هاتفك على بيانات الشريحة | 10.0.2.15 | ٢ | الجهاز الثاني | لم يُنشأ بعد | مساحة معزولة داخل هاتفك: تطبيقاتها وحساباتها وملفاتها منفصلة، ولها عنوان على الشبكة غير عنوان هاتفك. | أنشئ الجهاز الثاني | أجهزة ويب | أضف جهازًا | لكل جهاز حسابات مستقلة، ولا يرى بعضها بعضًا. | ٣ | Work | بلا عنو
+  tap: Work
+  [shot] 07_needs_address.png
+PASS it asks for an address first 3:50 | Android System notification: | Phone three bars. | 3G | Battery charging, 100 percent. | العنوان على الشبكة | هاتفك | بيانات الشريحة | 10.0.2.15 | أجهزة الويب والتطبيقات المختارة | بلا عنوان | — | اختر كيف تتصل أجهزة الويب والتطبيقات التي تختارها. | طريقة الاتصال | واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | بيا
+  tap: بيانات الشريحة
+  [shot] 08_web_open.png
+PASS it opens by itself once it has an address ٣ | Work | 10.0.2.15 | مواقعه | ب | بحث Google | X | X | ف | فيسبوك | إ | إنستغرام | ي | يوتيوب | ت | تيليجرام | و | واتساب | ت | تيك توك | أضف موقعًا | اضغط مطوّلًا على أي موقع لإزالته. الحسابات هنا منفصلة عن هاتفك وعن الأجهزة الأخرى. | 3:50 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | Phone three bars. | 3G | Battery charging, 100 percent.
+  net: eth0 10.0.2.15/8 ; wlan0 10.0.2.16/24
+  tap: أضف موقعًا
+  tap: عنوان الموقع، مثل example.com
+  tap: الاسم الذي يظهر لك
+  [shot] 09_site.png
+  tap: أضفه
+  tap: alpha
+  [shot] 10_web_page.png
+PASS a page opens in it مواقع الجهاز | اتصال غير مشفّر | 10.0.2.2:8099 | ٣ | خيارات الصفحة | Test site | Hello guest1 | Visit number 1 | Path /alpha | 3:51 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | Phone three bars. | 3G | Battery charging, 100 percent.
+  seen by the site: [(1798084258.8116164, '/alpha', 'guest1', 1, 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64 Build/UE1A.230829.050) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/113.0.5672.136 Mobile Safari/537.36', '127.0.0.1')]
+PASS it calls itself a browser, not a view inside an app 
+  connection leaves from {'10.0.2.15'} cell is 15: eth0    inet 10.0.2.15/8 brd 10.255.255.255 scope global eth0\       valid_lft forever preferred_lft forever
+  [shot] 11_web_back.png
+PASS back returns to its sites 3:51 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | Phone signal full. | 3G | Battery charging, 100 percent. | ٣ | Work | 10.0.2.15 | مواقعه | ب | بحث Google | X | X | ف | فيسبوك | إ | إنستغرام | ي | يوتيوب | ت | تيليجرام | و | واتساب | ت | تيك توك | a | alpha | أضف موقعًا | اضغط مطوّلًا على أي موقع لإزالته. الحسابات هنا منفصلة عن هاتفك وعن الأجهزة الأخرى.
+  tap: الأجهزة
+  NOT FOUND: ^أضف جهاز ويب$ | on screen: جهازي الثاني | هاتفك على بيانات الشريحة | 10.0.2.15 | ٢ | الجهاز الثاني | لم يُنشأ بعد | مساحة معزولة داخل هاتفك: تطبيقاتها وحساباتها وملفاتها منفصلة، ولها عنوان على الشبكة غير عنوان هاتفك. | أنشئ الجهاز الثاني | أجهزة ويب | أضف جهازًا | لكل جهاز حسابات مستقلة، ولا يرى بعضها بعضًا. | ٣ | Work | 10.0.2.15 | خيارات Work | الأجهزة | العنوان | الفحص | 3:51 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | Phone signal full. | 3G | Battery charging, 100 percent.
+  tap: أضف جهازًا
+  tap: اسمه، مثل: العمل
+  [shot] 12_name.png
+  tap: أنشئه
+PASS a second web device opens at once ٤ | Shop | 10.0.2.15 | مواقعه | ب | بحث Google | X | X | ف | فيسبوك | إ | إنستغرام | ي | يوتيوب | ت | تيليجرام | و | واتساب | ت | تيك توك | أضف موقعًا | اضغط مطوّلًا على أي موقع لإزالته. الحسابات هنا منفصلة عن هاتفك وعن الأجهزة الأخرى. | 3:51 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | Phone signal full. | 3G | Battery charging, 100 percent.
+  tap: أضف موقعًا
+  tap: عنوان الموقع، مثل example.com
+  tap: الاسم الذي يظهر لك
+  [shot] 13_site.png
+  tap: أضفه
+  tap: alpha
+  [shot] 14_web_second.png
+  visitors: [('guest1', 1), ('guest2', 1)]
+PASS each web device has accounts of its own ['guest1', 'guest2']
+  tap: الأجهزة
+  [shot] 15_two_web.png
+  tap: Work
+  tap: alpha
+  tap: خيارات الصفحة
+  [shot] 16_page_menu.png
+  tap: أعد التحميل
+PASS the first one still knows its visitor [('guest1', 1), ('guest2', 1), ('guest1', 2)]
+  tap: العنوان
+  tap: بيانات الشريحة
+  tap: الأجهزة
+  tap: Work
+  tap: alpha
+PASS and still does after the app was closed [('guest1', 1), ('guest2', 1), ('guest1', 2), ('guest1', 3)]
+  tap: الأجهزة
+  tap: خيارات Work
+  [shot] 17_web_menu.png
+  tap: ضع أيقونته على شاشة هاتفك
+  [shot] 18_pin.png
+  tap: Add to home screen
+PASS its icon goes on the home screen 
+  tap: العنوان
+  [shot] 19_address_on.png
+  tap: أوقف الاتصال المستقل
+  tap: الأجهزة
+  [shot] 20_web_off.png
+  tap: Work
+  [shot] 21_web_blocked.png
+PASS nothing loads without the address العنوان على الشبكة | هاتفك | بيانات الشريحة | 10.0.2.15 | أجهزة الويب والتطبيقات المختارة | بلا عنوان | — | اختر كيف تتصل أجهزة الويب والتطبيقات التي تختارها. | طريقة الاتصال | واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | بيانات الشريحة | الجهاز الثاني على الشريحة، وهاتفك على الواي فاي. يختلف العنوان على الإنترنت أيضًا،
+   (153 s)
+== a Wi-Fi link of its own
+  tap: العنوان
+  tap: واي فاي بعنوان مستقل
+  [shot] 22_wifi_place.png
+  tap: اسمح
+  tap: While using the app
+  [shot] 23_wifi_list.png
+PASS networks are listed 3:53 | Android System notification: | Phone three bars. | 3G | Battery charging, 100 percent. | Close sheet | Drag handle | اختر الشبكة | AndroidWifi | هاتفك متصل بها | حدّث القائمة | أكتب اسم الشبكة بنفسي
+  tap: AndroidWifi
+  [shot] 24_wifi_pass.png
+  tap: اتصل
+  [shot] 25_wifi_system.png
+  system: Connect to device | جهازي الثاني app wants to use a temporary Wi‑Fi network to connect to your device | AndroidWifi | Cancel | Connect | 3:53 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | Phone signal full. | 3G | Battery charging, 100 percent.
+  tap: AndroidWifi
+  tap: Connect
+  [shot] 26_wifi_on.png
+PASS it joins over Wi-Fi by itself العنوان على الشبكة | هاتفك | بيانات الشريحة | 10.0.2.15 | أجهزة الويب والتطبيقات المختارة | واي فاي | 10.0.2.16 | الجهاز الثاني على الواي فاي بعنوان جديد، وهاتفك على بيانات الشريحة. | إن كانت الشبكة تطلب كرتًا أو صفحة دخول، فسجّل الدخول من هنا كأنه جهاز جديد. | افتح صفحة دخول الشبكة | أوقف الاتصال المستقل | غيّر طريقة الاتصال | واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | الآن | بيانات الشريحة | الجهاز الثاني على الشريحة، وهاتفك على الواي فاي. يختلف العنوان على الإنترنت أيضًا، ويُحسب من باقتك. | اتصال هاتفك نفسه | الأجهزة | العنوان | الفحص | 3:53 | جهازي الثاني notification: الجهاز الثاني | Android System notifica
+  net: eth0 10.0.2.15/8 ; wlan0 10.0.2.16/24
+  link-local: dummy0 fe80::b0fd:51ff:fed6:1fdf/64 ; eth0 fe80::5054:ff:fe12:3456/64 ; wlan0 fe80::1bad:ec64:6416:434a/64
+  NOT FOUND: ^اجعله جهازًا مختلفًا$ | on screen: واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | الآن | بيانات الشريحة | الجهاز الثاني على الشريحة، وهاتفك على الواي فاي. يختلف العنوان على الإنترنت أيضًا، ويُحسب من باقتك. | اتصال هاتفك نفسه | الحسابات والتطبيقات منفصلة، والعنوان واحد. | استمرار الاتصال | أبقه متصلًا والشاشة مطفأة | قد يوقف توفير الطاقة هذا الاتصال. اسمح له بالعمل في الخلفية. | تطبيقات من هاتفك على العنوان الثاني | اختر | اختر تطبيقًا، مثل واتساب للأعمال أو متصفح ثانٍ، ليخرج بالعنوان الثاني بدل عنوان هاتفك. | على الإنترنت | هكذا تراك المواقع والتطبيقات
+  NOT FOUND: ^أوقف الاتصال المستقل$ | on screen: واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | الآن | بيانات الشريحة | الجهاز الثاني على الشريحة، وهاتفك على الواي فاي. يختلف العنوان على الإنترنت أيضًا، ويُحسب من باقتك. | اتصال هاتفك نفسه | الحسابات والتطبيقات منفصلة، والعنوان واحد. | استمرار الاتصال | أبقه متصلًا والشاشة مطفأة | قد يوقف توفير الطاقة هذا الاتصال. اسمح له بالعمل في الخلفية. | تطبيقات من هاتفك على العنوان الثاني | اختر | اختر تطبيقًا، مثل واتساب للأعمال أو متصفح ثانٍ، ليخرج بالعنوان الثاني بدل عنوان هاتفك. | على الإنترنت | هكذا تراك المواقع والتطبيقات
+   (52 s)
+== an app of the phone on the second address
+Performing Streamed Install
+Success
+  tap: العنوان
+  tap: اختر
+  tap: ابحث عن تطبيق
+  tap: Probe
+  [shot] 27_picks.png
+  tap: احفظ (١)
+  NOT FOUND: ^بيانات الشريحة$ | on screen: Connection request | Jihazi 2 wants to set up a VPN connection that allows it to monitor network traffic. Only accept if you trust the source. 
+
+￼ appears at the top of your screen when VPN is active. | Cancel | OK | 3:54 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | Phone signal full. | 3G | Battery charging, 100 percent.
+  [shot] 28_vpn_question.png
+  tap: OK
+  [shot] 29_probe_phone.png
+PASS the chosen app goes through the tunnel 3:54 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | VPN on. | Phone signal full. | 3G | Battery charging, 100 percent. | Probe | uid 10193
+net tun0 [10.77.0.2/30]
+<!doctype html><meta name=viewport content='width=device-width'><title>Test site</title><body style='font:22px sans-serif;padding:30px'><h1>Hello guest3</h1><p>Visit number 1</p><p>Path /probe?uid=10193</p>
+big 3000000
+NAME 104.20.23.154
+PASS a large page and names work through it 3:54 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | VPN on. | Phone signal full. | 3G | Battery charging, 100 percent. | Probe | uid 10193
+net tun0 [10.77.0.2/30]
+<!doctype html><meta name=viewport content='width=device-width'><title>Test site</title><body style='font:22px sans-serif;padding:30px'><h1>Hello guest3</h1><p>Visit number 1</p><p>Path /probe?uid=10193</p>
+big 3000000
+NAME 104.20.23.154
+  tap: العنوان
+  [shot] 30_traffic.png
+PASS the traffic is counted العنوان على الشبكة | هاتفك | بيانات الشريحة | 10.0.2.15 | أجهزة الويب والتطبيقات المختارة | واي فاي | 10.0.2.16 | الجهاز الثاني على الواي فاي بعنوان جديد، وهاتفك على بيانات الشريحة. | إن كانت الشبكة تطلب كرتًا أو صفحة دخول، فسجّل الدخول من هنا كأنه جهاز جديد. | افتح صفحة دخول الشبكة | مرّ منه: نزّل | 2.9 MB | رفع | 0.4 KB | أوقف الاتصال المستقل | غيّر طريقة الاتصال | واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | الآن |
+  tap: افحص العنوانين الآن
+  [shot] 31_outside.png
+  outside: واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | الآن | بيانات الشريحة | الجهاز الثاني على الشريحة، وهاتفك على الواي فاي. يختلف العنوان على الإنترنت أيضًا، ويُحسب من باقتك. | اتصال هاتفك نفسه | الحسابات والتطبيقات منفصلة، والعنوان واحد. | استمرار الاتصال | أبقه متصلًا والشاشة مطفأة | قد يوقف توفير الطاقة هذا الاتصال. اسمح له بالعمل في الخلفية. | تطبيقات من هاتفك على العنوان الثاني | اختر | Probe | على الإنترنت | هكذا تراك المواقع والتطبيقات. | هاتفك | 3.41.210.136 | الجهاز الثاني | 3.41.210.136 | الأجهزة | العنوان | الفحص | 3:54 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | VPN on. | Phone signal full. | 3G | Battery charging, 100 percent.
+  tap: أوقف الاتصال المستقل
+   (68 s)
+== mobile data is off
+  tap: العنوان
+  tap: بيانات الشريحة
+  [shot] 32_cell_waiting.png
+  [shot] 33_cell_none.png
+PASS it says plainly that mobile data is missing العنوان على الشبكة | هاتفك | واي فاي | 10.0.2.16 | أجهزة الويب والتطبيقات المختارة | بلا عنوان | — | لم نجد بيانات الشريحة. شغّلها من إعدادات هاتفك ثم حاول مرة أخرى. | طريقة الاتصال | واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | بيانات الشريحة | الجهاز الثاني على الشريحة، وهاتفك على الواي فاي. يختلف العنوان على الإنترنت أيضًا، ويُحسب من باقتك. | اتصال هاتفك نفسه | الحسابات والتطبيقات منفصلة، والعنوان واحد. | استمرار ا
+   (33 s)
+== dark
+  tap: الأجهزة
+  [shot] 34_dark_home.png
+  tap: العنوان
+  [shot] 35_dark_address.png
+  tap: الفحص
+  [shot] 36_dark_check.png
+   (8 s)
+PASS no crash and no freeze anywhere []
+app log, phone: cat: /data/data/app.jihaz.thani/files/log.txt: No such file or directory
+RESULT 22/22 failed: []

@@ -1,0 +1,28 @@
+android 15 x86_64,arm64-v8a
+old: Performing Streamed Install
+Success
+  [shot] 01_old.png
+   versionCode=2 minSdk=28 targetSdk=32
+    versionName=1.1
+  tap: افتح الوضع البسيط
+  [shot] 02_old_simple.png
+PASS the new version installs over the old one Performing Streamed Install
+Success
+PASS it is version 2.0 now versionName=2.0
+  [shot] 03_new.png
+PASS it opens after the update جهازي الثاني | هاتفك على واي فاي | 10.0.2.16 | ٢ | الجهاز الثاني | لم يُنشأ بعد | مساحة معزولة داخل هاتفك: تطبيقاتها وحساباتها وملفاتها منفصلة، ولها عنوان على الشبكة غير عنوان هاتفك. | أنشئ الجهاز الثاني | أجهزة ويب | جهاز من مواقع الويب بحسابات منفصلة، مثل واتساب وفيسبوك وX. يعمل فورًا على العنوان الثاني، ولا يحتاج إنشاء مساحة. | أضف جهاز ويب | الأجهزة | العنوان | الفحص | 3:50 | Android System no
+  tap: العنوان
+  tap: بيانات الشريحة
+  [shot] 04_address.png
+PASS it connects العنوان على الشبكة | هاتفك | واي فاي | 10.0.2.16 | أجهزة الويب والتطبيقات المختارة | بيانات الشريحة | 10.0.2.15 | عنوانان مختلفان: الجهاز الثاني على الشريحة، وهاتفك على شبكته. | أوقف الاتصال المستقل | غيّر طريقة الاتصال | واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني 
+  tap: الأجهزة
+  tap: أضف جهاز ويب
+  tap: اسمه، مثل: العمل
+  tap: أنشئه
+  [shot] 05_web.png
+PASS a web device opens ٣ | Work | 10.0.2.15 | مواقعه | ب | بحث Google | X | X | ف | فيسبوك | إ | إنستغرام | ي | يوتيوب | ت | تيليجرام | و | واتساب | ت | تيك توك | أضف موقعًا | اضغط مطوّلًا على أي موقع لإزالته. الحسابات هنا منفصلة عن هاتفك وعن الأجهزة الأخرى. | 3:50 | Android System notification: | Wifi signal full. | Phon
+  tap: بحث Google
+  [shot] 06_google.png
+PASS a real site opens in it مواقع الجهاز | اتصال مشفّر | google.com | ٣ | خيارات الصفحة | Google | Main menu | ALL | IMAGES | IMAGES | Google apps | Sign in | Sign in | Merry Christmas 2026 | Merry Christmas 2026 | Add files, tools, or select a model | Search with A.I. | Search by voice | Search using your camera or photos | Trending searches | More options | finnish air force shot down drone | finnish air force shot down dr
+PASS no crash []
+RESULT 7/7 failed: []

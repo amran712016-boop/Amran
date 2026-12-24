@@ -1,0 +1,112 @@
+android 12 sdk_gphone64_x86_64
+mobile data ready: True
+Performing Streamed Install
+Success
+== the isolated space, the wireless way
+  tap: الأجهزة
+  [shot] 01_home_again.png
+  tap: أنشئ الجهاز الثاني
+  tap: برمز الإقران
+  [shot] 02_pair_steps.png
+  tap: افتح معلومات الهاتف
+  [shot] 03_about_phone.png
+  tap: Build number
+  [shot] 04_pair_ready.png
+PASS our page notices that the developer options are on رجوع | برمز الإقران | ميزة في أندرويد تسمح للتطبيق بتنفيذ أمر الإنشاء من هاتفك نفسه. تفعلها مرة واحدة فقط. | تم | فعّل خيارات المطوّر | ٢ | ابدأ الانتظار هنا | يظهر إشعار ستكتب فيه الرمز. | ابدأ وافتح الإعدادات | ٣ | شغّل «تصحيح الأخطاء اللاسلكي» | في خيارات المطوّر، واسمه بالإنجليزية Wireless debugging. يحتاج أن يكون هاتفك على واي فاي. | ٤ | افتحه واضغط «إقران الجهاز باستخدام رمز الإقران» | Pair device with pairing code. تظهر نافذة فيها 6 أرقام، فاتركها مفتوحة. | ٥ | انزل شريط الإشعارات واكتب الأرقام | ثم نكمل وحدنا وترى «جهازك الثاني جاهز». | Back | Overview | Home | 3:51 | Android System no
+  tap: ابدأ وافتح الإعدادات
+  [shot] 05_pair_settings.png
+  settings: Back | Overview | Home | On | Internet | On | Bluetooth | Off | Flashlight | Off | Do Not Disturb | بانتظار رمز الإقران | افتح «تصحيح الأخطاء اللاسلكي»، واضغط «إقران الجهاز باستخدام رمز الإقران»، ثم اكتب الرمز هنا. | Expand | اكتب الرمز | جهازي الثاني | Wifi signal full. | Phone three bars. | Battery charging, 100 percent. | Developer options | Navigate up | Search settings | Use developer options
+  tap: Wireless debugging
+  [shot] 06_wireless_page.png
+  [shot] 07_wireless_ask.png
+  tap: Always allow on this network
+  tap: Allow
+  [shot] 08_wireless_on.png
+  tap: Pair device with pairing code
+  [shot] 09_wireless_code.png
+  dialog: Pair with device | Wi‑Fi pairing code | 663581 | IP address & Port | 10.0.2.16:41669 | Cancel | Back | Overview | Home | On | Internet | On | Bluetooth | Off | Flashlight | Off | Do Not Disturb | اكتب الأرقام الستة هنا | اضغط «اكتب الرمز» وأدخل الأرقام الظاهرة في النافذة. | Expand | اكتب الرمز | جها
+PASS Android shows the digits 
+  [shot] 10_notification.png
+  shade: Back | Overview | Home | Wifi signal full. | Phone signal full. | Battery charging, 100 percent. | 100% | On | Internet | On | Bluetooth | Off | Flashlight | Off | Do Not Disturb | Thu, Dec 24 | اكتب الأرقام الستة هنا | اضغط «اكتب الرمز» وأدخل الأرقام الظاهرة في النافذة. | Expand | اكتب الرمز | Silent | Serial console enabled | Performance is impacted. To disable, check bootloader. | Expand | Manage
+  tap: اكتب الرمز
+  [shot] 11_typed.png
+  tap: Send
+  [shot] 12_pairing.png
+  [shot] 13_paired.png
+  users: Users:
+	UserInfo{0:Owner:c13} running
+	UserInfo{10:جهازي الثاني:1020} running
+  screen: أنت داخل الجهاز الثاني | ٢ | الجهاز الثاني | بلا عنوان الآن | الإنترنت مقفل هنا حتى تعطيه عنوانًا مستقلًا، كي لا يستخدم عنوان هاتفك. | أعطه عنوانًا | تطبيقاته | أضف تطبيقات | Camera | Chrome | Contacts | Files | اضغط مطوّلًا على أي تطبيق لتجميده أو حذفه. | مجمّدة (11) | أظهرها | لا تعمل ولا تظهر في الهاتف. اضغط على التطبيق ليعود. | تطبيقاته | العنوان | الفحص | Back | Overview | Home | Battery charging, 100 percent. | 100% | On | Internet | On | Bluetooth | Off | Flashlight | Off | Do Not Disturb | جهازك الثاني جاهز | افتح «جهازي الثاني» وادخل إليه. | Expand | جهازي الثاني | Work profile | Wifi
+  owner: Profile Owner (User 10): 
+    admin=ComponentInfo{app.jihaz.thani/app.jihaz.thani.AdminReceiver}
+    name=
+    package=app.jihaz.thani
+    isOrganizationOwnedDevice=false
+PASS the space is made without the usual way 
+  [shot] 14_home_after_pairing.png
+PASS the phone's screen sees it رجوع | برمز الإقران | ٢ | الجهاز الثاني | جاهز | أُنشئ جهازك الثاني، وأطفأنا «تصحيح الأخطاء اللاسلكي» بعد الانتهاء. | لتظهر تطبيقاته في قائمة تطبيقات هاتفك أيضًا، أعد تشغيل الهاتف مرة واحدة. | ادخل إليه | Back | Overview | Home | 3:51 | جهازي الثاني notification: جهازك الثاني جاهز | Android System notification: Disconnected from always-on VPN | Android System notification: Serial console enabled |
+  tap: ادخل إليه
+  [shot] 15_entered.png
+PASS one tap goes in أنت داخل الجهاز الثاني | ٢ | الجهاز الثاني | بلا عنوان الآن | الإنترنت مقفل هنا حتى تعطيه عنوانًا مستقلًا، كي لا يستخدم عنوان هاتفك. | أعطه عنوانًا | تطبيقاته | أضف تطبيقات | Camera | Chrome | Contacts | Files | اضغط مطوّلًا على أي تطبيق لتجميده أو حذفه. | مجمّدة (11) | أظهرها | لا تعمل ولا تظهر في الهاتف. اضغط على التطبيق ليعود. | تطبيقاته | العنوان | الفحص | Back | Overview | Home | 3:51 | Android System notification: Disconnected from always-on VPN | Android System notification: Serial console enabled | Work profile | Wifi signal full. | Phone signal full. | Battery charging, 100 percent.
+  [shot] 16_inside_wireless.png
+  inside: أنت داخل الجهاز الثاني | ٢ | الجهاز الثاني | بلا عنوان الآن | الإنترنت مقفل هنا حتى تعطيه عنوانًا مستقلًا، كي لا يستخدم عنوان هاتفك. | أعطه عنوانًا | تطبيقاته | أضف تطبيقات | Camera | Chrome | Contacts | Files | اضغط مطوّلًا على أي تطبيق لتجميده أو حذفه. | مجمّدة (11) | أظهرها | لا تعمل ولا تظهر في الهاتف. اضغط على التطبيق ليعود. | تطبيقاته | العنوان | الفحص | Back | Overview | Home | 3:52 | Android System notification: Disconnected from always-on VPN | Android System notification: Serial console enabled | Work profile | Wifi signal full. | Phone signal full. | Battery charging, 100 percent.
+PASS it starts locked: no address, no internet (wireless) أنت داخل الجهاز الثاني | ٢ | الجهاز الثاني | بلا عنوان الآن | الإنترنت مقفل هنا حتى تعطيه عنوانًا مستقلًا، كي لا يستخدم عنوان هاتفك. | أعطه عنوانًا | تطبيقاته | أضف تطبيقات | Camera | Chrome | Contacts | Files | اضغط مطوّلًا على أي تطبيق لتجميده أو حذفه. | مجمّدة (11) | أظهرها | لا تعمل ولا تظهر في الهاتف. اضغط على التطبيق ليعود. | تطبيقاته | العنوان | الفحص | Back | Overview | Home | 3:52 | Andro
+  tap: العنوان
+  tap: بيانات الشريحة
+  [shot] 17_inside_vpn_wireless.png
+PASS no VPN question is needed (wireless) العنوان على الشبكة | هاتفك | واي فاي | 10.0.2.16 | الجهاز الثاني | بيانات الشريحة | 10.0.2.15 | عنوانان مختلفان: الجهاز الثاني على الشريحة، وهاتفك على شبكته. | مرّ منه: نزّل | 16.3 MB | رفع | 12.7 KB | أوقف الاتصال المستقل | غيّر طريقة الاتصال | واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | بيانات الشريحة | الجهاز الثاني
+  [shot] 18_inside_on_wireless.png
+PASS the space gets an address of its own (wireless) العنوان على الشبكة | هاتفك | واي فاي | 10.0.2.16 | الجهاز الثاني | بيانات الشريحة | 10.0.2.15 | عنوانان مختلفان: الجهاز الثاني على الشريحة، وهاتفك على شبكته. | مرّ منه: نزّل | 16.3 MB | رفع | 12.7 KB | أوقف الاتصال المستقل | غيّر طريقة الاتصال | واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | بيانات الشريحة | الجهاز الثاني على الشريحة، وهاتفك على الواي فاي. يختلف العنوان على الإنترنت أيضًا، ويُحسب من باقتك. | الآن | اتصا
+  net: eth0 10.0.2.15/8 ; wlan0 10.0.2.16/24 ; tun0 10.77.0.2/30
+   (106 s)
+== copying an app of the phone into the space
+  tap: الأجهزة
+  [shot] 19_home_ready.png
+  tap: انسخ إليه تطبيقات من هاتفك
+  tap: ابحث عن تطبيق
+  tap: Probe
+  [shot] 20_copy_choose.png
+  tap: انسخ (١)
+  [shot] 21_copy_permission.png
+  tap: افتح صفحة الإذن
+  [shot] 22_copy_settings.png
+  tap: Allow from this source
+  [shot] 23_copy_install.png
+  tap: Install
+  [shot] 24_copy_done.png
+PASS the app is copied into the space Back | Overview | Home | رجوع | انتهى النسخ | Probe | صار في الجهاز الثاني | تم | 3:52 | Android System notification: Serial console enabled | جهازي الثاني notification: الجهاز الثاني | Work profile | VPN on. | Wifi signal full. | Phone signal full. | Battery charging, 100 percent.
+  tap: تم
+  [shot] 25_probe_inside.png
+PASS an app inside reaches the internet through the second address Probe | uid 1010146
+net tun0 [10.77.0.2/30]
+<!doctype html><meta name=viewport content='width=device-width'><title>Test site</title><body style='font:22px sans-serif;padding:30px'><h1>Hello guest1</h1><p>Visit number 1</p><p>Path /probe?uid=1010146</p>
+big 3000000
+NAME 172.66.147.243 | Back | Overview | Home | 3:52 | Android System notification: Serial console enabled | جهازي الثاني notification: الجهاز الثاني | Work profile | VPN on. | Wifi signal full. | Phone signal full. | Battery charging, 100 percent.
+PASS a large page and names work inside Probe | uid 1010146
+net tun0 [10.77.0.2/30]
+<!doctype html><meta name=viewport content='width=device-width'><title>Test site</title><body style='font:22px sans-serif;padding:30px'><h1>Hello guest1</h1><p>Visit number 1</p><p>Path /probe?uid=1010146</p>
+big 3000000
+NAME 172.66.147.243 | Back | Overview | Home | 3:52 | Android System notification: Serial console enabled | جهازي الثاني notification: الجهاز الثاني | Work profile | VPN on. | Wifi signal full. | Phone signal full. | Battery charging, 100 percent.
+   package:app.jihaz.thani uid:1010145
+   (31 s)
+== the lock
+PASS there is a space to try 
+  tap: العنوان
+  tap: أوقف الاتصال المستقل
+  [shot] 26_inside_off.png
+  [shot] 27_probe_locked.png
+PASS with no address, apps inside have no internet at all Probe | uid 1010146
+net none
+NO java.net.ConnectException: Failed to connect to /10.0.2.2:8099
+big 65
+NONAME Unable to resolve host "example.com": No address associated with hostname | Back | Overview | Home | 3:52 | Android System notification: Disconnected from always-on VPN | Android System notification: Serial console enabled | Work profile | Wifi signal full. | Phone signal full. | Battery charging, 100 percent.
+PASS the phone itself keeps its internet Probe | uid 10146
+net wlan0 [fe80::3bc1:27c1:f8f0:e8e8/64, 10.0.2.16/24, fec0::6bdd:da8f:5eb0:2187/64, fec0::d57:b35d:621e:c7d4/64]
+<!doctype html><meta name=viewport content='width=device-width'><title>Test site</title><body style='font:22px sans-serif;padding:30px'><h1>Hello guest3</h1><p>Visit number 1</p><p>Path /probe?uid=10146</p>
+big 3000000
+NAME 172.66.147.243 | Back | Overview | Home | 3:52 | Android System notification: Disconnected from always-on VPN | Android System notification: Ser
+   (15 s)
+PASS no crash and no freeze anywhere []
+app log, phone: cat: /data/data/app.jihaz.thani/files/log.txt: No such file or directory
+app log, space 10: cat: /data/user/10/app.jihaz.thani/files/log.txt: No such file or directory
+RESULT 15/15 failed: []

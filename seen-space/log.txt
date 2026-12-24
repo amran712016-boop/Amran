@@ -1,0 +1,140 @@
+android 14 sdk_gphone64_x86_64
+mobile data ready: True
+Performing Streamed Install
+Success
+== the isolated space, the usual way
+  [shot] 01_notes.png
+  tap: Allow
+  tap: الأجهزة
+  tap: أنشئ الجهاز الثاني
+  [shot] 02_create.png
+  tap: أنشئه الآن
+  [shot] 03_system_setup.png
+  setup: Accept & continue | 3:50 | Android System notification: | Wifi signal full. | Phone signal full. | Battery charging, 100 percent. | Let's set up your work profile | View terms | Ac
+  setup: Next | Data in your work profile is visible to your IT admin | Work apps are kept in your work profile. You can pause your work apps when you’re done for the day. The 
+  [shot] 04_created.png
+PASS Android makes the space and our screen opens in it أنت داخل الجهاز الثاني | ٢ | الجهاز الثاني | بلا عنوان الآن | الإنترنت مقفل هنا حتى تعطيه عنوانًا مستقلًا، كي لا يستخدم عنوان هاتفك. | أعطه عنوانًا | تطبيقاته | أضف تطبيقات | Camera | Chrome | Contacts | Files | Voice Search | اضغط مطوّلًا على أي تطبيق لتجميده أو حذفه. | تطبيقاته | العنوان | الفحص | 3:51 | Android System notification: Disconnected from always-on VPN | Android System notification: 
+  tap: Allow
+  [shot] 05_inside_usual.png
+  inside: أنت داخل الجهاز الثاني | ٢ | الجهاز الثاني | بلا عنوان الآن | الإنترنت مقفل هنا حتى تعطيه عنوانًا مستقلًا، كي لا يستخدم عنوان هاتفك. | أعطه عنوانًا | تطبيقاته | أضف تطبيقات | Camera | Chrome | Contacts | Files | Voice Search | اضغط مطوّلًا على أي تطبيق لتجميده أو حذفه. | تطبيقاته | العنوان | الفحص | 3:51 | Android System notification: Disconnected from always-on VPN | Android System notification: | Work profile | Wifi signal full. | Phone three bars. | Battery charging, 100 percent.
+PASS it starts locked: no address, no internet (usual) أنت داخل الجهاز الثاني | ٢ | الجهاز الثاني | بلا عنوان الآن | الإنترنت مقفل هنا حتى تعطيه عنوانًا مستقلًا، كي لا يستخدم عنوان هاتفك. | أعطه عنوانًا | تطبيقاته | أضف تطبيقات | Camera | Chrome | Contacts | Files | Voice Search | اضغط مطوّلًا على أي تطبيق لتجميده أو حذفه. | تطبيقاته | العنوان | الفحص | 3:51 | Android System notification: Disconnected from always-on VPN | Android System notification: 
+  tap: العنوان
+  tap: بيانات الشريحة
+  [shot] 06_inside_vpn_usual.png
+PASS no VPN question is needed (usual) العنوان على الشبكة | هاتفك | واي فاي | 10.0.2.16 | الجهاز الثاني | بيانات الشريحة | 10.0.2.15 | عنوانان مختلفان: الجهاز الثاني على الشريحة، وهاتفك على شبكته. | مرّ منه: نزّل | 2.4 MB | رفع | 45.1 KB | أوقف الاتصال المستقل | غيّر طريقة الاتصال | واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | بيانات الشريحة | الجهاز الثاني 
+  [shot] 07_inside_on_usual.png
+PASS the space gets an address of its own (usual) العنوان على الشبكة | هاتفك | واي فاي | 10.0.2.16 | الجهاز الثاني | بيانات الشريحة | 10.0.2.15 | عنوانان مختلفان: الجهاز الثاني على الشريحة، وهاتفك على شبكته. | مرّ منه: نزّل | 2.4 MB | رفع | 45.1 KB | أوقف الاتصال المستقل | غيّر طريقة الاتصال | واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | بيانات الشريحة | الجهاز الثاني على الشريحة، وهاتفك على الواي فاي. يختلف العنوان على الإنترنت أيضًا، ويُحسب من باقتك. | الآن | اتصال
+  net: eth0 10.0.2.15/8 ; wlan0 10.0.2.16/24 ; tun0 10.77.0.2/30
+   (56 s)
+== copying an app of the phone into the space
+  tap: الأجهزة
+  [shot] 08_home_ready.png
+  tap: انسخ إليه تطبيقات من هاتفك
+  tap: ابحث عن تطبيق
+  tap: Probe
+  [shot] 09_copy_choose.png
+  tap: انسخ (١)
+  [shot] 10_copy_permission.png
+  tap: افتح صفحة الإذن
+  [shot] 11_copy_settings.png
+  tap: Allow from this source
+  [shot] 12_copy_install.png
+  tap: Install
+  [shot] 13_copy_done.png
+PASS the app is copied into the space 3:51 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | Work profile | VPN on. | Wifi signal full. | Phone signal full. | Battery charging, 100 percent. | رجوع | انتهى النسخ | Probe | صار في الجهاز الثاني | تم
+  tap: تم
+  [shot] 14_probe_inside.png
+PASS an app inside reaches the internet through the second address Probe | uid 1010193
+net tun0 [10.77.0.2/30]
+<!doctype html><meta name=viewport content='width=device-width'><title>Test site</title><body style='font:22px sans-serif;padding:30px'><h1>Hello guest1</h1><p>Visit number 1</p><p>Path /probe?uid=1010193</p>
+big 3000000
+NAME 172.66.147.243 | 3:51 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | VPN on. | Wifi signal full. | Phone signal full. | Battery charging, 100 percent.
+PASS a large page and names work inside Probe | uid 1010193
+net tun0 [10.77.0.2/30]
+<!doctype html><meta name=viewport content='width=device-width'><title>Test site</title><body style='font:22px sans-serif;padding:30px'><h1>Hello guest1</h1><p>Visit number 1</p><p>Path /probe?uid=1010193</p>
+big 3000000
+NAME 172.66.147.243 | 3:51 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | VPN on. | Wifi signal full. | Phone signal full. | Battery charging, 100 percent.
+   package:app.jihaz.thani uid:1010192
+   (32 s)
+== the lock
+PASS there is a space to try 
+  tap: العنوان
+  tap: أوقف الاتصال المستقل
+  [shot] 15_inside_off.png
+  [shot] 16_probe_locked.png
+PASS with no address, apps inside have no internet at all Probe | uid 1010193
+net none
+NO java.net.ConnectException: Failed to connect to /10.0.2.2:8099
+big 65
+NONAME Unable to resolve host "example.com": No address associated with hostname | 3:52 | Android System notification: Disconnected from always-on VPN | Android System notification: | Work profile | Wifi signal full. | Phone signal full. | Battery charging, 100 percent.
+PASS the phone itself keeps its internet 3:52 | Android System notification: Disconnected from always-on VPN | Android System notification: | Wifi signal full. | Phone signal full. | Battery charging, 100 percent. | Probe | uid 10193
+net wlan0 [fe80::41dc:99a6:468c:bbf1/64, 10.0.2.16/24, fec0::f3fa:1109:12bc:f37b/64, fec0::5abf:6fc:7fec:1d02/64]
+<!doctype html><meta name=viewport content='width=device-width'><title>Test site</title><body style='font:22px sans-serif;padding:30px'><h1>Hello guest3</h1><p>Visit number 1</p><p>Path /probe?
+   (15 s)
+== freezing
+PASS there is a space to try 
+  tap: تطبيقاته
+  [shot] 17_app_menu.png
+  tap: جمّده
+  [shot] 18_frozen.png
+PASS a frozen app is put away أنت داخل الجهاز الثاني | ٢ | الجهاز الثاني | بلا عنوان الآن | الإنترنت مقفل هنا حتى تعطيه عنوانًا مستقلًا، كي لا يستخدم عنوان هاتفك. | أعطه عنوانًا | تطبيقاته | أضف تطبيقات | Camera | Chrome | Contacts | Files | Google | اضغط مطوّلًا على أي تطبيق لتجميده أو حذفه. | مجمّدة (1) | أظهرها | لا تعمل ولا تظهر في الهاتف. اضغط على التطبيق ليعود. | تطبيقاته | العنوان | الفحص | 3:52 | Android System notific
+  tap: أظهرها
+  tap: Probe
+PASS and comes back 
+   (21 s)
+== the space on a Wi-Fi link of its own
+PASS there is a space to try 
+  tap: العنوان
+  tap: واي فاي بعنوان مستقل
+  tap: اسمح
+  tap: While using the app
+  [shot] 19_inside_networks.png
+  tap: AndroidWifi
+  tap: اتصل
+  [shot] 20_inside_wifi_system.png
+  system: Connect to device | جهازي الثاني app wants to use a temporary Wi‑Fi network to connect to your device | AndroidWifi | Cancel | Connect | 3:52 | جهازي الثاني notification: الجهاز الثاني | Android System notification: Disconnected from always-on VPN | Android System notification: | Work profile | Wifi signal full. | Phone three bars. | Battery charging, 100 percent.
+  tap: Connect
+  [shot] 21_inside_wifi.png
+PASS the space joins over Wi-Fi by itself العنوان على الشبكة | هاتفك | بيانات الشريحة | 10.0.2.15 | الجهاز الثاني | واي فاي | 10.0.2.16 | أخذ الجهاز الثاني العنوان الذي كان لهاتفك على هذه الشبكة، فالراوتر يراه هاتفك نفسه. | اجعله جهازًا مختلفًا | إن كانت الشبكة تطلب كرتًا أو صفحة دخول، فسجّل الدخول من هنا كأنه جهاز جديد. | افتح صفحة دخول الشبكة | أوقف الاتصال المستقل | غيّر طريقة الاتصال | واي فاي بعنوان مستقل | هاتفك لا يفتح اتصالي واي فاي معًا، فيأخذ الجهاز الثاني الواي فاي، وينتقل هاتفك إلى بيانات الشريحة. | الآن | بيانات الشريحة | تطبيقاته | العنوان | الفحص | 3:53 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | Work profile | VPN on. | Phone three bars. | 3G | Battery charging, 100 percent.
+  net: eth0 10.0.2.15/8 ; wlan0 10.0.2.16/24 ; tun0 10.77.0.2/30
+  [shot] 22_probe_wifi.png
+PASS its apps use that link Probe | uid 1010193
+net tun0 [10.77.0.2/30]
+<!doctype html><meta name=viewport content='width=device-width'><title>Test site</title><body style='font:22px sans-serif;padding:30px'><h1>Hello guest5</h1><p>Visit number 1</p><p>Path /probe?uid=1010193</p>
+big 3000000
+NAME 172.66.147.243 | 3:53 | جهازي الثاني notification: الجهاز الثاني | Android System notification: | Work profile | VPN on. | Phone three bars. | 3G | Battery charging, 100 percent.
+  tap: العنوان
+  tap: أوقف الاتصال المستقل
+   (46 s)
+== deleting the space
+PASS there is a space to try 
+  tap: الفحص
+  [shot] 23_check_inside.png
+  tap: أرسل التقرير
+  [shot] 24_send_report.png
+PASS the report can be sent Sharing text | تقرير «جهازي الثاني» 2.0
+Google sdk_gphone64_x86_64، أندرويد 14 (34)، sdk_gphone64_x86_64-userdebug 14 UE1A.230829.050 12077443 dev-keys
+تصحيح أمني 2023-09-05، One UI -
+- المساحة المعزولة: أنشأها هذا التطبيق ويديرها
+- قفل الإنترنت بلا عنوان مستقل: مقفل
+- اتصالان واي فاي في وقت واحد: لا يدعمه هاتفك
+- هاتفك على الشبكة: واي فاي  10.0.2.16
+- الجهاز الثاني على الشبكة: غير متصل
+- سجل الأخطاء: فارغ
+- user=10 spaces=[] others=[0] refusal=UNKNOWN knox=null
+- wireless=false notes=true folde
+  tap: الفحص
+  tap: رمز للجهاز الثاني غير رمز هاتفك
+  [shot] 25_own_lock.png
+  own lock: 3:53 | Android System notification: Disconnected from always-on VPN | Android System notification: | Wifi signal full. | Phone signal full. | Battery charging, 100 percent. | Choose a lock for work apps | Navigate up | You can unlock your phone using your face or fingerprint. For security, this option requires a backup screen lock. | Pattern • Face • Fingerprint | PIN • Face • Fingerprint | Password • Face • Fingerprint | Continue without face or fingerprint | جهازي الثاني recommends a new scree
+PASS Android offers a lock for the space alone 3:53 | Android System notification: Disconnected from always-on VPN | Android System notification: | Wifi signal full. | Phone signal full. | Battery charging, 100 percent. | Choose a lock for work apps | Navigate up | You can unlock your phone using your face or fingerprint. For security, this opti
+  tap: الفحص
+  tap: احذف الجهاز الثاني
+  [shot] 26_wipe.png
+  tap: احذفه نهائيًا
+PASS the space is gone Users:
+	UserInfo{0:Owner:4c13} running
+   (44 s)
+PASS no crash and no freeze anywhere []
+app log, phone: cat: /data/data/app.jihaz.thani/files/log.txt: No such file or directory
+RESULT 21/21 failed: []

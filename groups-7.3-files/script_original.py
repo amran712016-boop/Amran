@@ -376,6 +376,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       --ic-chart: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3v18h18'/%3E%3Cpath d='m7 15 4-4 3 3 5-6'/%3E%3C/svg%3E");
       --ic-layers: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m12 2 10 5-10 5L2 7z'/%3E%3Cpath d='m2 17 10 5 10-5M2 12l10 5 10-5'/%3E%3C/svg%3E");
       --ic-key: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='7.5' cy='15.5' r='4.5'/%3E%3Cpath d='m10.7 12.3 9.8-9.8M17 6l3 3M14.5 8.5l2 2'/%3E%3C/svg%3E");
+      --ic-edit: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z'/%3E%3C/svg%3E");
       --ic-clip: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.4 11-9.2 9.2a6 6 0 0 1-8.5-8.5l8.6-8.6a4 4 0 0 1 5.7 5.7l-8.6 8.6a2 2 0 0 1-2.8-2.8l8.5-8.5'/%3E%3C/svg%3E");
       --ic-send: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m22 2-7 20-4-9-9-4z'/%3E%3Cpath d='M22 2 11 13'/%3E%3C/svg%3E");
       --ic-headset: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 11h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5zm0 0a9 9 0 1 1 18 0m0 0v5a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z'/%3E%3Cpath d='M21 16v2a4 4 0 0 1-4 4h-5'/%3E%3C/svg%3E");
@@ -496,7 +497,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .i-trash { --m: var(--ic-trash); } .i-back { --m: var(--ic-back); }
     .i-chats { --m: var(--ic-chats); } .i-clock { --m: var(--ic-clock); } .i-wifi-off { --m: var(--ic-wifi-off); }
     .i-reply { --m: var(--ic-reply); transform: scaleX(-1); } .i-dots { --m: var(--ic-dots); } .i-eye { --m: var(--ic-eye); }
-    .i-info { --m: var(--ic-info); } .i-checks { --m: var(--ic-checks); }
+    .i-info { --m: var(--ic-info); } .i-checks { --m: var(--ic-checks); } .i-edit { --m: var(--ic-edit); }
 
     /* ------------------------------------------------------------------ hero */
     .mast {
@@ -1325,8 +1326,35 @@ EMBEDDED_PAGE = r'''<!doctype html>
       color: var(--text);
     }
     .task-card .meter { margin-top: 9px; }
+    /* above a group at work: what is done in it (a touch shows the window it is changed in) */
+    .acts-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 100%; margin: 0; padding: 0; border: 0; background: none; color: var(--text-2); font: inherit; text-align: start; }
+    button.acts-line { padding: 5px 0; margin: -3px 0 -2px; cursor: pointer; }
+    .acts-line .acts-one { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px 0 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: 11px; font-weight: 500; line-height: 20px; white-space: nowrap; }
+    .acts-line .i { display: block; width: 12px; height: 12px; color: var(--tint); }
+    .acts-line .acts-pen { width: 14px; height: 14px; margin-inline-start: 3px; color: var(--brand); }
+    button.acts-line:active .acts-one { border-color: var(--brand-line); background: var(--brand-soft); }
+    .acts-line.is-sent .acts-one { opacity: 0.55; }
+    .acts-line .acts-wait { display: inline; font-size: 11px; font-weight: 500; line-height: 20px; color: var(--brand); }
+    .task-acts { margin-bottom: 4px; }
+    .usage-sheet.acts-box { padding-top: 20px; text-align: start; }
+    .acts-box .danger-title { margin: 0; font-size: 16.5px; color: var(--text); text-align: center; }
+    .acts-box:focus { outline: none; }
+    .acts-who { margin: 2px 0 14px; font-size: 13px; line-height: 1.6; color: var(--text-2); text-align: center; overflow-wrap: anywhere; }
+    .acts-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .acts-tile { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 12px; border: 1.5px solid var(--line); border-radius: 13px; background: var(--surface); color: var(--text-3); font: inherit; font-size: 13px; font-weight: 500; text-align: start; cursor: pointer; }
+    .acts-tile .i { width: 17px; height: 17px; }
+    .acts-tile::after { content: ""; flex: none; width: 15px; height: 15px; margin-inline-start: auto; border: 1.5px solid var(--line-2); border-radius: 50%; }
+    .acts-tile[aria-pressed="true"] { border-color: var(--tint); background: var(--surface-2); color: var(--text); }
+    .acts-tile[aria-pressed="true"] .i { color: var(--tint); }
+    .acts-tile[aria-pressed="true"]::after { border: 0; background: var(--tint); -webkit-mask: var(--ic-check) center / contain no-repeat; mask: var(--ic-check) center / contain no-repeat; border-radius: 0; }
+    .acts-note { min-height: 58px; margin: 12px 2px 0; font-size: 12.5px; line-height: 1.65; color: var(--text-2); }
+    .acts-note span { display: block; }
+    .acts-note b { font-weight: 600; color: var(--text); }
+    .acts-note.is-bad { color: var(--bad); }
     /* a task on several groups: where each of them stands */
     .task-groups { list-style: none; margin: 10px 0 0; padding: 0; border-top: 1px solid var(--line); }
+    .task-groups .acts-line { grid-column: 1 / -1; justify-self: start; }
+    .task-groups .has-acts .group-stop { grid-row: 2 / span 2; }
     .task-groups li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 1px 10px; padding: 7px 0 6px; }
     .task-groups li + li { border-top: 1px dashed var(--line-2); }
     .task-groups li:last-child { padding-bottom: 0; }
@@ -1338,8 +1366,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .group-stop { grid-column: 3; grid-row: 1 / span 2; align-self: center; min-height: 30px; padding: 0 11px; border: 1px solid var(--bad-line); border-radius: 8px; background: none; color: var(--bad); font-size: 11.5px; font-weight: 500; }
     .group-stop:active { background: var(--bad-soft); }
     .group-stop:disabled { border-color: var(--line-2); color: var(--text-3); }
-    .task-groups i { font-style: normal; font-weight: 500; }
-    .task-groups i::before {
+    .task-groups small i { font-style: normal; font-weight: 500; }
+    .task-groups small i::before {
       content: "";
       display: inline-block;
       width: 6px;
@@ -1349,11 +1377,11 @@ EMBEDDED_PAGE = r'''<!doctype html>
       background: currentColor;
       vertical-align: 1.5px;
     }
-    .task-groups [data-state="look"] i { color: var(--brand-2); }
-    .task-groups [data-state="on"] i, .task-groups [data-state="done"] i { color: var(--ok); }
-    .task-groups [data-state="over"] i { color: var(--warn); }
-    .task-groups [data-state="skip"] i { color: var(--bad); }
-    .task-groups [data-state="done"] i::before {
+    .task-groups [data-state="look"] small i { color: var(--brand-2); }
+    .task-groups [data-state="on"] small i, .task-groups [data-state="done"] small i { color: var(--ok); }
+    .task-groups [data-state="over"] small i { color: var(--warn); }
+    .task-groups [data-state="skip"] small i { color: var(--bad); }
+    .task-groups [data-state="done"] small i::before {
       width: 11px;
       height: 11px;
       margin-inline-end: 3px;
@@ -2581,6 +2609,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .bot-group b { display: block; text-align: right; font-size: 13px; font-weight: 600; line-height: 1.55; overflow-wrap: anywhere; }
     .bot-group span { display: block; font-size: 12px; line-height: 1.65; color: var(--text-3); overflow-wrap: anywhere; }
     .bot-group span.is-bad { color: var(--warn); }
+    .bot-group .acts-line { margin-top: -5px; }
+    .bot-group:has(.acts-line)::before { margin-top: 5px; }
     .bot-list > .bot-tells { cursor: pointer; }
     .bot-why { display: block; padding: 2px 0 0; border: 0; background: none; color: var(--brand); font: inherit; font-size: 12px; font-weight: 600; line-height: 1.65; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
     .bot-line { display: flex; gap: 9px; font-size: 12.5px; line-height: 1.65; }
@@ -2971,6 +3001,18 @@ EMBEDDED_PAGE = r'''<!doctype html>
     </div>
   </div>
 </div>{% endif %}
+<div id="acts-box" class="pc-backdrop pc-center" hidden>
+  <div class="usage-sheet danger-box acts-box" role="dialog" aria-modal="true" aria-labelledby="acts-title" aria-describedby="acts-who" tabindex="-1">
+    <b id="acts-title" class="danger-title">تعديل الإجراءات</b>
+    <p id="acts-who" class="acts-who" dir="auto"></p>
+    <div id="acts-tiles" class="acts-tiles" role="group" aria-labelledby="acts-title"></div>
+    <p id="acts-note" class="acts-note" role="status"></p>
+    <div class="usage-foot">
+      <button id="acts-no" class="btn btn-ghost" type="button">إلغاء</button>
+      <button id="acts-yes" class="btn btn-pine" type="button" disabled>تأكيد</button>
+    </div>
+  </div>
+</div>
 <div id="fails-box" class="pc-backdrop" hidden>
   <div class="usage-sheet" role="dialog" aria-modal="true" aria-labelledby="fails-title">
     <div class="usage-head">
@@ -3594,8 +3636,123 @@ EMBEDDED_PAGE = r'''<!doctype html>
   function roundTime(group) {
     return group.begun ? "من " + clockOf(group.begun) + (group.end ? " إلى " + clockOf(group.end) : "") : "";
   }
-  function paintTaskGroups(box, groups, stop) {    // (stop: while the task runs, each of them can be stopped alone)
-    const now = JSON.stringify([groups, stop ? [...stop.asked] : null]);
+  // What is done in a group at work shows above it, and is changed there: a touch only shows «تعديل الإجراءات», and what is
+  // chosen in it is asked of the task once «تأكيد» is pressed.
+  const ACT_WORDS = {repost: "إعادة نشر", like: "إعجاب", bookmark: "مرجعية", comment: "تعليق"};
+  const actsBox = document.getElementById("acts-box");
+  const actsYes = document.getElementById("acts-yes");
+  const actsSent = new Map();              // (what was asked for in a group, until the task says that it took it)
+  let actsFor = null;                      // (what the window shows: the task, the group, what was done there and what is chosen now)
+  function actsWaiting() {
+    actsSent.forEach((sent, key) => { if (Date.now() > sent.until) actsSent.delete(key); });
+    return [...actsSent.keys()].join();
+  }
+  function actsLine(job, row, open, repaint) {     // (job: {id, key, over: the window shows over the bot's}; open: it can be changed)
+    const key = job.id + " " + row.id, told = onlyActs(row.actions);
+    if (actsSent.has(key) && actsSent.get(key).acts.join() === told.join()) actsSent.delete(key);
+    const sent = open && actsSent.get(key), acts = sent ? sent.acts : told;
+    const line = document.createElement(open ? "button" : "div");
+    line.className = "acts-line" + (sent ? " is-sent" : "");
+    acts.forEach((act) => {
+      const one = document.createElement("span");
+      one.className = "acts-one c-" + act;
+      one.innerHTML = '<i class="i ' + ACT_ICONS[act] + '" aria-hidden="true"></i>';
+      one.append(ACT_WORDS[act]);
+      line.append(one);
+    });
+    if (sent) {
+      const wait = document.createElement("span");
+      wait.className = "acts-wait";
+      wait.textContent = "يُطبَّق…";
+      line.append(wait);
+    }
+    if (!open) return line;
+    line.type = "button";
+    line.setAttribute("aria-label", "إجراءات " + (row.name || row.label) + ": " + acts.map((act) => ACT_WORDS[act]).join("، ") + ". تعديل");
+    if (!sent) line.insertAdjacentHTML("beforeend", '<i class="i i-edit acts-pen" aria-hidden="true"></i>');
+    line.addEventListener("click", (event) => { event.stopPropagation(); openActs(job, row, acts, repaint); });
+    return line;
+  }
+  const actsTiles = ACTS.map((act) => {
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "acts-tile c-" + act;
+    tile.innerHTML = '<i class="i ' + ACT_ICONS[act] + '" aria-hidden="true"></i>';
+    tile.append(ACT_WORDS[act]);
+    tile.addEventListener("click", () => {
+      if (!actsFor || actsFor.busy) return;
+      actsFor.acts = ACTS.filter((one) => actsFor.acts.includes(one) !== (one === act));
+      paintActs();
+    });
+    document.getElementById("acts-tiles").append(tile);
+    return tile;
+  });
+  function paintActs(wrong) {
+    const {was, acts, busy} = actsFor, note = document.getElementById("acts-note");
+    const added = acts.filter((act) => !was.includes(act)), gone = was.filter((act) => !acts.includes(act));
+    actsTiles.forEach((tile, at) => tile.setAttribute("aria-pressed", acts.includes(ACTS[at]) ? "true" : "false"));
+    const say = (title, list, words) => {
+      if (!list.length) return;
+      const line = document.createElement("span"), head = document.createElement("b");
+      head.textContent = title + list.map((act) => ACT_WORDS[act]).join("، ");
+      line.append(head, words);
+      note.append(line);
+    };
+    note.classList.toggle("is-bad", Boolean(wrong));
+    note.textContent = wrong || (!acts.length ? "اختر إجراءً واحدًا على الأقل." : added.length || gone.length ? "" : "اختر ما يُنفَّذ في هذا القروب.");
+    if (!note.textContent) {
+      say("يُضاف: ", added, "، حتى على ما اكتمل من تغريدات الفترة.");
+      say("يتوقف: ", gone, " من التغريدة التالية.");
+      const kept = document.createElement("span");
+      kept.textContent = "ويُحفظ للقروب في المرات القادمة.";
+      note.append(kept);
+    }
+    actsYes.disabled = busy || !acts.length || !(added.length || gone.length);
+    actsYes.classList.toggle("is-busy", busy);
+    actsYes.textContent = busy ? "يُطبَّق…" : "تأكيد";
+  }
+  function openActs(job, row, was, repaint) {
+    actsFor = {job, id: row.id, was, acts: was.slice(), repaint, busy: false, since: Date.now()};
+    document.getElementById("acts-who").textContent = row.name || row.label;
+    paintActs();
+    actsBox.hidden = false;
+    try { history.pushState(job.over ? {ggBot: 1, ggActs: 1} : {ggActs: 1}, ""); } catch (_) {}         // («back» closes it alone)
+    try { actsBox.firstElementChild.focus({preventScroll: true}); } catch (_) {}
+  }
+  function hideActs() { actsBox.hidden = true; actsFor = null; }
+  function closeActs() { if ((history.state || {}).ggActs) history.back(); else hideActs(); }
+  window.addEventListener("popstate", () => { if (!(history.state || {}).ggActs) hideActs(); });
+  document.getElementById("acts-no").addEventListener("click", closeActs);
+  actsBox.addEventListener("click", (event) => { if (event.target === actsBox && actsFor && Date.now() - actsFor.since > 400) closeActs(); });       // (not the second touch of two)
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !actsBox.hidden) closeActs(); });
+  actsYes.addEventListener("click", async () => {
+    const now = actsFor;
+    if (!now || now.busy) return;
+    now.busy = true;
+    paintActs();
+    let said = null;
+    try {
+      said = await postJson("/group-acts", {
+        job_id: now.job.id, job_key: now.job.key, group: now.id, actions: now.acts,
+        gemini_api_key: geminiKey.value.trim(), gemini_model: geminiModel.value.trim(), reply_voice: selectedVoice()
+      }, 60000);
+    } catch (_) {}
+    now.busy = false;
+    if (said && said.success) {
+      actsSent.set(now.job.id + " " + now.id, {acts: now.acts, until: Date.now() + 180000});
+      if (groupOf(now.id) && (!now.job.token || now.job.token === activeToken)) {      // (done there the next time too)
+        setActs(now.id, now.acts);
+        paintGroups();
+        keepGroups();
+      }
+      now.repaint();
+      if (actsFor === now) closeActs();
+    } else if (actsFor === now) paintActs((said && said.message) || "تعذّر الاتصال. أعد المحاولة.");
+  });
+  const ACTS_OPEN = ["look", "wait", "open", "on", "over", "say"];       // (a group in one of these states is at work)
+
+  function paintTaskGroups(box, groups, stop, acts) {    // (stop: while the task runs, each of them can be stopped alone; acts: the line above it)
+    const now = JSON.stringify([groups, stop ? [...stop.asked] : null, actsWaiting()]);
     if (box.shown === now) return;
     box.shown = now;
     box.hidden = groups.length < 2;
@@ -3613,6 +3770,10 @@ EMBEDDED_PAGE = r'''<!doctype html>
       state.textContent = GROUP_STATES[group.state] || "";
       const rest = [roundTime(group), group.note, group.missed ? "لم يكتمل في " + tweetsCount(group.missed) : ""].filter(Boolean);
       line.append(state, rest.length ? " · " + rest.join(" · ") : "");
+      if (ACTS_OPEN.concat("done").includes(group.state)) {
+        item.classList.add("has-acts");
+        item.append(acts(group));
+      }
       item.append(who, count, line);
       if (stop && ["look", "on", "over", "wait"].includes(group.state)) {
         const off = document.createElement("button");
@@ -3643,7 +3804,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     const card = document.createElement("article");
     card.className = "task-card";
     card.dataset.token = task.token || "";
-    card.innerHTML = '<div class="progress-top"><div><h3></h3><p class="task-phase"></p><p class="task-msg"></p><button class="task-fails ic i-alert" type="button" hidden></button></div><b class="task-count">0</b></div><div class="meter is-indeterminate"><span class="task-bar"></span></div><div class="task-actions"><button class="btn btn-ghost task-stop ic i-stop" type="button">إيقاف هذه المهمة</button><button class="btn btn-ghost task-copy ic i-copy" type="button" hidden>نسخ التغريدات</button><button class="btn task-retry ic i-rotate" type="button" hidden>إعادة المحاولة</button><button class="btn task-retry-failed ic i-rotate" type="button" hidden>إعادة المحاولة للفاشلة</button></div><ul class="task-groups" hidden></ul>';
+    card.innerHTML = '<div class="task-acts" hidden></div><div class="progress-top"><div><h3></h3><p class="task-phase"></p><p class="task-msg"></p><button class="task-fails ic i-alert" type="button" hidden></button></div><b class="task-count">0</b></div><div class="meter is-indeterminate"><span class="task-bar"></span></div><div class="task-actions"><button class="btn btn-ghost task-stop ic i-stop" type="button">إيقاف هذه المهمة</button><button class="btn btn-ghost task-copy ic i-copy" type="button" hidden>نسخ التغريدات</button><button class="btn task-retry ic i-rotate" type="button" hidden>إعادة المحاولة</button><button class="btn task-retry-failed ic i-rotate" type="button" hidden>إعادة المحاولة للفاشلة</button></div><ul class="task-groups" hidden></ul>';
     card.querySelector("h3").textContent = task.title || "مهمة";
     const stopButton = card.querySelector(".task-stop");
     const retryButton = card.querySelector(".task-retry");
@@ -3758,7 +3919,15 @@ EMBEDDED_PAGE = r'''<!doctype html>
         }
         if (task.token && task.token === tokenField.value.trim()) takeNames(groups);
       }
-      paintTaskGroups(card.querySelector(".task-groups"), groups, data.status === "running" ? groupStop : null);
+      const acts = (group) => actsLine(task, group, data.status === "running" && ACTS_OPEN.includes(group.state), () => paint(data));
+      paintTaskGroups(card.querySelector(".task-groups"), groups, data.status === "running" ? groupStop : null, acts);
+      const above = card.querySelector(".task-acts"), single = groups.length === 1 && ACTS_OPEN.concat("done").includes(groups[0].state) ? groups[0] : null;
+      const shown = JSON.stringify([single && [single.id, single.state, single.actions], data.status, actsWaiting()]);
+      if (above.shown !== shown) {               // (of a single group: above its name)
+        above.shown = shown;
+        above.hidden = !single;
+        above.replaceChildren(...(single ? [acts(single)] : []));
+      }
       card.dataset.status = data.status === "running" ? "running"
         : (data.status === "interrupted" ? "interrupted" : (data.success ? "done" : "failed"));
       const titles = {queue: "في الانتظار", login: "التحقق", prepare: "تجهيز", collect: "بحث عن البداية", act: "تنفيذ", watch: "متابعة"};
@@ -7995,6 +8164,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
         : row.state === "skip" ? "" : row.state === "done" && parting() ? "أكملتُه" : STATES[row.state] || "";
       const name = make("b", "", row.name || row.label), lines = make("div", "", name);
       name.dir = "auto";
+      if (!row.hand && ACTS_OPEN.concat("done").includes(row.state)) name.before(actsLine({id: b.kept.job_id, key: b.kept.job_key, token: b.token, over: true}, row, running() && ACTS_OPEN.includes(row.state), paint));
       if (words) lines.append(make("span", "", words + (row.missed && !rests ? "، ولم يكتمل " + row.missed : "")));
       if (row.told && row.rounds) lines.append(make("span", "", (row.told === "🔥" ? "وضعتُ 🔥" : "أرسلتُ «" + row.told + "»") + (row.rounds > 1 ? "، وأكملتُ " + HOUR_WORDS(row.rounds).replace(/ \(.*/, "") : "")));
       if (row.note) lines.append(make("span", "is-bad", row.note));
@@ -8034,10 +8204,10 @@ EMBEDDED_PAGE = r'''<!doctype html>
       const watched = groups.filter((row) => ["look", "wait", "open", "on", "over", "say"].includes(row.state)).length;
       part("sums", [bot.rounds, bot.said, watched, running()], () => [make("div", "bot-sums", ...[[bot.rounds || 0, "فترة أكملتُها"], [bot.said || 0, "«تم» أرسلتُه"], [running() ? watched : groups.length, running() ? "أراقبه الآن" : "قروب راقبتُه"]]
         .map(([n, label]) => make("div", "bot-sum", make("b", "", String(n)), make("span", "", label))))]);
-      part("live", [busy, told, own, running()], () => [[busy.concat(told), busy.length ? "أعمل فيها" : "القروبات"], [own, running() ? "أتركها لك هذه الفترة" : "تركتُها لك"]]
+      part("live", [busy, told, own, running(), actsWaiting()], () => [[busy.concat(told), busy.length ? "أعمل فيها" : "القروبات"], [own, running() ? "أتركها لك هذه الفترة" : "تركتُها لك"]]
         .flatMap(([rows, title]) => rows.length ? [make("p", "bot-part", title), make("ul", "bot-list", ...rows.map(groupLine))] : []));
       const holder = byId("bot-part-rest"), open = holder.firstElementChild && holder.firstElementChild.open, awaits = running() && !leaves();
-      part("rest", [quiet, awaits], () => {
+      part("rest", [quiet, awaits, actsWaiting()], () => {
         if (!quiet.length) return [];
         const more = make("details", "bot-more", make("summary", "", (awaits ? "أراقب " : "لم أشارك فيها: ") + groupsCount(quiet.length) + (awaits ? " لم يُفتح بعد" : "")), make("ul", "bot-list", ...quiet.map(groupLine)));
         more.open = !!open;
@@ -8141,7 +8311,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     box.addEventListener("click", (event) => { if (event.target === box) close(); });
     window.addEventListener("popstate", () => { if ((history.state || {}).ggBot) show(false); else hide(); });
     window.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape" || !b.open || !failsBox.hidden) return;
+      if (event.key !== "Escape" || !b.open || !failsBox.hidden || !actsBox.hidden) return;
       event.preventDefault();
       if (b.sure) { b.sure = false; paintFoot(); } else close();
     }, true);
@@ -12003,7 +12173,7 @@ def execute_comment_actions(page, items: list[dict], actions: list[str], api_key
 
 def _execute_comment_actions(page, items: list[dict], task_actions: list[str], api_key: str, model: str, on_progress,
                              should_stop, on_snapshot, account: str, voice: str, ahead, refused=None) -> list[dict]:
-    results: list[dict] = []
+    results, index = gone_through(items)
     total = len(items)
     failures = FailedTweets()
     limited = LimitedTweets()
@@ -12012,8 +12182,7 @@ def _execute_comment_actions(page, items: list[dict], task_actions: list[str], a
     # Where each tweet's result starts in results: going back after a pause drops them from there on.
     starts: dict[int, int] = {}
     if on_progress:
-        on_progress(0, total, "act")
-    index = -1
+        on_progress(index + 1, total, "act")
     acted = False
     while more_items(items, index, page):
         index += 1
@@ -17403,7 +17572,7 @@ def x_limit_pause(limited: LimitedTweets, results: list, starts: dict, back: int
 
 
 def visit_and_apply(page, items: list[dict], task_actions: list[str], on_progress=None, on_snapshot=None, should_stop=None, account: str = "") -> list[dict]:
-    results: list[dict] = []
+    results, index = gone_through(items)
     total = len(items)
     failures = FailedTweets()
     limited = LimitedTweets()
@@ -17412,8 +17581,7 @@ def visit_and_apply(page, items: list[dict], task_actions: list[str], on_progres
     # Where each tweet's result starts in results: going back after a pause drops them from there on.
     starts: dict[int, int] = {}
     if on_progress:
-        on_progress(0, total, "act")
-    index = -1
+        on_progress(index + 1, total, "act")
     acted = False
     while more_items(items, index, page):
         index += 1
@@ -19501,7 +19669,9 @@ class GroupsTask:
         self.dropped: set[str] = set()              # those stopped, which it has not let go yet
         self.labels = {row["id"]: row["label"] for row in rows}
         self.actions = actions                      # all of theirs (the very list its loop goes by)
-        self.open, self.looping = True, False
+        self.changes: dict[str, list[str]] = {}     # what the user changed them to in some, which it has not taken up yet
+        self.writer: tuple[str, str, str] | None = None     # (key, model, voice) of the replies first asked for as it works
+        self.open, self.looping, self.writes = True, False, False
 
     def add(self, rows: list[dict]) -> list[str] | None:
         """More groups, or some of its own again. The labels of the new ones; None when it takes no more: it is ending, it is
@@ -19512,6 +19682,8 @@ class GroupsTask:
             if not self.open or len(self.labels) + len(new) > ROUND_GROUPS_MAX or (self.looping and "comment" in asked and "comment" not in self.actions):
                 return None
             self.fresh += rows
+            for row in rows:
+                self.changes.pop(row["id"], None)
             self.labels.update(new)
             self.actions[:] = [action for action in ACTION_NAMES if action in asked or action in self.actions]
         return list(new.values())
@@ -19522,8 +19694,31 @@ class GroupsTask:
             if not self.open or group not in self.labels:
                 return False
             self.fresh = [row for row in self.fresh if row["id"] != group]
+            self.changes.pop(group, None)
             self.dropped.add(group)
         return True
+
+    def change(self, group: str, actions: list[str], writer: tuple[str, str, str]) -> bool:
+        """The user changes what is done in one of its groups (writer: what a reply is written with, when none was asked for
+        so far). False when it has no such group, or is ending."""
+        with self.lock:
+            if not self.open or group not in self.labels:
+                return False
+            waiting = [row for row in self.fresh if row["id"] == group]
+            for row in waiting:
+                row["actions"] = list(actions)
+            if not waiting:
+                self.changes[group] = list(actions)
+            if "comment" in actions and "comment" not in self.actions:
+                self.writer = writer
+            self.actions[:] = [action for action in ACTION_NAMES if action in actions or action in self.actions]
+        return True
+
+    def changed(self) -> dict[str, list[str]]:
+        """The groups whose actions were changed since the last time, each with those it has now."""
+        with self.lock:
+            changes, self.changes = self.changes, {}
+        return changes
 
     def take(self) -> tuple[set[str], list[dict]]:
         """(the groups stopped since the last time, those asked for: when one is in both, it was asked for after its stop)"""
@@ -19532,15 +19727,20 @@ class GroupsTask:
         return dropped, rows
 
     def loop(self) -> bool:
-        """The task goes on to its tweets: whether replies are asked for. (It does not begin to write any after this.)"""
+        """The task goes on to its tweets: whether replies are asked for, and its loop is the one that writes them."""
         with self.lock:
-            self.looping = True
-            return "comment" in self.actions
+            self.looping, self.writes = True, "comment" in self.actions
+            return self.writes
+
+    def starts_writing(self) -> bool:
+        """Whether a reply is asked for now, and its loop writes none: the other loop goes on from there."""
+        with self.lock:
+            return self.looping and not self.writes and "comment" in self.actions
 
     def over(self) -> bool:
         """Nothing is left to do. Whether the task ends with that (not when more was just asked for)."""
         with self.lock:
-            self.open = self.open and bool(self.fresh)
+            self.open = self.open and bool(self.fresh or self.changes)
             return not self.open
 
 
@@ -19933,6 +20133,12 @@ def more_items(items: list, index: int, page) -> bool:
     return items.task.more(index, page) if isinstance(items, RoundItems) else index + 1 < len(items)
 
 
+def gone_through(items: list) -> tuple[list[dict], int]:
+    """Where a loop begins: (the results so far, the last tweet's index). A task on groups goes over from the loop without
+    replies to the one with them when a reply is first asked for as it runs."""
+    return (list(items.task.results), items.task.done - 1) if isinstance(items, RoundItems) else ([], -1)
+
+
 def items_beside(items: list, page) -> None:
     """A tweet has just opened: what a task on groups does beside it."""
     if isinstance(items, RoundItems):
@@ -19964,6 +20170,7 @@ class RoundRun:
         self.lost = 0                               # looks cut off by the page's moves, in a row
         self.hold = 0.0                             # no look before this moment
         self.offline = self.changed = self.closed = False
+        self.page = None                            # the one its loop works in now
         self.idle = 0.0                             # since when nothing but closed groups is awaited
         self.shown: tuple = ()
         self.words = ""
@@ -20052,8 +20259,7 @@ class RoundRun:
             if had is not None and had.state not in ("skip", "stop") and row["stop"] in ("", had.stop):
                 rounds = had.rounds() if had.state == "done" else []
                 if not rounds or (rounds[-1]["at"] <= had.round and self.clock() - had.end <= ROUND_OLD):
-                    self.changed = self.changed or had.actions != row["actions"]
-                    had.actions = list(row["actions"])
+                    self.alter(had, row["actions"])
                     continue
             group = self.kind(self.taken, row)
             self.taken += 1
@@ -20063,6 +20269,26 @@ class RoundRun:
                 self.groups[self.groups.index(had)] = group
                 self.watched.pop(had.id, None)
                 self.leave(had)
+        changes = self.asked.changed()
+        for group in self.groups if changes else []:
+            self.alter(group, changes.get(group.id, group.actions))
+
+    def alter(self, group: RoundGroup, actions: list[str]) -> bool:
+        """Something else is asked for in this group from its next tweet on. What is new is done on those gone through too (see
+        arrange); what is not asked for any more is not missed where it failed. False when nothing of it is new."""
+        if group.actions == actions or group.state in ("skip", "stop"):
+            return False
+        gone = set(group.actions) - set(actions)
+        group.actions, self.changed = list(actions), True
+        trace_click(f"القروب {group.id[-6:]}: الإجراءات من الآن: {' '.join(actions)}")
+        asked = lambda one, action: action not in gone or any(other.at in one["g"] and action in other.actions for other in self.groups if other.state != "stop")
+        for item in self.items[self.done:] if gone else []:
+            if group.at in item["g"]:
+                item["only"] = [action for action in item["only"] if asked(item, action)]
+        for row in self.results if gone else []:
+            if group.at in (row.get("g") or ()):    # (a new dict: the page may be reading this one)
+                row["actions"] = {action: note for action, note in row["actions"].items() if asked(row, action) or not action_failed(note)}
+        return True
 
     def admit(self, page) -> None:
         """(Between two tweets.) The groups added to this task since it began: found where they stand, as the first ones were."""
@@ -20162,7 +20388,8 @@ class RoundRun:
 
     def arrange(self, index: int) -> None:
         """The tweets still to come, anew from what the groups sent: first those of the round that began first, each group's
-        oldest first. (Those gone through stay, and the next one: its reply may be being written.)"""
+        oldest first. (Those gone through stay, and the next one, while something is asked for on it: its reply may be being
+        written.)"""
         self.changed = False
         for group in self.groups:
             group.judge()
@@ -20186,6 +20413,8 @@ class RoundRun:
                 else:
                     rest[tweet] = {"url": url, "text": "تغريدة", "only": missing, "g": [group.at]}
             group.placed = set(group.tweets)
+        if waiting is not None and not waiting["only"]:
+            kept -= 1
         fresh = set(rest) - {tweet_status_id(item["url"]) for item in self.items[kept:]}
         self.items[kept:] = list(rest.values())
         for group in self.groups if fresh else []:
@@ -20307,10 +20536,12 @@ class RoundRun:
     def more(self, index: int, page) -> bool:
         """(Between two tweets, and after the last.) Whether there is another. Until one comes it is waited for here, as long
         as a group may still send some."""
-        self.done, self.working = index + 1, True
+        self.done, self.working, self.page = index + 1, True, page
         try:
             while not self.should_stop():
                 self.enrol()
+                if self.asked.starts_writing():
+                    return False
                 if self.watch is None:
                     self.admit(page)
                 self.news(page, index + 1 < len(self.items))
@@ -20398,6 +20629,9 @@ class RoundRun:
         self.show()
         return False
 
+    def tweets(self) -> int:
+        return len({tweet_status_id(item["url"]) for item in self.items})
+
     def waiting_words(self) -> str:
         several = len(self.groups) > 1
         on = [group for group in self.groups if group.state in ("on", "over")]
@@ -20408,7 +20642,7 @@ class RoundRun:
             return "أُغلق الدعم. نظرة أخيرة على ما أُرسل في آخر لحظة…"
         if on:
             where = f" في {groups_count(sum(group.state == 'on' for group in on))}" if several else ""
-            return (f"نُفّذ كل ما أُرسل حتى الآن ({len(self.items)} تغريدة)" if self.items else "لم تُرسل تغريدات بعد") + \
+            return (f"نُفّذ كل ما أُرسل حتى الآن ({self.tweets()} تغريدة)" if self.items else "لم تُرسل تغريدات بعد") + \
                 f"، والدعم ما زال مفتوحًا{where}: كل تغريدة جديدة تُنفَّذ فور إرسالها."
         left = ROUND_AWAIT_SECONDS - (time.monotonic() - self.idle if self.idle else 0)
         return f"الدعم مغلق الآن{' في القروبات الباقية' if several and self.items else ''}: ينتظر فتحه (حتى {max(1, math.ceil(left / 60))} دقيقة)."
@@ -20426,7 +20660,7 @@ class RoundRun:
             if group.state == "stop":
                 return True, f"أُوقف التنفيذ على {group.name} بعد {count} تغريدة."
             return False, f"نُفّذت {count} تغريدة من {group.name}، ثم توقفت متابعته: {group.note}" if total else group.note
-        said = [f"اكتمل التنفيذ على {len(self.items)} تغريدة في {groups_count(len(done))}."] if done else []
+        said = [f"اكتمل التنفيذ على {self.tweets()} تغريدة في {groups_count(len(done))}."] if done else []
         left: dict[str, list[str]] = {}             # (what each reason left out)
         for group in self.groups:
             if group.state == "skip":
@@ -20779,6 +21013,8 @@ class JobStopped(Exception):
 
 # Arguments of each group task, kept in memory so the retry button can continue it.
 job_run_args: dict[str, tuple] = {}
+# What each bot at work goes by: job -> its BotTask.
+bot_tasks: dict[str, "BotTask"] = {}
 
 
 class BrowserClosed(Exception):
@@ -21077,14 +21313,20 @@ def run_group_job(job_id: str, auth_token: str, pin: str, title: str, requested_
                     else:
                         on_progress(len(prefix) + done, len(items), "act")
 
+                writer = (gemini_api_key, gemini_model, reply_voice)
                 try:
-                    if groups.loop() if task is not None else "comment" in actions:
-                        fresh = execute_comment_actions(
-                            page, pending, actions, gemini_api_key, gemini_model, on_act,
-                            lambda: job_cancelled(job_id), snapshot, profile_key(auth_token), reply_voice,
-                        )
-                    else:
-                        fresh = visit_and_apply(page, pending, actions, on_act, snapshot, lambda: job_cancelled(job_id), profile_key(auth_token))
+                    while True:
+                        if groups.loop() if task is not None else "comment" in actions:
+                            key, model, voice = task is not None and groups.writer or writer
+                            fresh = execute_comment_actions(
+                                page, pending, actions, key, model, on_act,
+                                lambda: job_cancelled(job_id), snapshot, profile_key(auth_token), voice,
+                            )
+                        else:
+                            fresh = visit_and_apply(page, pending, actions, on_act, snapshot, lambda: job_cancelled(job_id), profile_key(auth_token))
+                        if task is None or not groups.starts_writing():
+                            break
+                        page, task.results = task.page, fresh       # (a reply was asked for: on from here, in the loop that writes them)
                 except TweetsKeptFailing as stop:
                     fresh, stopped_at, stop_why = stop.results, len(prefix) + stop.at, getattr(stop, "why", "open")
                 results = prefix + fresh
@@ -22233,6 +22475,18 @@ class BotRun(RoundRun):
                 quiet = not opened and (name_sign(name or group.name) < 0 or group.hand > 0)       # (closed: these are its members' «تم»s; or left to the user)
                 group.hot = group.hot or not quiet or now - group.asked >= BOT_CLOSED_LOOK
 
+    def alter(self, group: RoundGroup, actions: list[str]) -> bool:
+        if not super().alter(group, actions):
+            return False
+        self.redo = [item for item in self.redo if item["only"]]
+        if group.state != "done":
+            self.note("acts", "غيّرتَ إجراءاته. أنفّذ فيه الآن: " + "، ".join(BUTTON_WORDS[action] for action in actions), group)
+        return True
+
+    def services(self) -> list[str]:
+        """All that is done in its groups now."""
+        return [action for action in ACTION_NAMES if any(action in group.actions for group in self.groups if group.state not in ("skip", "stop"))]
+
     def beside(self, page) -> None:
         if self.watch is None:
             groups, listed = self.due()[:6], self.list_due(False)
@@ -22795,7 +23049,7 @@ def run_bot(job_id: str, auth_digest: str, auth_token: str, pin: str, task: BotT
         if not bot_allowed():
             return BOT_OFF
         had = task_pass(account)
-        refused = task_may_start(account, task.actions, bot=True)
+        refused = task_may_start(account, run.services(), bot=True)
         if refused:
             with _task_passes_lock:                 # (the rounds it is in go on to their end)
                 _task_passes[account] = had
@@ -22850,11 +23104,14 @@ def run_bot(job_id: str, auth_digest: str, auth_token: str, pin: str, task: BotT
                     begun = True
                 while True:
                     if task.loop():
-                        execute_comment_actions(run.page, run.items, task.actions, gemini_api_key, gemini_model, on_act, stopped, snapshot, account, reply_voice)
+                        key, model, voice = task.writer or (gemini_api_key, gemini_model, reply_voice)
+                        execute_comment_actions(run.page, run.items, task.actions, key, model, on_act, stopped, snapshot, account, voice)
                     else:
                         visit_and_apply(run.page, run.items, task.actions, on_act, snapshot, stopped, account)
                     if stopped():
                         raise JobStopped
+                    if task.starts_writing():       # (a reply was asked for: on from here, in the loop that writes them)
+                        continue
                     if task.turn != "anew":
                         break
                     run.resume(run.page, False)
@@ -22909,6 +23166,7 @@ def run_bot(job_id: str, auth_digest: str, auth_token: str, pin: str, task: BotT
         finally:
             with jobs_lock:
                 left_open = (jobs.get(job_id) or {}).get("status") == "running"
+                bot_tasks.pop(job_id, None)
             if left_open:                           # (whatever happened, it does not show as working for ever)
                 publish(status="done", success=False, message="توقف البوت.")
             account_line_leave(auth_digest, job_id)
@@ -25114,9 +25372,9 @@ def bot_run_endpoint(access_path: str):
     kept = keep_bot(auth_token, tweet=tweet, job_id=job_id, job_key=job_key, **{name: data[name] for name in ("hours", "every") if name in data})
     save_screen(auth_token=auth_token, chat_pin=pin)
     account_line_join(auth_digest, job_id)
+    task = bot_tasks[job_id] = BotTask(groups, actions, tweet, kept["hours"], kept["ways"], kept["sent"], kept["twice"])
     threading.Thread(target=run_bot, daemon=True, args=(
-        job_id, auth_digest, auth_token, pin, BotTask(groups, actions, tweet, kept["hours"], kept["ways"], kept["sent"], kept["twice"]), gemini_api_key, gemini_model,
-        voice if voice in REPLY_VOICES else DEFAULT_REPLY_VOICE)).start()
+        job_id, auth_digest, auth_token, pin, task, gemini_api_key, gemini_model, voice if voice in REPLY_VOICES else DEFAULT_REPLY_VOICE)).start()
     return jsonify(success=True, job_id=job_id, job_key=job_key)
 
 
@@ -25268,6 +25526,17 @@ def stop_job_endpoint(access_path: str):
     return jsonify(success=True, message="جارٍ إيقاف التنفيذ.")
 
 
+def working_task(data: dict) -> GroupsTask | None:
+    """The task on groups (or the bot) the page names, while it works; None when there is none, or it is not this page's."""
+    job_id = str(data.get("job_id") or "").strip()
+    with jobs_lock:
+        job = jobs.get(job_id)
+        mine = bool(job) and (job_key_matches(job, str(data.get("job_key") or "").strip())
+                              or (bool(job.get("owner")) and job.get("owner") == session.get("csrf_token", "")))
+        task = bot_tasks.get(job_id) or (job_run_args.get(job_id) or (None,))[-1] if mine and job.get("status") == "running" else None
+    return task if isinstance(task, GroupsTask) else None
+
+
 @app.post("/<access_path>/group-stop")
 def stop_group_endpoint(access_path: str):
     """One of a task's groups is stopped, and the others go on."""
@@ -25276,14 +25545,36 @@ def stop_group_endpoint(access_path: str):
     data = request.get_json(silent=True) or {}
     if not csrf_ok(data):
         return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
-    job_id = str(data.get("job_id") or "").strip()
-    with jobs_lock:
-        job = jobs.get(job_id)
-        mine = bool(job) and (job_key_matches(job, str(data.get("job_key") or "").strip())
-                              or (bool(job.get("owner")) and job.get("owner") == session.get("csrf_token", "")))
-        task = (job_run_args.get(job_id) or (None,))[-1] if mine and job.get("status") == "running" else None
-    if not isinstance(task, GroupsTask) or not task.drop("g" + group_digits(data.get("group"))):
+    task = working_task(data)
+    if task is None or isinstance(task, BotTask) or not task.drop("g" + group_digits(data.get("group"))):
         return jsonify(success=False, message="هذا القروب لا يعمل الآن."), 404
+    return jsonify(success=True)
+
+
+@app.post("/<access_path>/group-acts")
+def change_group_endpoint(access_path: str):
+    """What is done in one of the groups a task, or the bot, works in is changed, from its next tweet on."""
+    if not hmac.compare_digest(access_path, ACCESS_PATH):
+        abort(404)
+    data = request.get_json(silent=True) or {}
+    if not csrf_ok(data):
+        return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
+    actions = [action for action in ACTION_NAMES if isinstance(data.get("actions"), list) and action in data["actions"]]
+    if not actions:
+        return jsonify(success=False, message="اختر إجراءً واحدًا على الأقل."), 400
+    task, over = working_task(data), "انتهى العمل في هذا القروب. نفّذ عليه من جديد بما تريده."
+    if task is None:
+        return jsonify(success=False, message=over), 404
+    gemini_api_key, gemini_model, missing = comment_keys(data, actions)
+    if missing:
+        return jsonify(success=False, message=missing), 400
+    if control_configured() and _current_token():
+        billing_refresh()
+        if not services_affordable(actions):
+            return jsonify(success=False, message=balance_short_message()), 402
+    voice = str(data.get("reply_voice") or DEFAULT_REPLY_VOICE)
+    if not task.change("g" + group_digits(data.get("group")), actions, (gemini_api_key, gemini_model, voice if voice in REPLY_VOICES else DEFAULT_REPLY_VOICE)):
+        return jsonify(success=False, message=over), 404
     return jsonify(success=True)
 
 

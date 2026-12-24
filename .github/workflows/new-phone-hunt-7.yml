@@ -44,12 +44,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: the page of admins, android: '37.0', build: debug, steps: prepare cut_and_look}
-          - {what: the page of admins, android: '37.2', build: debug, steps: prepare cut_and_look}
-          - {what: the page of admins, android: '36', build: debug, steps: prepare cut_and_look}
-          - {what: removed after the switch, android: '29', build: debug, steps: prepare create sim by_android quiet taken_away removed elsewhere}
-          - {what: removed after the switch, android: '33', build: debug, steps: prepare create sim by_android quiet taken_away removed elsewhere}
-          - {what: removed after the switch, android: '37.2', build: debug, steps: prepare create sim by_android quiet taken_away removed elsewhere}
+          - {what: 'apps and address once more', android: '37.2', build: release, steps: prepare by_hand given_up cut_short create store copy locked file sim sim_lost crash server server_lost switching carrier remove reboot update delete}
+          - {what: 'apps and address once more, 2', android: '37.2', build: release, steps: prepare by_hand given_up cut_short create store copy locked file sim sim_lost crash server server_lost switching carrier remove reboot update delete}
+          - {what: 'restart after restart', android: '37.2', build: release, steps: prepare create copy sim reboot reboot reboot reboot reboot reboot delete}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7

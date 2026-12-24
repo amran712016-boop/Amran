@@ -95,8 +95,49 @@ jobs:
           path: jihazi-thani/ci/out
           retention-days: 3
 
+  # the signed file in dist/, exactly as a person receives it, over the version they had
+  finished:
+    if: "!contains(github.event.head_commit.message, '[compile]')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34, 35]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: pip install --quiet uiautomator2 || true
+      - name: Verify the signature with Android's own tool
+        run: |
+          mkdir -p ci/out
+          T=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          for f in dist/*.apk; do echo "$f"; $T/apksigner verify --print-certs --min-sdk-version 28 "$f"; $T/zipalign -c -p 4 "$f" && echo aligned; $T/aapt2 dump badging "$f" | grep -E "^package|sdkVersion|targetSdk|native-code|application-label:"; done | tee ci/out/signature.txt
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Update and use it
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disable-animations: true
+          working-directory: jihazi-thani
+          script: timeout 1000 python3 ci/update.py ci/old/jihazi-1.1.apk dist/jihazi-thani-2.0.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seen-finished-${{ matrix.api }}
+          path: jihazi-thani/ci/out
+          retention-days: 3
+
   publish:
-    needs: [build, try]
+    needs: [build, try, finished]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

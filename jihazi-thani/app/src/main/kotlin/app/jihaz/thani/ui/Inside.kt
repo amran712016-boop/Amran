@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -35,7 +33,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.jihaz.thani.AppItem
 import app.jihaz.thani.Apps
@@ -53,11 +50,7 @@ fun InsideTab(desk: Desk, now: Desk.Now, link: Link.State, hands: Hands, pad: Pa
     val on = link.phase == Link.Phase.ON
 
     LazyVerticalGrid(
-        GridCells.Adaptive(82.dp), Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            pad.calculateStartPadding(LayoutDirection.Rtl) + 16.dp, pad.calculateTopPadding() + 14.dp,
-            pad.calculateEndPadding(LayoutDirection.Rtl) + 16.dp, pad.calculateBottomPadding() + 28.dp,
-        ),
+        GridCells.Adaptive(82.dp), Modifier.fillMaxSize().padding(pad), contentPadding = PaddingValues(16.dp, 14.dp, 16.dp, 28.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {

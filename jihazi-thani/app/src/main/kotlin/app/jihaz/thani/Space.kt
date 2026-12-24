@@ -90,10 +90,14 @@ object Space {
     val samsung: Boolean get() = Build.MANUFACTURER.equals("samsung", true)
 
     /** Samsung burns this mark when the phone's system was ever replaced. Null when the phone does not say. */
-    fun knox(): Boolean? = if (!samsung) null else when (prop("ro.boot.warranty_bit").ifEmpty { prop("ro.warranty_bit") }) {
-        "1" -> true
-        "0" -> false
-        else -> null
+    fun knox(): Boolean? = mark
+
+    private val mark: Boolean? by lazy {
+        if (!samsung) null else when (prop("ro.boot.warranty_bit").ifEmpty { prop("ro.warranty_bit") }) {
+            "1" -> true
+            "0" -> false
+            else -> null
+        }
     }
 
     fun prop(name: String): String = runCatching {
@@ -102,8 +106,12 @@ object Space {
 
     fun developer(c: Context) = Settings.Global.getInt(c.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) != 0
 
-    /** Samsung's own locked folder, when this phone has it. */
-    fun folder(c: Context): Intent? = c.packageManager.getLaunchIntentForPackage("com.samsung.knox.securefolder")
+    private const val FOLDER = "com.samsung.knox.securefolder"
+
+    /** Samsung's own locked folder: whether this phone has it, and the way in once it has been set up. */
+    fun hasFolder(c: Context) = samsung && runCatching { c.packageManager.getPackageInfo(FOLDER, 0) }.isSuccess
+
+    fun folder(c: Context): Intent? = c.packageManager.getLaunchIntentForPackage(FOLDER)
 
     /** Apps of the phone itself that should go out through the second address. */
     fun picks(c: Context): Set<String> =

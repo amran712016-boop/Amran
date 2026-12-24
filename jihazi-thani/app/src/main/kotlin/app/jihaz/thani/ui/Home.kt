@@ -48,7 +48,7 @@ fun HomeTab(desk: Desk, now: Desk.Now, link: Link.State, hands: Hands, pad: Padd
     var menu by remember { mutableStateOf<WebDevice?>(null) }
     var gone by remember { mutableStateOf<Pair<WebDevice, Boolean>?>(null) }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(pad).padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 28.dp)) {
+    Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 28.dp)) {
         Text("جهازي الثاني", color = paint.ink, style = Type.screen)
         PhoneLine(now)
         Spacer(Modifier.height(18.dp))

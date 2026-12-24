@@ -14,6 +14,24 @@ def start(user="0", extra=""):
     time.sleep(2.5)
 
 
+def fresh(user="0"):
+    """Our own screen with its three tabs in sight, wherever the last step left off."""
+    start(user)
+    for _ in range(5):
+        ns = nodes()
+        if find("^الفحص$", ns) and find("^العنوان$", ns):
+            return
+        allow_notes()
+        key("KEYCODE_BACK")
+        time.sleep(1)
+        start(user)
+
+
+def top():
+    for _ in range(3):
+        swipe_down()
+
+
 def on_screen(n=400):
     return " | ".join(texts())[:n]
 
@@ -75,6 +93,7 @@ def first():
 
 
 def new_web(name):
+    tab("الأجهزة")
     if not tap("^أضف جهاز ويب$", 3, 2):
         tap("^أضف جهازًا$", 3, 2)
     tap("اسمه، مثل", 5, 0)
@@ -129,9 +148,7 @@ def web():
     time.sleep(1)
     shot("web_back")
     check("back returns to its sites", find("^مواقعه$"), on_screen())
-    key("KEYCODE_BACK")
-    time.sleep(1.5)
-    start()
+    fresh()
     new_web("Shop")
     ok = wait("^مواقعه$", 20)
     check("a second web device opens at once", ok, on_screen())
@@ -143,7 +160,8 @@ def web():
     names = [x[2] for x in h]
     say("  visitors:", [(x[2], x[3]) for x in h])
     check("each web device has accounts of its own", len(set(names)) == 2, names)
-    start()
+    fresh()
+    tab("الأجهزة")
     time.sleep(1)
     shot("two_web")
     tap("^Work$", 8, 3)
@@ -154,7 +172,7 @@ def web():
     h = server.hits("/alpha")
     check("the first one still knows its visitor", names and h[-1][2] == names[0], [(x[2], x[3]) for x in h])
     # the address goes away: nothing may load
-    start()
+    fresh()
     tab("العنوان")
     time.sleep(1)
     shot("address_on")
@@ -163,9 +181,6 @@ def web():
     tab("الأجهزة")
     shot("web_off")
     t = time.time()
-    sh("am start -n %s/.web.Web1" % PKG)
-    time.sleep(1)
-    start()
     tap("^Work$", 8, 3)
     time.sleep(4)
     shot("web_blocked")
@@ -174,7 +189,8 @@ def web():
 
 def wifi():
     say("== a Wi-Fi link of its own")
-    start()
+    sh("am force-stop " + PKG)
+    fresh()
     tab("العنوان")
     tap("^واي فاي بعنوان مستقل$", 8, 3)
     time.sleep(2)
@@ -215,19 +231,19 @@ def wifi():
 def picks():
     say("== an app of the phone on the second address")
     say(adb("install", "--user", "0", "-r", probe, timeout=120))
-    start()
+    fresh()
     tab("العنوان")
     tap("^اختر$", 8, 4)
     time.sleep(1.5)
     tap("ابحث عن تطبيق", 5, 0)
     sh("input text Probe")
     time.sleep(1)
-    tap("^Probe$", 5, 0)
+    tap("^Probe$", 5, 0, last=True)
+    time.sleep(.5)
     shot("picks")
     tap("^احفظ", 5, 0)
     time.sleep(1)
-    for _ in range(3):
-        swipe_down()
+    top()
     tap("^بيانات الشريحة$", 8, 3)
     time.sleep(2)
     shot("vpn_question")
@@ -240,18 +256,16 @@ def picks():
     seen = on_screen(600)
     check("the chosen app goes through the tunnel", "tun" in seen and "Hello" in seen and server.hits("/probe", t), seen)
     check("a large page and names work through it", "big 3000000" in seen and "NAME " in seen, seen)
-    start()
-    for _ in range(3):
-        swipe_down()
-    time.sleep(1)
+    fresh()
+    tab("العنوان")
+    top()
     shot("traffic")
     check("the traffic is counted", find("MB$"), on_screen(500))
     tap("^افحص العنوانين الآن$", 6, 5)
     time.sleep(9)
     shot("outside")
     say("  outside:", on_screen(900))
-    for _ in range(3):
-        swipe_down()
+    top()
     tap("^أوقف الاتصال المستقل$", 8, 2)
     time.sleep(2)
 
@@ -273,10 +287,9 @@ def setup_steps():
 
 def create():
     say("== the isolated space, the usual way")
-    start()
+    fresh()
     tab("الأجهزة")
-    for _ in range(3):
-        swipe_down()
+    top()
     tap("^أنشئ الجهاز الثاني$")
     time.sleep(1)
     shot("create")
@@ -295,7 +308,7 @@ def inside(way="usual"):
         return
     start(u)
     allow_notes()
-    wait("^تطبيقاته$", 40)
+    wait("^أضف تطبيقات$", 40)
     time.sleep(3)
     shot("inside_" + way)
     say("  inside:", on_screen(900))
@@ -320,7 +333,7 @@ def copy():
     u = (spaces() or [""])[0]
     if PROBE not in sh("pm list packages --user 0"):
         adb("install", "--user", "0", "-r", probe, timeout=120)
-    start()
+    fresh()
     tab("الأجهزة")
     time.sleep(1)
     shot("home_ready")
@@ -329,7 +342,8 @@ def copy():
     tap("ابحث عن تطبيق", 5, 0)
     sh("input text Probe")
     time.sleep(1)
-    tap("^Probe$", 5, 0)
+    tap("^Probe$", 5, 0, last=True)
+    time.sleep(.5)
     shot("copy_choose")
     tap("^انسخ", 5, 0)
     time.sleep(3)
@@ -365,7 +379,9 @@ def copy():
 def lock():
     say("== the lock")
     u = (spaces() or [""])[0]
-    start(u)
+    if not check("there is a space to try", u):
+        return
+    fresh(u)
     tab("العنوان")
     tap("^أوقف الاتصال المستقل$", 8, 2)
     time.sleep(3)
@@ -388,7 +404,9 @@ def lock():
 def freeze():
     say("== freezing")
     u = (spaces() or [""])[0]
-    start(u)
+    if not check("there is a space to try", u):
+        return
+    fresh(u)
     tab("تطبيقاته")
     time.sleep(1)
     n = wait("^Probe$", 5)
@@ -415,7 +433,9 @@ def freeze():
 def wipe():
     say("== deleting the space")
     u = (spaces() or [""])[0]
-    start(u)
+    if not check("there is a space to try", u):
+        return
+    fresh(u)
     tab("الفحص")
     time.sleep(1)
     shot("check_inside")
@@ -430,7 +450,7 @@ def wipe():
 def wireless():
     say("== the isolated space, the wireless way")
     root(False)
-    start()
+    fresh()
     tab("الأجهزة")
     time.sleep(2)
     shot("home_again")
@@ -510,7 +530,9 @@ def taken():
         sh("pm remove-user " + u)
         time.sleep(4)
     say(sh("pm create-user --profileOf 0 --managed Other"), sh("pm list users"))
-    start()
+    sh("am force-stop --user 0 " + PKG)
+    fresh()
+    tab("الأجهزة")
     time.sleep(2)
     tap("^أنشئ الجهاز الثاني$", 8, 2)
     time.sleep(1)
@@ -535,7 +557,8 @@ def taken():
 def night():
     say("== dark")
     sh("cmd uimode night yes")
-    start()
+    fresh()
+    tab("الأجهزة")
     time.sleep(1)
     shot("dark_home")
     tab("العنوان")
@@ -545,7 +568,39 @@ def night():
     sh("cmd uimode night no")
 
 
-ALL = [first, web, wifi, picks, create, copy, lock, freeze, wipe, wireless, taken, night]
+def arabic():
+    """Not a check: reads the exact Arabic names Android gives the pages our steps point to."""
+    say("== the names in Arabic")
+    root()
+    sh("setprop persist.sys.locale ar-EG; settings put system system_locales ar-EG; stop; sleep 2; start")
+    time.sleep(25)
+    adb("wait-for-device")
+    for _ in range(60):
+        if sh("getprop sys.boot_completed") == "1":
+            break
+        time.sleep(3)
+    time.sleep(15)
+    key("KEYCODE_WAKEUP")
+    sh("input keyevent 82")
+    for name, go in (
+        ("about", "android.settings.DEVICE_INFO_SETTINGS"),
+        ("developer", "android.settings.APPLICATION_DEVELOPMENT_SETTINGS"),
+    ):
+        sh("am start -W -a " + go)
+        time.sleep(4)
+        for k in range(4 if name == "developer" else 2):
+            shot("ar_%s_%d" % (name, k))
+            say("  %s %d:" % (name, k), on_screen(1500))
+            swipe_up()
+    top()
+    top()
+    if tap("اللاسلكي", 5, 10):
+        time.sleep(3)
+        shot("ar_wireless")
+        say("  wireless:", on_screen(1500))
+
+
+ALL = [first, web, wifi, picks, create, copy, lock, freeze, wipe, wireless, taken, night, arabic]
 adb("wait-for-device")
 sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; svc power stayon true; input keyevent 82")
 sh("settings put secure show_ime_with_hard_keyboard 0; settings put system screen_off_timeout 1800000")

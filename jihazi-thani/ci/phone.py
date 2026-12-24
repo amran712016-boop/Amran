@@ -61,17 +61,15 @@ def texts():
     return [n[0] for n in nodes() if n[0]]
 
 
-def find(pattern, ns=None):
-    for n in ns if ns is not None else nodes():
-        if n[0] and re.search(pattern, n[0]):
-            return n
-    return None
+def find(pattern, ns=None, last=False):
+    hit = [n for n in (ns if ns is not None else nodes()) if n[0] and re.search(pattern, n[0])]
+    return (hit[-1] if last else hit[0]) if hit else None
 
 
-def wait(pattern, seconds=20):
+def wait(pattern, seconds=20, last=False):
     end = time.time() + seconds
     while True:
-        n = find(pattern)
+        n = find(pattern, last=last)
         if n or time.time() > end:
             return n
         time.sleep(1)
@@ -94,13 +92,13 @@ def size():
     return tuple(map(int, m[-1]))
 
 
-def tap(pattern, seconds=15, scroll=4):
+def tap(pattern, seconds=15, scroll=4, last=False):
     """Taps the first thing whose text matches; scrolls down to look for it."""
-    n = wait(pattern, seconds)
+    n = find(pattern, last=last) or wait(pattern, 2 if scroll else seconds, last)
     k = 0
     while not n and k < scroll:
         swipe_up()
-        n = find(pattern)
+        n = find(pattern, last=last)
         k += 1
     if not n:
         say("  NOT FOUND:", pattern, "| on screen:", " | ".join(texts())[:600])

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.CrossProfileApps
 import android.net.VpnService
 import android.os.Bundle
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -50,7 +51,7 @@ class MainActivity : ComponentActivity(), Hands {
     private val desk: Desk by viewModels()
     private var afterVpn: (() -> Unit)? = null
     private var afterPlace: (() -> Unit)? = null
-    private var waiting: Pair<WebDevice, String?>? = null
+    private var waiting: Triple<WebDevice, String?, Long>? = null
 
     private val askSpace = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode == RESULT_OK) {
@@ -85,7 +86,7 @@ class MainActivity : ComponentActivity(), Hands {
                 val w = waiting
                 if (w != null && s.phase == Link.Phase.ON) {
                     waiting = null
-                    WebStore.open(this@MainActivity, w.first, w.second)
+                    if (SystemClock.elapsedRealtime() - w.third < 120_000) WebStore.open(this@MainActivity, w.first, w.second)
                 } else if (s.phase == Link.Phase.FAIL) waiting = null
             }
         }
@@ -174,7 +175,7 @@ class MainActivity : ComponentActivity(), Hands {
     override fun openWeb(d: WebDevice, go: String?) {
         if (Link.state.value.phase == Link.Phase.ON) WebStore.open(this, d, go)
         else {
-            waiting = d to go
+            waiting = Triple(d, go, SystemClock.elapsedRealtime())
             desk.tab = 1
             desk.route = Desk.Route.MAIN
             toast("اختر أولًا كيف يتصل، ثم نفتحه لك.")

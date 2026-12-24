@@ -126,7 +126,7 @@ class Desk(private val app: Application) : AndroidViewModel(app) {
             mode = Link.mode(app), ssid = p.getString("ssid", "") ?: "", openNet = p.getString("sec", "") == "open",
             web = if (inside) emptyList() else WebStore.all(app), picks = Space.picks(app), apps = Apps.list(app), hidden = Apps.hidden(app),
             developer = Space.developer(app), wireless = wireless(), notes = Notes.allowed(app),
-            folder = Space.folder(app) != null, root = Root.present(),
+            folder = Space.hasFolder(app), root = Root.present(),
         )
     }
 

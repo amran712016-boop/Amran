@@ -46,7 +46,7 @@ fun CheckTab(now: Desk.Now, link: Link.State, hands: Hands, pad: PaddingValues) 
     var sure by remember { mutableStateOf(false) }
     val l by produceState<List<Finding>>(emptyList(), now, link) { value = withContext(Dispatchers.Default) { Report.findings(c, now, link) } }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(pad).padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 28.dp)) {
+    Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 28.dp)) {
         Text("الفحص", color = paint.ink, style = Type.screen)
         Say("ما يسمح به هاتفك، وما الذي يمنع شيئًا من العمل.")
         Spacer(Modifier.height(14.dp))

@@ -86,7 +86,7 @@ fun AddressTab(desk: Desk, now: Desk.Now, link: Link.State, hands: Hands, pad: P
     val on = link.phase == Link.Phase.ON
     val busy = link.phase == Link.Phase.WAIT
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(pad).padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 28.dp)) {
+    Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 28.dp)) {
         Text("العنوان على الشبكة", color = paint.ink, style = Type.screen)
         Spacer(Modifier.height(14.dp))
         Board {
@@ -273,7 +273,7 @@ private fun Traffic() {
         while (true) {
             val r = Link.relay
             value = if (r == null) 0L to 0L else r.down to r.up
-            delay(1000)
+            delay(3000)
         }
     }
     if (n.first + n.second > 0) {

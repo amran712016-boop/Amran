@@ -148,6 +148,8 @@ fun PairPage(desk: Desk, now: Desk.Now, p: Pairing, hands: Hands) {
                 Plate(2, "الجهاز الثاني", "جاهز", Tone.LIT)
                 Spacer(Modifier.height(16.dp))
                 Say("أُنشئ جهازك الثاني. يمكنك الآن إطفاء «التصحيح اللاسلكي»، فلن تحتاجه بعد اليوم.", 1)
+                Spacer(Modifier.height(8.dp))
+                Note("لتظهر تطبيقاته في قائمة تطبيقات هاتفك أيضًا، أعد تشغيل الهاتف مرة واحدة.")
                 Spacer(Modifier.height(16.dp))
                 Go("ادخل إليه") {
                     PairService.stop(c)
@@ -241,7 +243,10 @@ fun FolderPage(desk: Desk, hands: Hands) {
         Spacer(Modifier.height(16.dp))
         Go("افتح المجلد الآمن") {
             val i = Space.folder(c)
-            if (i == null || !hands.go(i)) hands.toast("لم نجد المجلد الآمن على هاتفك.")
+            if (i == null || !hands.go(i)) {
+                hands.toast("فعّل المجلد الآمن أولًا من «الأمان والخصوصية» في الإعدادات.")
+                hands.go(Intent(Settings.ACTION_SECURITY_SETTINGS))
+            }
         }
     }
 }

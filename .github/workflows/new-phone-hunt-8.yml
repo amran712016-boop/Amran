@@ -44,18 +44,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: cut short, android: '28', build: debug, steps: prepare cut_short cut_at_once cut_off create copy sim by_android}
-          - {what: cut short, android: '30', build: debug, steps: prepare cut_short cut_at_once cut_off create copy sim by_android}
-          - {what: cut short, android: '31', build: debug, steps: prepare cut_short cut_at_once cut_off create copy sim by_android}
-          - {what: cut short, android: '33', build: debug, steps: prepare cut_short cut_at_once cut_off create copy sim by_android}
-          - {what: cut short, android: '34', build: debug, steps: prepare cut_short cut_at_once cut_off create copy sim by_android}
-          - {what: cut short, android: '36', build: debug, steps: prepare cut_short cut_at_once cut_off create copy sim by_android}
-          - {what: cut short, android: '37.2', build: debug, steps: prepare cut_short cut_at_once cut_off create copy sim by_android}
-          - {what: its own PIN, android: '37.2', build: debug, steps: prepare create copy sim own_pin_busy}
-          - {what: its own PIN again, android: '37.2', build: debug, steps: prepare create copy sim own_pin_busy}
-          - {what: its own PIN once more, android: '37.2', build: debug, steps: prepare create copy sim own_pin_busy}
-          - {what: its own PIN, android: '36', build: debug, steps: prepare create copy sim own_pin_busy}
-          - {what: its own PIN, android: '33', build: debug, steps: prepare create copy sim own_pin_busy}
+          - {what: restarted at once, android: '28', build: debug, steps: prepare cut_at_once cut_off}
+          - {what: restarted at once, android: '30', build: debug, steps: prepare cut_at_once cut_off}
+          - {what: restarted at once, android: '31', build: debug, steps: prepare cut_at_once cut_off}
+          - {what: restarted at once, android: '33', build: debug, steps: prepare cut_at_once cut_off}
+          - {what: restarted at once, android: '34', build: debug, steps: prepare cut_at_once cut_off}
+          - {what: restarted at once, android: '36', build: debug, steps: prepare cut_at_once cut_off}
+          - {what: restarted at once, android: '37.0', build: debug, steps: prepare cut_at_once cut_off}
+          - {what: restarted at once, android: '37.2', build: debug, steps: prepare cut_at_once cut_off}
+          - {what: the switch of Android, android: '28', build: debug, steps: prepare create copy sim by_android pages}
+          - {what: the switch of Android, android: '30', build: debug, steps: prepare create copy sim by_android pages}
+          - {what: the switch of Android, android: '31', build: debug, steps: prepare create copy sim by_android pages}
+          - {what: the switch of Android, android: '33', build: debug, steps: prepare create copy sim by_android pages}
+          - {what: the switch of Android, android: '34', build: debug, steps: prepare create copy sim by_android pages}
+          - {what: the switch of Android, android: '36', build: debug, steps: prepare create copy sim by_android pages}
+          - {what: the switch of Android, android: '37.0', build: debug, steps: prepare create copy sim by_android pages}
+          - {what: the switch of Android, android: '37.2', build: debug, steps: prepare create copy sim by_android pages}
+          - {what: its own PIN typed slowly, android: '30', build: debug, steps: prepare create copy sim own_pin own_pin own_pin}
+          - {what: its own PIN typed slowly, android: '34', build: debug, steps: prepare create copy sim own_pin own_pin own_pin}
+          - {what: its own PIN typed slowly, android: '37.2', build: debug, steps: prepare create copy sim own_pin own_pin own_pin}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7

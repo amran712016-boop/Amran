@@ -563,18 +563,20 @@ def onward(nodes, before=lambda b: None):
 
 class Patience:
     """
-    True for so many seconds, and for longer while Android is still converting its own apps, as it does for some minutes after a
-    start: whoever wants to add an app then, or a whole phone, has to wait until it is done.
+    True for so many seconds, and after them until Android has been done with converting its own apps for a minute, as it does
+    for a while after a start: whoever wants to add an app then, or a whole phone, has to wait until it is over.
     """
     def __init__(self, seconds):
-        self.end = time.time() + seconds
-        self.last = self.end + 900
+        self.planned = self.end = time.time() + seconds
 
     def __bool__(self):
-        if self.end < time.time() < self.last and wait(lambda: sh("pidof dex2oat dex2oat32 dex2oat64"), 5, 1):
-            say("  Android is still busy with its own apps")
-            self.end = time.time() + 60
-        return time.time() < self.end
+        now = time.time()
+        later = min(now + 60, self.planned + 900)
+        if self.end < later and sh("pidof dex2oat dex2oat32 dex2oat64"):
+            if self.end == self.planned:
+                say("  Android is still busy with its own apps, and the user waits for it")
+            self.end = later
+        return now < self.end
 
 
 class Android:
@@ -1010,8 +1012,8 @@ def carried_by():
 
 
 def add_sheet():
-    home()
     for _ in range(3):
+        home()                                                # (as soon as Android lets it have a browser, the dock moves up, and the finger meets that)
         tap("أضف تطبيقًا")
         if wait(lambda: find("copy"), 6):
             return

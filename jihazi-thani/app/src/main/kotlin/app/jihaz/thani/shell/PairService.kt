@@ -159,9 +159,16 @@ class PairService : Service() {
     private fun seek() {
         set(Pairing.Seek)
         listen()
-        // Allowed once, allowed again: a second try needs no new digits.
+        // Allowed once, allowed again: as soon as the feature is switched on, a second try needs no new digits.
         if (Space.prefs(this).getBoolean("paired", false)) job = scope.launch {
-            if (link(quick = true)) make { it.make() }
+            repeat(5) {
+                linkPort.first { it > 0 }
+                if (link(quick = true)) {
+                    make { it.make() }
+                    return@launch
+                }
+                delay(3000)
+            }
         }
     }
 

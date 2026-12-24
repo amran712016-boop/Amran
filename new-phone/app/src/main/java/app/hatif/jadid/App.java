@@ -29,8 +29,8 @@ public final class App extends Application {
             Phone.prepareOnce(this);
             Phone.settle(this);
             Phone.attempt("lock the internet", () -> Address.enforce(this));
-            Phone.systemApps(this);
             Keeper.hire(this);
+            Phone.systemApps(this);
         });
     }
 

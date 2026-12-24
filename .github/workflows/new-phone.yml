@@ -58,6 +58,7 @@ jobs:
           - {android: '35', build: release}
           - {android: '36', build: trial}
           - {android: '37.0', build: debug}
+          - {android: '37.2', build: debug}
           # The network cores of real phones, which these images can run too
           - {android: '30', build: release, abi: armeabi-v7a}
           - {android: '34', build: release, abi: arm64-v8a}

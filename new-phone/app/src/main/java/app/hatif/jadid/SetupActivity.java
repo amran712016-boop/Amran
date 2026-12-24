@@ -17,6 +17,7 @@ public final class SetupActivity extends Screen {
     /** Which of Android's two ways to try. The other one is next when this one does not get there. */
     private boolean alone = true;
     private int waited;
+    private final Runnable watching = this::watch;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -41,7 +42,18 @@ public final class SetupActivity extends Screen {
     @Override
     protected void onResume() {
         super.onResume();
-        if (!creating) enter();                                  // (created meanwhile, or by an earlier attempt)
+        if (!creating) watch();
+    }
+
+    @Override
+    protected void onPause() {
+        App.ui.removeCallbacks(watching);
+        super.onPause();
+    }
+
+    /** The new phone may have been created meanwhile, or by an earlier attempt that this screen gave up too soon. */
+    private void watch() {
+        if (!enter()) App.ui.postDelayed(watching, 1000);
     }
 
     private void create() {
@@ -81,7 +93,7 @@ public final class SetupActivity extends Screen {
         show(R.id.note, false);
         show(R.id.create, false);
         if (enter()) return;
-        if (++waited < 60) App.ui.postDelayed(this::waitForIt, 500);
+        if (++waited < 180) App.ui.postDelayed(this::waitForIt, 500);
         else {
             creating = false;
             recreate();

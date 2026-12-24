@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The new phone: a "managed profile" of Android that this app creates and owns. Android itself keeps its apps,
@@ -142,17 +143,27 @@ final class Phone {
             d.setBluetoothContactSharingDisabled(a, true);
         });
         attempt("isolate", () -> setSharing(c, prefs(c).getBoolean("sharing", false)));
-        systemApps(c);
-        attempt("enable", () -> d.setProfileEnabled(a));
+        attempt("enable", () -> d.setProfileEnabled(a));                 // only now can it be seen and opened
     }
 
     /**
      * What a phone has when it comes out of its box: Android leaves most of it out of a new profile. Asked for again each
      * time the home screen opens, because Android forgets who has an app if it is just then updating it, and a new phone
      * without its store would be of little use. Changes nothing for an app that is there. One the user has removed is only
-     * hidden, and stays so. Not for the main thread.
+     * hidden, and stays so. This may take minutes, while Android is updating other apps: nothing may wait for it.
      */
-    static synchronized void systemApps(Context c) {
+    static void systemApps(Context c) {
+        if (!fetching.compareAndSet(false, true)) return;
+        try {
+            fetch(c);
+        } finally {
+            fetching.set(false);
+        }
+    }
+
+    private static final AtomicBoolean fetching = new AtomicBoolean();
+
+    private static void fetch(Context c) {
         DevicePolicyManager d = policy(c);
         ComponentName a = admin(c);
         for (String p : new String[]{"com.android.vending", "com.google.android.gms", "com.google.android.gsf",

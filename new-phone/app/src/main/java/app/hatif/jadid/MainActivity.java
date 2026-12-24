@@ -259,7 +259,8 @@ public final class MainActivity extends Screen {
             if (i.getItemId() == 1) launcher.startAppDetailsActivity(a.activity, Process.myUserHandle(), null, null);
             else if (!a.system) startActivity(new Intent(Intent.ACTION_DELETE, Uri.fromParts("package", a.pkg(), null)));
             else ask(getString(R.string.app_remove_system, a.label), getString(R.string.app_remove_system_text), R.string.app_remove,
-                        () -> Phone.policy(this).setApplicationHidden(Phone.admin(this), a.pkg(), true));
+                        () -> App.io.execute(() -> Phone.attempt("remove " + a.pkg(),
+                                () -> Phone.policy(this).setApplicationHidden(Phone.admin(this), a.pkg(), true))));
             return true;
         });
         m.show();

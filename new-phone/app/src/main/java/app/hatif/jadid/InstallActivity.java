@@ -30,6 +30,7 @@ public final class InstallActivity extends Screen {
     private String[] files;
     private Uri file;
     private boolean system, started;
+    private boolean asked;                                       // whether the user has been to Android's switch
     private int session = -1;
 
     @Override
@@ -89,21 +90,17 @@ public final class InstallActivity extends Screen {
     private void begin() {
         if (system && Phone.owner(this)) {
             started = true;
-            try {
-                Phone.policy(this).setApplicationHidden(Phone.admin(this), pkg, false);
-                Phone.policy(this).enableSystemApp(Phone.admin(this), pkg);
-                getPackageManager().getApplicationInfo(pkg, 0);   // (Android does not say so when it did not)
-                done();
-                return;
-            } catch (PackageManager.NameNotFoundException | RuntimeException e) {
-                App.note("enable " + pkg, e);                     // not one Android can switch on: copy it like any other
-            }
+            status(R.string.install_copying, true);
+            show(R.id.act, false);
+            String app = pkg;
+            App.io.execute(() -> enable(app));
+            return;
         }
         if (files == null && file == null) {
             finish();
             return;
         }
-        if (!getPackageManager().canRequestPackageInstalls()) {
+        if (!asked && !getPackageManager().canRequestPackageInstalls()) {
             permit();
             return;
         }
@@ -113,11 +110,39 @@ public final class InstallActivity extends Screen {
         App.io.execute(this::copy);
     }
 
-    /** Android's own switch, once: this app may offer apps for installing. */
+    /** An app that came with the device is there already, and only has to be switched on for the new phone. */
+    private void enable(String app) {
+        boolean there = false;
+        try {
+            Phone.policy(this).setApplicationHidden(Phone.admin(this), app, false);
+            Phone.policy(this).enableSystemApp(Phone.admin(this), app);
+            getPackageManager().getApplicationInfo(app, 0);       // (Android does not say so when it did not)
+            there = true;
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            App.note("enable " + app, e);
+        }
+        boolean ok = there;
+        App.ui.post(() -> {
+            if (!app.equals(pkg) || isDestroyed()) return;        // (another one was chosen since)
+            if (ok) {
+                done();
+                return;
+            }
+            system = started = false;                             // not one Android can switch on: copy it like any other
+            begin();
+        });
+    }
+
+    /**
+     * Android's own switch, once: this app may offer apps for installing. Whoever leaves it as it was is not sent there
+     * again: newer versions then ask before each app, and the others say themselves what is missing.
+     */
     private void permit() {
         status(R.string.install_permit, false);
-        button(R.string.install_permit_button, () -> startActivity(new Intent(
-                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", getPackageName(), null))));
+        button(R.string.install_permit_button, () -> {
+            asked = true;
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", getPackageName(), null)));
+        });
     }
 
     private void copy() {
@@ -238,7 +263,7 @@ public final class InstallActivity extends Screen {
             default -> R.string.install_bad_file;
         }, false);
         button(R.string.setup_again, () -> {
-            started = false;
+            started = asked = false;
             begin();
         });
     }

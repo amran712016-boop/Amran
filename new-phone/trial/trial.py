@@ -312,6 +312,7 @@ def create():
     icon()
     wait(lambda: find("create"), 30)
     tap("create")
+    busy, pressed, sdk = None, time.time(), int(sh("getprop ro.build.version.sdk"))
     buttons, end, last = ("Accept & continue", "Accept and continue", "I agree", "Agree", "Agree and continue", "Continue", "Next", "Set up", "Done", "Got it", "OK"), time.time() + 360, ""
     while time.time() < end:
         nodes = ui()
@@ -331,9 +332,18 @@ def create():
         for b in buttons:
             n = find(b, nodes)
             if n is not None and n["enabled"] == "true":
+                if b == "Next" and sdk < 31 and not busy:
+                    # A device in its first minutes updates its own apps, and until that is done whoever changes anything about apps has to wait.
+                    say("  and now the device is busy with its apps")
+                    busy = subprocess.Popen(["adb", "shell", "time cmd package compile -m speed -f com.android.chrome"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                    time.sleep(1)
                 sh("input tap %d %d" % n.xy)
+                pressed = time.time()
                 break
         time.sleep(1)
+    say(f"  opened {time.time() - pressed:.0f} s after the last button")
+    if busy:
+        check("it opens at once, however busy the device is", busy.poll() is None and find("dock"), f"done with its apps: {busy.poll() is not None}")
     if not check("the new phone was created and opened", find("dock") and user(), f"user {user()}, {top()} {words()}"):
         for c in (f"settings --user {user()} get secure android_id 2>&1 | head -c 500", "dumpsys user | grep -nE 'UserInfo|no_debugging'",
                   "dumpsys window | grep -iE 'mCurrentFocus|mFocusedApp'"):
@@ -389,7 +399,7 @@ def store():
     def there():
         return find("Play Store") or find("Google Play Store")
     home()
-    check("the new phone has a store of its own", wait(there, 30), words())
+    check("the new phone has a store of its own", wait(there, 180), words())
     sh(f"pm uninstall --user {user()} com.android.vending")
     say("  taken away:", wait(lambda: not there(), 15))
     home()
@@ -406,7 +416,7 @@ def android_installs():
         if find("افتح الإذن", nodes):
             shot("permit")
             tap("افتح الإذن")
-            tap("~Allow from this source", "switch_widget", "~Allow app installs", timeout=25)
+            tap("~Allow from this source", "switch_widget", "~Allow app installs", "Always allow", timeout=25)
             time.sleep(1)
             shot("android-permission")
             sh("input keyevent KEYCODE_BACK")
@@ -768,7 +778,29 @@ def remove():
     tap("OK", "Uninstall")
     check("an app the user has added can be uninstalled", wait(lambda: PROBE not in sh(f"pm list packages --user {user()}"), 20), top() + " " + words())
     check("and is still in the main phone", PROBE in sh("pm list packages --user 0"))
-    sh(f"pm install-existing --user {user()} {PROBE}")        # (the steps after this one need it)
+    sh(f"appops set --user {user()} {US} REQUEST_INSTALL_PACKAGES default")
+    add_sheet()
+    tap("copy")
+    wait(lambda: find("list"), 25)
+    tap("search")
+    sh("input text Probe")
+    wait(lambda: len([n for n in ui() if n["text"] in ("انسخ", "موجود")]) == 1, 15)
+    tap("انسخ")
+    if check("without Android's permission the app asks for it", wait(lambda: find("افتح الإذن"), 15), words()):
+        tap("افتح الإذن")
+        wait(lambda: "settings" in top(), 10)
+        time.sleep(1)
+        sh("input keyevent KEYCODE_BACK")                     # (left as it was)
+        wait(lambda: "packageinstaller" in top(), 25)
+        time.sleep(1)
+        say("  then Android asks or explains itself:", top(), words())
+        shot("android-asks-itself")
+        tap("Cancel", "CANCEL", timeout=8, quiet=True) or sh("input keyevent KEYCODE_BACK")
+        check("refused, it says so and offers to try again", wait(lambda: find("أعد المحاولة"), 20), words())
+        tap("أعد المحاولة")
+    android_installs()
+    check("with it, the app is there again", PROBE in sh(f"pm list packages --user {user()}"), words())
+    tap("close")
 
 
 def arabic():

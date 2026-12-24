@@ -482,6 +482,8 @@ def given_up():
                 break
         check(f"given up {times}, the user is told what to do", wait(lambda: find(title) and find("أعد المحاولة"), 15), words())
         shot("given-up")
+    sh("input keyevent KEYCODE_HOME")
+    sh(f"am force-stop {US}")                                 # (closed, and opened again another time)
 
 
 def clock():
@@ -1022,6 +1024,49 @@ def isolation():
     check("their identifiers differ", new.get("android_id") and new["android_id"] != main.get("android_id"), [new.get("android_id"), main.get("android_id")])
 
 
+def savers():
+    """Many phones save data or their battery all day long, and every phone falls into a deep sleep when it lies still."""
+    u = user()
+    for name, on, off in ("Data Saver", "cmd netpolicy set restrict-background true", "cmd netpolicy set restrict-background false"), \
+                         ("Battery Saver", "dumpsys battery unplug; settings put global low_power 1", "settings put global low_power 0; dumpsys battery reset"):
+        sh("input keyevent KEYCODE_HOME")
+        sh(on)
+        time.sleep(6)
+        says = sh("cmd netpolicy get restrict-background") if name == "Data Saver" else sh("dumpsys power | grep -m1 mBatterySaverEnabled; settings get global low_power")
+        r = {}
+        ok = wait(lambda: r.update(probe(u, "net")) or can(r, "https", "names", "tcp"), 30, 2)
+        check(f"with {name} on, the new phone is online", ok and cannot(r, *around(r)), f"{says} {r}")
+        sh(off)
+    sh("dumpsys battery unplug")
+    sh("input keyevent KEYCODE_SLEEP")
+    says = sh("dumpsys deviceidle force-idle")
+    time.sleep(30)
+    says += " " + sh("dumpsys deviceidle get deep")
+    for c in "dumpsys deviceidle unforce", "dumpsys battery reset", "input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard":
+        sh(c)
+    t = time.time()
+    check("after a deep sleep it is online", wait(lambda: can(probe(u, "net"), "https", "names"), 60, 1), f"{says}, after {time.time() - t:.0f} s")
+
+
+def main_vpn():
+    """The main phone has a VPN of its own, as many have. It has no part in the new phone, not even when it leads nowhere."""
+    u = user()
+    adb("install", "-r", "-t", "--user", "0", args.vpn, timeout=180, check=True)
+    sh(f"appops set --user 0 {VPN} ACTIVATE_VPN allow")
+    sh(f"am start --user 0 -n {VPN}/{PROBE}.Probe --es id main_vpn --es do carry")
+    wait(lambda: "interface true" in sh("logcat -d -s PROBE:I | grep 'carrier started' | tail -1"), 20)
+    time.sleep(3)
+    r = probe(0, "net")
+    check("a VPN in the main phone carries that one's apps", "vpn" in r.get("active", "") and cannot(r, "https", "tcp", "udp"), r)
+    r = probe(u, "net")
+    check("and the new phone stays on its own address", can(r, "https", "names", "tcp", "udp") and around(r) and cannot(r, "six", *around(r)), r)
+    home()
+    check("which it shows as before", wait(shown, 40), words())
+    sh(f"am force-stop --user 0 {VPN}")
+    sh(f"pm uninstall --user 0 {VPN}")
+    check("without that VPN the main phone is online again", wait(lambda: can(probe(0, "net"), "https"), 40, 2))
+
+
 def settings():
     home()
     tap("الإعدادات")
@@ -1527,7 +1572,7 @@ def real_vpn():
     shot("real-home")
 
 
-everything = [prepare, by_hand, given_up, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, quiet, update, taken_away, delete, elsewhere]
+everything = [prepare, by_hand, given_up, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, quiet, update, taken_away, delete, elsewhere]
 only_if_asked = [by_hand_in_arabic, real_vpn, births, overload, updates, carrier_updates, restarts, starts, carrier_starts]
 for step in everything + only_if_asked:
     if step.__name__ not in (args.steps or [s.__name__ for s in everything]) or not args.server and step in (server, server_lost, switching):

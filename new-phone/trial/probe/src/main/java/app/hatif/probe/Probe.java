@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.VpnService;
 import android.os.Bundle;
 import android.os.Process;
 import android.provider.Settings;
@@ -72,6 +73,7 @@ public final class Probe extends Activity {
                 case "write" -> write(r, with);
                 case "work" -> Dawn.Work.begin(this);
                 case "open" -> open(r, with);
+                case "carry" -> carry(r);
                 default -> r.put("error", "what?");
             }
             String json = new JSONObject(r).toString();
@@ -216,6 +218,12 @@ public final class Probe extends Activity {
         r.put("bytes", new File(getCacheDir(), name).length());
         startActivity(new Intent(Intent.ACTION_VIEW).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 .setDataAndType(android.net.Uri.parse("content://" + getPackageName() + ".files/" + name), "application/vnd.android.package-archive"));
+    }
+
+    /** As the VPN app: begins to carry this phone's internet, once Android knows that its user agrees. */
+    private void carry(Map<String, Object> r) {
+        r.put("may", VpnService.prepare(this) == null);
+        r.put("does", String.valueOf(startService(new Intent().setClassName(this, "app.hatif.probe.Carrier"))));
     }
 
     // ---------------------------------------------------------------- what is of the other phone

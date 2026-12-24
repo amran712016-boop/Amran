@@ -786,7 +786,7 @@ def take_away():
     accounts()
     check("and from there it is not far to its removal", by_accounts("~emove work profile"), top() + " " + words())
     shot("left-behind")
-    tap("Delete", "Remove", timeout=10, quiet=True)
+    tap("Delete", "DELETE", "Remove", timeout=10, quiet=True)
     check("it can be removed there", wait(lambda: user() is None, 60, 1), top() + " " + words())
     icon()
     check("and the app offers to create one again", wait(lambda: find("أنشئ الهاتف الجديد"), 20), words())
@@ -874,31 +874,26 @@ def look_around():
             sh("input swipe 300 1500 300 600 300")
             time.sleep(1.5)
 
-    page("accounts and backup", "~ccounts and backup")
-    page("accounts", "~ccounts and backup", "~anage accounts")
-    page("accounts", "~ccounts and backup", "Work")
-    page("passwords", "~asswords", deep=3)
-    page("admins", "~ecurity", "~ore security", "~evice admin", deep=1)
-    if go("هاتف جديد"):
-        say("  its page as an admin:", top(), words())
+    page("accounts", "~ccounts and backup", "~anage accounts", deep=1)
+    for way in ("-n com.android.settings/.DeviceAdminSettings", "-n com.android.settings/.Settings\\$DeviceAdminSettingsActivity",
+                "-a android.settings.MANAGED_PROFILE_SETTINGS"):
+        sh("am force-stop com.android.settings")
+        say(f"  {way}:", sh(f"am start {way} 2>&1").strip()[-200:])
+        time.sleep(4)
+        say("   ", top(), words())
         shot("look")
-    for text in "work%sprofile", "remove%swork%sprofile":
-        for k in range(5):
-            begin()
-            tap("~earch", timeout=5, quiet=True)
-            time.sleep(3)
-            sh(f"input text {text}")
+        n = find("هاتف جديد")
+        if n is not None:
+            sh("input tap %d %d" % n.xy)
             time.sleep(4)
-            found = [n for n in ui() if "ork" in n["text"] and n["resource-id"].endswith("title")]
-            if k == 0:
-                say(f"  a search for {text}:", top(), words())
-                shot("look")
-            if k >= len(found):
-                break
-            sh("input tap %d %d" % found[k].xy)
-            time.sleep(4)
-            say(f"    under {found[k]['text']}:", top(), words())
+            say("    its page:", top(), words())
             shot("look")
+            for b in "~emove work profile", "~eactivate":
+                if tap(b, timeout=2, quiet=True):
+                    time.sleep(3)
+                    say(f"    after {b}:", top(), words())
+                    shot("look")
+    page("special access", "Apps", "~pecial app access", "~evice admin", deep=1)
     say("  and the user is still", u, state(u))
     sh(f"am start-user {u}")
     time.sleep(30)

@@ -1225,6 +1225,18 @@ def update():
     return ok
 
 
+def taken_away():
+    """The app is removed from the main phone alone. The new phone stays as it is, and the same file brings back the door to it."""
+    u = user()
+    sh(f"pm uninstall --user 0 {US}")
+    check("the app is gone from the main phone", f"package:{US}" not in sh("pm list packages --user 0").split(), "")
+    check("and the new phone goes on without it", wait(lambda: can(probe(u, "net"), "https"), 60, 2), f"user {user()}")
+    adb("install", "-r", "-t", "--user", "0", *(["--abi", args.abi] if args.abi else []), args.app, timeout=180, check=True)
+    home()
+    check("the same file opens the same new phone again", user() == u and wait(lambda: find("Probe"), 20), f"user {user()}, {words()}")
+    check("and it is online by itself", wait(lambda: can(probe(u, "net"), "https"), 90, 2), "")
+
+
 def updates():
     """Android may let nothing reach a VPN app any more once it was updated. A matter of moments: so many times in a row."""
     for _ in range(12):
@@ -1391,7 +1403,7 @@ def real_vpn():
     shot("real-home")
 
 
-everything = [prepare, by_hand, given_up, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, pin, pause, update, delete, elsewhere]
+everything = [prepare, by_hand, given_up, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, pin, pause, update, taken_away, delete, elsewhere]
 only_if_asked = [by_hand_in_arabic, real_vpn, births, overload, updates, carrier_updates, restarts, starts, carrier_starts]
 for step in everything + only_if_asked:
     if step.__name__ not in (args.steps or [s.__name__ for s in everything]) or not args.server and step in (server, server_lost, switching):

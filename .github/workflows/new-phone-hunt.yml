@@ -52,6 +52,9 @@ jobs:
           - {what: births and overload, android: '29', build: debug, steps: prepare create births overload}
           - {what: births and overload, android: '30', build: debug, steps: prepare create births overload}
           - {what: restarts with a VPN app, android: '34', build: debug, steps: prepare create copy file carrier_starts}
+          - {what: by hand in Arabic, android: '34', build: release, steps: prepare by_hand_in_arabic}
+          - {what: by hand in Arabic, android: '36', build: release, steps: prepare by_hand_in_arabic}
+          - {what: by hand in Arabic, android: '37.2', build: release, steps: prepare by_hand_in_arabic}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7

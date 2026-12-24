@@ -293,11 +293,22 @@ def prepare():
     check("the main phone is online (before anything)", can(at_first, "https", "tcp"), at_first)
 
 
-def by_hand():
+def by_hand(arabic=False):
     """
     Installs the app the way its user does: somebody has sent the file, a touch opens it, and then there are all of
     Android's questions, and Google's.
     """
+    read = set()
+
+    def in_arabic():
+        """The same window in the user's language, for the README to name its buttons as they are."""
+        app = re.search(r"([\w.]+)/", top())
+        for language in "ar-EG", "en-US":
+            sh(f"cmd locale set-app-locales {app and app[1]} --user 0 --locales {language}")
+            time.sleep(4)
+            if language != "en-US":
+                say("  in Arabic:", words()[:900])
+                shot("by-hand-in-arabic")
     folder = tempfile.mkdtemp()
     shutil.copy(args.app, os.path.join(folder, "new-phone.apk"))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=folder))
@@ -319,6 +330,10 @@ def by_hand():
             say("  Android's window:", now[:400])
             shot("by-hand")
         seen = now
+        if arabic and now not in read:
+            read.add(now)
+            in_arabic()
+            continue
         if any(find(x, nodes) for x in ("Open", "OPEN")):
             break
         if not asks():                                        # some versions end the app that has just been allowed to
@@ -351,6 +366,10 @@ def by_hand():
         for line in sh("logcat -d | grep -iE 'PackageInstaller|InstallSta|InstallStart|Verif' | tail -30").splitlines():
             say("  installer:", line[:240])
         install()
+
+
+def by_hand_in_arabic():
+    by_hand(True)
 
 
 # Phones differ: name, how to make this one into such a phone, and how to undo it.
@@ -1348,7 +1367,7 @@ def real_vpn():
 
 
 everything = [prepare, by_hand, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, pin, pause, update, delete, elsewhere]
-only_if_asked = [real_vpn, births, overload, updates, carrier_updates, restarts, starts, carrier_starts]
+only_if_asked = [by_hand_in_arabic, real_vpn, births, overload, updates, carrier_updates, restarts, starts, carrier_starts]
 for step in everything + only_if_asked:
     if step.__name__ not in (args.steps or [s.__name__ for s in everything]) or not args.server and step in (server, server_lost, switching):
         continue

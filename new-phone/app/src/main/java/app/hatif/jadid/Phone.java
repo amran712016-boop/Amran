@@ -181,7 +181,11 @@ final class Phone {
                 Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY),
                 Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CONTACTS),
         }) {
-            attempt("system app", () -> d.enableSystemApp(a, i.getSelector() == null ? i : i.getSelector().setAction(Intent.ACTION_MAIN)));
+            try {
+                d.enableSystemApp(a, i.getSelector() == null ? i : i.getSelector().setAction(Intent.ACTION_MAIN));
+            } catch (RuntimeException e) {
+                continue;                                              // this device has none
+            }
         }
     }
 
@@ -219,6 +223,13 @@ final class Phone {
     static void power(Context c, boolean on) throws Exception {
         prefs(c).edit().putBoolean("off", !on).commit();
         settle(c);
+        if (Build.VERSION.SDK_INT >= 33) attempt("write down who sleeps", () -> {
+            // Android would do so some seconds later, and a device that restarts before that wakes up with it undone. Any
+            // change to a component of an app can ask for it now. This one changes nothing: it is always enabled.
+            c.getPackageManager().setComponentEnabledSetting(new ComponentName(c, UpdatedReceiver.class),
+                    on ? PackageManager.COMPONENT_ENABLED_STATE_DEFAULT : PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP | PackageManager.SYNCHRONOUS);
+        });
         Address.enforce(c);
         Tunnel.start(c);
     }

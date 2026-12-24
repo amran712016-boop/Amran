@@ -5,11 +5,13 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.ConnectivityManager;
 import android.net.VpnService;
 import android.os.Build;
+import android.os.SystemClock;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -125,6 +127,21 @@ final class Address {
         } catch (PackageManager.NameNotFoundException | RuntimeException e) {
             App.note("start the carrier again", e);
             Phone.attempt("lock the internet", () -> enforce(c));
+        }
+    }
+
+    /**
+     * Whether only a restart of the device may help. Since version 16 Android sometimes lets nothing reach a VPN app any
+     * more once that app has been updated, whichever it is, until the device starts again. A fault of its own, which no
+     * app can repair.
+     */
+    static boolean stuck(Context c) {
+        if (Build.VERSION.SDK_INT < 36 || source(c) == Source.NONE) return false;
+        try {
+            PackageInfo p = c.getPackageManager().getPackageInfo(source(c) == Source.APP ? detail(c) : c.getPackageName(), 0);
+            return p.lastUpdateTime > p.firstInstallTime && p.lastUpdateTime > System.currentTimeMillis() - SystemClock.elapsedRealtime();
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
         }
     }
 

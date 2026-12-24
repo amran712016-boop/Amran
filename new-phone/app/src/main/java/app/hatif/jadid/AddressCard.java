@@ -79,7 +79,7 @@ final class AddressCard {
         String now = s + Address.detail(screen) + Lookup.ofApps(networks) + Lookup.ofModem(networks) + Tunnel.times;
         // Before a source is chosen there is only the modem's to know: the one this phone is not to have.
         long fresh = (none ? modem : ours) == null ? NO_ANSWER : s == Address.Source.APP ? FRESH_OF_AN_APP : FRESH;
-        if ((on || none) && !asking && (!now.equals(askedFor) || SystemClock.elapsedRealtime() - asked > fresh)) ask(now, s);
+        if ((on || none && !Phone.off(screen)) && !asking && (!now.equals(askedFor) || SystemClock.elapsedRealtime() - asked > fresh)) ask(now, s);
         Lookup.Answer a = on && now.equals(askedFor) ? ours : null, m = now.equals(askedFor) ? modem : null;
         boolean same = a != null && m != null && a.ip().equals(m.ip());
 
@@ -114,8 +114,10 @@ final class AddressCard {
         // (some VPN apps only block advertisements, and a server may be behind that very modem)
         if (same) return screen.getString(R.string.address_same_source, s == Address.Source.APP ? name(Address.detail(screen)) : Address.detail(screen));
         String via = via(s);
+        boolean silent = on ? a == null && !asking : s == Address.Source.APP || !Tunnel.note.isEmpty();
+        if (silent && Address.stuck(screen)) return screen.getString(R.string.restart_needed);
         // Connected, and yet no answer: with a SIM that is nearly always the balance.
-        if (on && a == null && !asking && s == Address.Source.SIM) return screen.getString(R.string.sim_no_internet);
+        if (on && silent && s == Address.Source.SIM) return screen.getString(R.string.sim_no_internet);
         if (on) return a == null || a.country().isEmpty() ? via : a.countryName() + " · " + via;
         if (s == Address.Source.APP) return screen.getString(R.string.vpn_open, name(Address.detail(screen)));
         return Tunnel.note.isEmpty() ? via : Tunnel.note;

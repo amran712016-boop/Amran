@@ -54,7 +54,29 @@ def check(name, ok, detail=""):
     say("PASS" if ok else "FAIL", name, "|", str(detail)[:600])
     if not ok:
         shot("FAIL-" + re.sub(r"\W+", "-", name)[:50])
+        evidence()
     return ok
+
+
+told = 0
+
+
+def evidence(lines=40):
+    """What Android itself says when something has gone wrong, for whoever looks for the reason. Not more than once a minute."""
+    global told
+    if time.time() - told < 60:
+        return
+    told = time.time()
+    for m in re.finditer(r"NetworkAgentInfo\{.*?(?=NetworkAgentInfo\{|\Z)", sh("dumpsys connectivity --short") or sh("dumpsys connectivity"), re.S):
+        t, i, c = (re.search(x, m[0]) for x in (r"Transports: (\S+)", r"InterfaceName: (\S+)", r"Capabilities: (\S+)"))
+        if t and i and c:
+            say("  network:", t[1], i[1], "works" if "VALIDATED" in c[1] else "does not work, says Android")
+    say("  bytes in:", counters())
+    app = (re.search(r"(?:userId|appId)=(\d+)", sh(f"dumpsys package {US}")) or [0, "-"])[1]
+    say("  its processes:", " ".join(sh(f"ps -A -o USER,PID,ETIME,NAME | grep {US}").split()))
+    say("  rules for it:", " ".join(sh(f"dumpsys connectivity trafficcontroller | grep -E '^ *[0-9]*{app} '").split()))
+    for line in sh(f"logcat -d -v time | grep -E 'NewPhone|Vpn |{US}|package.*suspend' | grep -vE 'BroadcastQueue|InputDispatcher|SurfaceFlinger|WindowManager' | tail -{lines}").splitlines():
+        say("  log:", line[:260])
 
 
 def shot(name):
@@ -256,7 +278,11 @@ def fits(*what):
     found = [find(w, nodes) for w in what]
     h = max([int(n["bounds"].split(",")[-1].rstrip("]")) for n in nodes] or [0])
     boxes = [list(map(int, re.findall(r"-?\d+", n["bounds"]))) if n else None for n in found]
+    fits.last = f"{h} high, {boxes}"
     return all(b and b[3] - b[1] > 20 and b[3] <= h for b in boxes) and boxes
+
+
+fits.last = ""
 
 
 def reach(what):
@@ -292,7 +318,7 @@ def looks():
             settings()
             reach("delete")
             tap("delete")
-            check(f"{name}: and the question before deleting", wait(lambda: fits("yes", "no"), 10), words())
+            check(f"{name}: and the question before deleting", wait(lambda: fits("yes", "no"), 10), fits.last + " " + words())
             shot(f"{name}-ask")
             tap("no")
 
@@ -308,7 +334,7 @@ def create():
         for phone in SMALL, DARK, SIDEWAYS:
             for name in turned_into(phone):
                 icon()
-                check(f"{name}: the first screen fits", wait(lambda: fits("title", "create"), 60) or name == "sideways" and find("title"), words())
+                check(f"{name}: the first screen fits", wait(lambda: fits("title", "create"), 60) or name == "sideways" and find("title"), fits.last + " " + words())
                 shot(f"{name}-first-screen")
     icon()
     wait(lambda: find("create"), 30)
@@ -634,6 +660,7 @@ def server():
     ok = wait(lambda: find("Trial Paris") and shown(), 60)
     check("the server was added, chosen and connected", ok, words())
     shot("server")
+    check("it says that this server, which is behind the same modem, changes nothing", wait(lambda: find("~لا يغيّر العنوان"), 30), words())
     r = probe(user(), "net", who)
     check("apps in the new phone are online through it", can(r, "https", "names", "tcp", "udp") and "vpn" in r.get("active", ""), r)
     check("a site sees the address the server gave", r.get("who") == re.search(r"Address\s*=\s*([\d.]+)", conf)[1], r.get("who"))
@@ -684,8 +711,9 @@ def carrier():
     for _ in range(4):
         nodes = ui()
         n = next((x for x in nodes if x.name == "name" and "Probe VPN" in x["text"]), None)
-        if n and n.xy[1] < 1500:                              # (lower down it may lie behind Android's own buttons)
+        if n and 0 < n.xy[1] < 1500:                          # (lower down it may lie behind Android's own buttons)
             break
+        say("  not where it can be tapped yet:", n and n["bounds"])
         sh("input swipe 300 1100 300 500 300")
         time.sleep(0.7)
     if not check("a VPN app in the new phone is offered as a source", n, words()):
@@ -847,8 +875,8 @@ def reboot():
     time.sleep(8)
     adb("wait-for-device", timeout=240)
     wait(lambda: sh("getprop sys.boot_completed") == "1", 240, 2)
-    sh("input keyevent KEYCODE_WAKEUP")
-    sh("wm dismiss-keyguard")
+    for c in ("logcat -G 8M", "input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard"):
+        sh(c)
     wait(lambda: "RUNNING_UNLOCKED" in sh(f"am get-started-user-state {u}"), 90, 1)
     r = {}
 
@@ -864,8 +892,36 @@ def reboot():
 
 def update():
     install()
-    ok = wait(lambda: can(probe(user(), "net"), "https"), 90, 2)
-    check("after an update of the app it is online by itself", ok)
+    if wait(lambda: can(probe(user(), "net"), "https"), 90, 2):
+        return check("after an update of the app it is online by itself", True)
+    if int(sh("getprop ro.build.version.sdk")) < 36:
+        return check("after an update of the app it is online by itself", False)
+    # Android 16 sometimes lets nothing reach a VPN app any more once it was updated, whichever it is, until the device restarts.
+    say("  cut off by Android")
+    evidence()
+    home()
+    check("cut off by Android after an update, it says what helps", wait(lambda: find("~أعد تشغيل هاتفك"), 60), words())
+    shot("restart-needed")
+    reboot()
+
+
+def updates():
+    """To look for that fault: many updates in a row."""
+    for k in range(10):
+        say("  update", k + 1)
+        install()
+        t = time.time()
+        ok = wait(lambda: can(probe(user(), "net"), "https"), 60, 2)
+        say(f"  update {k + 1}:", "online" if ok else "NOT online", f"after {time.time() - t:.0f} s")
+        if not ok:
+            return update()
+
+
+def restarts():
+    """To look for apps that sleep on: switched off and on, and the device restarts at once."""
+    for _ in range(4):
+        power()
+        reboot()
 
 
 def delete():
@@ -887,7 +943,9 @@ def elsewhere():
     u = user()
     if u is None:
         return say("  this Android makes no such space:", made)
-    sh(f"am start-user -w {u}")
+    sh(f"am start-user {u}")                                  # (Android 9 knows no "-w" here)
+    if not wait(lambda: "RUNNING_UNLOCKED" in sh(f"am get-started-user-state {u}"), 60):
+        say("  the space is not running:", sh(f"am get-started-user-state {u}"))
     for p in (US, PROBE):
         sh(f"pm install-existing --user {u} {p}")
     sh("input keyevent KEYCODE_HOME")
@@ -977,9 +1035,10 @@ def real_vpn():
     shot("real-home")
 
 
-everything = [prepare, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, update, delete, elsewhere, real_vpn]
-for step in everything:
-    if step.__name__ not in (args.steps or [s.__name__ for s in everything if s is not real_vpn]) or not args.server and step in (server, server_lost, switching):
+everything = [prepare, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, update, delete, elsewhere]
+only_if_asked = [real_vpn, updates, restarts]
+for step in everything + only_if_asked:
+    if step.__name__ not in (args.steps or [s.__name__ for s in everything]) or not args.server and step in (server, server_lost, switching):
         continue
     say("==", step.__name__)
     try:

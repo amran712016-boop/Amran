@@ -17743,6 +17743,7 @@ CHAT_TOOLS_JS = r"""
       if (kind === 2) out.push(what ? 1 : 0);
       else if (kind === 6) put(what, 2);
       else if (kind === 8) put(what, 4);
+      else if (kind === 10) for (let i = 56n; i >= 0n; i -= 8n) out.push(Number(BigInt(what) >> i & 255n));
       else if (kind === 11) { const raw = typeof what === "string" ? ascii.encode(what) : what; put(raw.length, 4); raw.forEach((one) => out.push(one)); }
       else if (kind === 15) { out.push(12); put(what.length, 4); what.forEach((one) => value(12, one)); }
       else { for (const [id, one, inner] of what) { out.push(one); put(id, 2); value(one, inner); } out.push(0); }
@@ -17995,22 +17996,31 @@ CHAT_TOOLS_JS = r"""
 
   // What a group's support round is found by (support_rounds, in the app): its messages with tweets, its shortest words
   // («تم»), its name and who may send as they change, what is deleted, and the messages that did not open. (x: that
-  // message is deleted by now.) marks: what longer messages say too, which message each is (i), and the 🔥s put on them.
+  // message is deleted by now.) marks: what longer messages say too, which message each is (i), whose message it answers and
+  // which (q), the 🔥s put on them, and the ❌s ("z"); a number that is alone beside a tweet (b); whether a message says this
+  // account's own name (c, by called: its name).
   const moment = (event) => {                              // (X numbers its messages by their moment: a sender's clock may be wrong)
     const at = Number((BigInt(number(event[1])) >> 22n) + 1288834974657n);
     const made = Number(number(event[6])) || at;
     return Math.abs(at - made) < 86400000 ? at : made;
   };
-  const signsIn = (ring, all, opened, marks) => {
+  const DIGITS = /^\d+$/;
+  const ALONE = /^[^\p{L}\p{N}]*(\p{Nd}{1,3})[^\p{L}\p{N}]*$/u;
+  const signsIn = (ring, all, opened, {marks, called}) => {
     const rows = new Map(opened.map((row) => [row.event, row]));
+    const name = marks && /^\w+$/.test(called || "") ? new RegExp("[@＠]" + called + "(?!\\w)", "i") : null;
     return all.flatMap((event) => {
       try {
         const row = rows.get(event);
         const head = {s: number(event[1]), at: moment(event), u: number(event[3])};
-        if (row && row.tweets.length) return [{...head, k: "t", w: row.tweets.map((one) => [one.id, one.by]), ...(ring.gone.has(row.seq) ? {x: 1} : {})}];
+        if (row && row.tweets.length) {
+          const beside = marks && ALONE.exec((saidIn(ring, row.plain).t || "").replace(/https?:\/\/\S+/g, " "));
+          return [{...head, k: "t", w: row.tweets.map((one) => [one.id, one.by]), ...(marks ? {i: text(event[2])} : {}), ...(beside ? {b: beside[1]} : {}), ...(ring.gone.has(row.seq) ? {x: 1} : {})}];
+        }
         if (row) {
           const {k, t, q, r, m, x} = saidIn(ring, row.plain);
-          if (marks) return k === "m" ? [{...head, k: t && t.length > 40 ? "f" : "w", t: (t || "").slice(0, 300), i: text(event[2]), ...(q ? {q: 1} : {})}] : k === "r" && m.includes("🔥") ? [{...head, k, r, x}] : [];
+          if (marks) return k === "m" ? [{...head, k: t && t.length > 40 ? "f" : "w", t: (t || "").slice(0, 300), i: text(event[2]), ...(q ? {q: [q.u, DIGITS.test(q.s) ? q.s : "0"]} : {}), ...(name && name.test(t || "") ? {c: 1} : {})}]
+            : k === "r" && DIGITS.test(r) && /🔥|❌|✖|❎/.test(m) ? [{...head, k: m.includes("🔥") ? k : "z", r, x}] : [];
           return k === "m" && t && t.length <= 40 ? [{...head, k: "w", t}] : [];
         }
         if (event[7] && event[7][1] && event[7][1][100]) return [{...head, k: "x"}];
@@ -18182,7 +18192,7 @@ CHAT_TOOLS_JS = r"""
     const oldest = order[order.length - 1] || "";
     const told = after === "0" ? all : all.filter((event) => later(number(event[1]), after) < 0);
     return {rows, messages, closed, oldest, top: order[0] || "",
-      signs: job.given.signs ? signsIn(ring, told, rows, job.given.marks) : null,
+      signs: job.given.signs ? signsIn(ring, told, rows, job.given) : null,
       log: log && oldest ? {rows: record(ring, told, rows), low: oldest, high: before === NEWEST ? order[0] : String(BigInt(before) - 1n), whole: !closed && !torn} : null};
   };
   const history = async (job) => {                         // the group's messages, the newest first, back to the chosen tweet
@@ -18262,14 +18272,16 @@ CHAT_TOOLS_JS = r"""
   // with the account's signing key, and put once. (id: the message's own; the same one again when it is put again.) Words;
   // or a tweet, by its link: its card alone and no words, as members' own shares are (with the link written too, X shows the
   // two, one under the other); or a mark ({on: a message's number, is: "🔥"}).
+  // to: the message that the words answer ({by, text, seq, id}, and its tweet's card: [its number, its link]).
   const say = async (job) => {
-    const {group, id, words = "", mark} = job.given;
+    const {group, id, words = "", mark, to} = job.given;
     const [keys, held] = [(await kept()).map((row) => row.key), await pens()];
     if (!held.length) return "unsigned";
     const ring = ringOf(group);
     const tweet = !mark && /^https:\/\/\S+\/status\/(\d+)\S*$/.exec(words);
+    const onto = to ? [[4, 12, [[1, 10, to.by], [2, 11, to.text], ...(to.card ? [[4, 15, [[[2, 12, [[1, 11, to.card[0]], [2, 11, to.card[1]]]]]]]] : []), [6, 11, to.seq], [7, 11, to.id]]]] : [];
     const plain = mark ? write([[1, 12, [[2, 12, [[1, 11, mark.on], [2, 11, mark.is]]]]]]) : write([[1, 12, [[1, 12, tweet
-      ? [[1, 11, ""], [3, 15, [[[2, 12, [[1, 11, tweet[1]], [2, 11, words], [3, 11, job.given.card]]]]]]] : [[1, 11, words]]]]]]);
+      ? [[1, 11, ""], [3, 15, [[[2, 12, [[1, 11, tweet[1]], [2, 11, words], [3, 11, job.given.card]]]]]]] : [[1, 11, words], ...onto]]]]]);
     const refused = new Set();
     for (let turn = 0; ; turn += 1) {
       if (turn || Date.now() - ring.read > 60000) await askPage(job, ring, keys, group, NEWEST, 5);
@@ -18360,7 +18372,7 @@ CHAT_TOOLS_JS = r"""
       await unlock(ring, keys);
       wipe(ring, [event]);
       const {rows, closed} = await openAll(ring, [event]);
-      tell({group, seq, prev: number(event[10]), closed, signs: signsIn(ring, [event], rows, job.given.marks)});
+      tell({group, seq, prev: number(event[10]), closed, signs: signsIn(ring, [event], rows, job.given)});
     };
     for (let fails = 0; ;) {
       let [began, barred] = [0, false];
@@ -18423,6 +18435,7 @@ CHAT_TOOLS_JS = r"""
   // All the groups in one question, the ones with the newest messages first (after those the user pinned: head, how many they
   // are): a row for each, with its name and the number of its newest message. since: the newest one known of them all. X sends
   // each with its members' keys, which is heavy: so few are asked for at first, and more only when all of these are newer.
+  const adminsOf = (detail) => (Array.isArray(detail.group_admins_results) ? detail.group_admins_results : []).map((one) => String((one && one.rest_id) || "")).filter(Boolean);
   const listNow = async (job, keys, {since = "0", many: first = 30}) => {
     const told = {list: [], newest: "", size: 0, how: "", left: "", now: 0, head: 0};
     try {
@@ -18439,6 +18452,7 @@ CHAT_TOOLS_JS = r"""
             events(item.latest_conversation_key_change_events).forEach((event) => hear(ring, event));
             await unlock(ring, keys);
             row.name = nameIn(ring, (detail.group_metadata || {}).group_name).name || "";
+            row.admins = adminsOf(detail);
           }
           rows.push(row);
         }
@@ -18478,7 +18492,7 @@ CHAT_TOOLS_JS = r"""
         events(item.latest_conversation_key_change_events).forEach((event) => hear(ring, event));
         await unlock(ring, keys);
         rows.push({id, ring, title: meta.group_name, invite: String((meta.group_invite_details && meta.group_invite_details.group_name) || "").trim(), members: membersOf(detail),
-          admins: (Array.isArray(detail.group_admins_results) ? detail.group_admins_results : []).map((one) => String((one && one.rest_id) || "")).filter(Boolean)});
+          admins: adminsOf(detail)});
       }
       return fresh;
     };
@@ -21193,8 +21207,16 @@ BOT_FIRES = 8                       # so many put a 🔥 on a message that does 
 PROOF_CALL = re.compile(r"في?دي?و|(?<!\w)فيد(?!\w)|تصوير|[يت]صور|صورو|توثيق|(?<!م)وثق|video|screen ?record|verif", re.I)
 DONE_TALK = re.compile(r"(?<!\w)(?:ب?ال)?تم(?:ك|كم|ه|م+\w*)?(?!\w)|(?<!\w)[تي]تمم\w*|(?<!\w)(?:f|handles?|sign ?out)(?!\w)", re.I)      # (what speaks of «تم» asks for that, not for a video…)
 NO_DONE = re.compile(r"(?<!\w)(?:لا ?[اأ]?حد|[لم]حد|ممنوع)\W+(?:[يت]?(?:كتب|رسل|قول|حط)\w*\W+(?:ال)?تم+|[يت]تمم\w*)(?!\w)(?![^\n.،]*(?:كذب|وهم|ناقص|قبل|[اأإ]لا(?!\w)|و[اأ]نا|وهو|لين|حتى|بدون))")      # (…unless it says that nobody is to tell it)
+PROOF_OF_ALL = re.compile(r"(?:توثيق|تصوير|فيديوهات)كم|[تي]و?وثقون", re.I)        # (…and this one is asked of them all, even beside «تم»)
+TO_ALL = re.compile(r"(?<!\w)(?:[ولب]|ل?ل)?(?:ال)?(?:كل|جميع)(?!\w)|(?<!\w)(?:all|every ?(?:one|body)|herkes\w*)(?!\w)|\d+ ?(?:شخص|مشارك|عضو|people|participants|members)", re.I)
 BOT_ENOUGH = ((2, 25), (3, 10))     # so many members at least, and one in so many of the round's, tell «تم» before the bot does: as a rule; and where an admin asked for something else
-BOT_PROOF_WAIT = 5 * 60_000         # (ms) it is told of so long after it was asked for, when no member tells «تم» by then
+BOT_PROOF_WAIT = 5 * 60_000         # (ms) where it is not plain that it is asked of all, it is told of so long after, when no member tells «تم» by then
+BOT_NUMBER_WAIT = 6 * 60_000        # (ms) where members tell «تم» as an answer to the number an admin put under their tweet, the account's own is awaited so long
+ADMIN_SAYS = re.compile(r"[^\W\d_]|[❌✖❎?؟🚫⛔✈🚀]")        # (what an admin's answer says to a member; a number alone is how they count the tweets)
+DONE_CALL = re.compile(r"\W*تمك\W*(?:وين)?\W*")       # (…and by this he only asks for its «تم», which it tells once all is done)
+BOT_TWICE = "كل عضو يرسل فيه تغريدتين مرقّمتين (1 ثم 2)، فلا أشارك فيه"
+BOT_TWICE_SURE = (4, 6)             # (it is one of these by so many numbered tweets, more than those without; and by so many tweets, with fewer numbered, it is not)
+BOT_CALLED = "المشرف يكلّمك"         # (a notification's head)
 BOT_PROOF = "طلب المشرف فيديو توثيق، ولم أرسل «تم»"
 BOT_UNTOLD = "لم أرسل «تم»"          # (a notification's head)
 BOT_ALL_BUT = "أكملتُه، "            # (how a note begins that goes on with what it did not do)
@@ -21333,12 +21355,12 @@ BOT_CHAT_JS = r"""
 
 class BotTask(GroupsTask):
     """What the bot is asked for: its groups, the tweet it sends in them, for how many hours, how each group's members tell
-    that they are done, as far as was learned before (ways: {"g…": one of DONE_WAYS or 🔥}), and when the bot itself last sent
-    a tweet in each (sent: {"g…": ms})."""
+    that they are done, as far as was learned before (ways: {"g…": one of DONE_WAYS or 🔥}), when the bot itself last sent
+    a tweet in each (sent: {"g…": ms}), and those it takes no part in (twice: see BotRun.leave_twos)."""
 
-    def __init__(self, rows: list[dict], actions: list[str], tweet: str, hours: int, ways: dict, sent: dict):
+    def __init__(self, rows: list[dict], actions: list[str], tweet: str, hours: int, ways: dict, sent: dict, twice: list[str] = ()):
         super().__init__(rows, actions)
-        self.tweet, self.hours, self.ways, self.sent = tweet, hours, dict(ways), dict(sent)
+        self.tweet, self.hours, self.ways, self.sent, self.twice = tweet, hours, dict(ways), dict(sent), set(twice)
         # Why its loop is over before the bot is: "aside" (another task of the account goes before it), "anew" (nothing is
         # left to do now: the next round gets a loop of its own).
         self.turn = ""
@@ -21557,8 +21579,11 @@ class BotGroup(RoundGroup):
         self.admins: set[str] = set()               # who was seen to name the group, to lock it, or to write while it is locked
         self.proof, self.proof_told = "", 0         # the video its admin asks all for after this round, in their words; and whether the user was told (1), with its tweets all done (2)
         self.hand = self.hand_told = 0              # when the user sent one by hand in the round now on (0: no); the last of these told of
+        self.under: dict | None = None              # the message its «تم» answers
+        self.unheeded: list[int] = []               # messages that came and were not looked at yet for what an admin says to the account (see called)
 
     def hear(self, row: dict, now: int) -> None:
+        self.unheeded += [int(sign["s"]) for sign in row.get("signs") or [] if int(sign["s"]) not in self.rows]
         super().hear(row, now)
         self.hot, self.rests, self.reads = False, 0, self.reads + 1
         if self.state == "wait" and len(self.rows) > 1500:
@@ -21625,6 +21650,37 @@ class BotGroup(RoundGroup):
         rounds = self.rounds()
         return bool(rounds) and len({row["u"] for row in rounds[-1]["tweets"] if not self.mine(row)}) >= BOT_MEMBERS[rounds[-1]["signed"]]
 
+    def two_each(self) -> bool | None:
+        """Whether it is a group whose rounds last for hours, in which each member sends two tweets, an hour apart, with their number
+        beside them ("1", then "2"). None: some have a number there, and too few came yet to tell."""
+        marks = [bool(row.get("b")) for row in self.rows.values() if row["k"] == "t" and not self.mine(row)]
+        most = 2 * sum(marks) > len(marks)
+        return True if most and sum(marks) >= BOT_TWICE_SURE[0] else None if most or any(marks) and len(marks) < BOT_TWICE_SURE[1] else False
+
+    def below(self) -> tuple[dict | None, bool]:
+        """Where its members tell «تم» as an answer, under their own tweet: (the message the account is to answer so; whether the
+        one that should come there is not there yet). That is the number an admin put under its tweet, or his «تمك»; and where they
+        answer their tweet itself, its own. (None, False): they tell it by itself."""
+        self.know_admins()
+        tells, gone, called, tweet = set(self.tellers()), self.gone(), None, None
+        to_admin, to_own, bare = set(), set(), set()
+        for seq in sorted(self.rows):
+            row = self.rows[seq]
+            to = str(row["q"][0]) if row.get("q") else ""
+            if row["at"] < self.round or seq in gone:
+                continue
+            if row["k"] == "t" and self.mine(row) and row.get("i"):
+                tweet = tweet or row
+            elif row["k"] in ("w", "f") and row["u"] in self.admins and to == self.me and row.get("i") and (DONE_TALK.search(row["t"]) or re.fullmatch(r"\W*\d{1,3}\W*", row["t"])):
+                called = row
+            elif row["k"] == "w" and row["u"] in tells and row["at"] >= self.end and is_done_word(row["t"]):
+                on = self.rows.get(int(row["q"][1] or 0)) if to else None              # (what an admin said to all of them is not it)
+                (to_own if to == row["u"] else to_admin if to in self.admins and (on is None or (on.get("q") or [""])[0] == row["u"]) else bare).add(row["u"])
+        so = to_admin | to_own
+        if not so or len(so) < len(bare - so):
+            return None, False
+        return called or tweet, called is None and len(to_admin) >= 2 and len(to_admin) > len(to_own)
+
     def locked(self) -> bool:
         """Whether only its admins may send there now, as far as was read."""
         return bool(next((self.rows[seq]["v"] for seq in sorted(self.rows, reverse=True) if self.rows[seq]["k"] == "l"), 0))
@@ -21641,7 +21697,7 @@ class BotGroup(RoundGroup):
             if (row := self.rows[seq])["k"] == "r":
                 who = put.setdefault(int(row["r"]), set())
                 (who.discard if row["x"] else who.add)(row["u"])
-        rows = {seq: self.rows[seq] for seq in put if put[seq] and seq in self.rows and self.rows[seq]["at"] >= self.end - 15_000 and self.rows[seq].get("i")}
+        rows = {seq: self.rows[seq] for seq in put if put[seq] and seq in self.rows and self.rows[seq]["at"] >= self.end - 15_000 and self.rows[seq]["k"] in ("w", "f")}
         return {seq: put[seq] for seq, row in rows.items() if FIRE_CALL.search(row["t"]) or len(put[seq]) >= BOT_FIRES and not PROOF_CALL.search(row["t"])}
 
     def this_round(self) -> dict | None:
@@ -21667,11 +21723,11 @@ class BotGroup(RoundGroup):
         now: the group may be locked, and something else asked for.)"""
         gone = {int(seq) for row in self.rows.values() if row["k"] == "d" for seq in row["d"]}
         after = {seq: self.rows[seq] for seq in sorted(self.rows) if self.rows[seq]["at"] >= self.end - 15_000 and seq not in gone and not self.mine(self.rows[seq])}
-        other = self.video() is not None or self.hushed()
+        other = bool(self.videos()) or self.hushed()
         told = self.tellers()
         fires = {seq: who - {self.me} for seq, who in self.fires().items() if seq in after and who - {self.me}}
         best = max(fires, key=lambda seq: (len(fires[seq]), -seq), default=0)
-        call = next((seq for seq, row in after.items() if row.get("i") and FIRE_CALL.search(row["t"])), 0)
+        call = next((seq for seq, row in after.items() if row["k"] in ("w", "f") and FIRE_CALL.search(row["t"])), 0)
         if best and len(fires[best]) >= max(2, len(told)):
             return FIRE, after[best]["i"]
         if call and (self.way == FIRE or call in fires):
@@ -21681,25 +21737,65 @@ class BotGroup(RoundGroup):
             return max(DONE_WAYS, key=words.count), ""
         return "", ""
 
-    def orders(self) -> list[dict]:
-        """What its admins said to all of them since the round's end."""
-        shut, said = False, []
+    def gone(self) -> set[int]:
+        """The messages that were deleted there."""
+        return {int(seq) for row in self.rows.values() if row["k"] == "d" for seq in row["d"]}
+
+    def know_admins(self) -> None:
+        """Who names the group, locks it, or writes there while it is locked is one of its admins."""
+        shut = False
         for seq in sorted(self.rows):
             row = self.rows[seq]
             shut = bool(row["v"]) if row["k"] == "l" else shut
             if row["k"] in ("n", "l") or shut and row["k"] in ("w", "f"):
                 self.admins.add(row["u"])
-            if row["k"] in ("w", "f") and row["at"] >= self.end - 60_000 and not row.get("q"):
-                said.append(row)
+
+    def orders(self) -> list[dict]:
+        """What its admins said to all of them since the round's end."""
+        self.know_admins()
+        said = [row for _seq, row in sorted(self.rows.items()) if row["k"] in ("w", "f") and row["at"] >= self.end - 60_000 and not row.get("q")]
         return [row for row in said if row["u"] in self.admins and row["u"] != self.me]
+
+    def called(self, since: int) -> list[tuple[str, str]]:
+        """What its admins said or did to the account itself, of what came since this was last asked (and after that moment): an
+        answer to its tweet or to its «تم», its name, a ❌ on one of these, its tweet deleted. [(what, their words)]"""
+        fresh, self.unheeded = sorted(self.unheeded), []
+        if not self.me or not any(seq in self.rows and self.rows[seq]["at"] >= since for seq in fresh):
+            return []
+        self.know_admins()
+        gone = self.gone()
+
+        def own(seq: int) -> str:                   # (what message of the account it is; "": what it says by hand there, or another's)
+            row = self.rows.get(seq) or {}
+            return "" if row.get("u") != self.me else "تغريدتك" if row["k"] == "t" else "«تم»" if row["k"] == "w" and is_done_word(row["t"]) else ""
+
+        news = []
+        for seq in fresh:
+            row = self.rows.get(seq)
+            if row is None or row["at"] < since or row["u"] == self.me:
+                continue
+            if row["k"] == "d":
+                if any(own(int(one)) == "تغريدتك" for one in row["d"]):
+                    news.append(("حذف المشرف تغريدتك من القروب", ""))
+            elif row["u"] not in self.admins or seq in gone:
+                continue
+            elif row["k"] == "z":
+                if not row["x"] and own(int(row["r"])):
+                    news.append((f"وضع المشرف ❌ على {own(int(row['r']))}", ""))
+            elif row["k"] in ("w", "f") and ADMIN_SAYS.search(row["t"]):
+                to = row.get("q") or ("", "0")
+                on = own(int(to[1] or 0)) if str(to[0]) == self.me else ""
+                if on or row.get("c"):
+                    news.append((f"رد المشرف على {on}" if on else "ذكرك المشرف", re.sub(r"\s+", " ", row["t"]).strip()[:200]))
+        return news
 
     def hushed(self) -> bool:
         """Whether an admin said that nobody is to tell «تم» now."""
         return any(NO_DONE.search(row["t"]) for row in self.orders())
 
-    def video(self) -> dict | None:
-        """The message by which an admin asks all of them for a video since the round's end."""
-        return next((row for row in self.orders() if PROOF_CALL.search(row["t"]) and (NO_DONE.search(row["t"]) or not DONE_TALK.search(row["t"]))), None)
+    def videos(self) -> list[dict]:
+        """The messages by which an admin asks all of them for a video since the round's end."""
+        return [row for row in self.orders() if PROOF_CALL.search(row["t"]) and (NO_DONE.search(row["t"]) or PROOF_OF_ALL.search(row["t"]) or not DONE_TALK.search(row["t"]))]
 
     def enough(self, other: bool) -> int:
         """So many members have to tell «تم», for that to be what is done after this round. (In a big group a few write it whatever
@@ -21710,12 +21806,14 @@ class BotGroup(RoundGroup):
         return max(least, math.ceil(members / among))
 
     def proof_call(self) -> str:
-        """The video an admin asks all of them for since the round's end, in their words ("": nothing of the kind, or it was not read
-        for long enough after it: members may yet tell «تم» as ever)."""
-        call = self.video()
-        if call is None or self.looked < max(call["at"], self.end) + BOT_PROOF_WAIT or self.sign()[0] or len(self.tellers()) >= self.enough(False):
+        """The video an admin asks all of them for since the round's end, in their words ("": nothing of the kind; or it is not plain
+        that all are to make one, and it was not read for long enough after it: members may yet tell «تم» as ever)."""
+        calls = self.videos()
+        if not calls or self.sign()[0] or len(self.tellers()) >= self.enough(False):
             return ""
-        return re.sub(r"\s+", " ", call["t"]).strip()[:200]
+        if not self.hushed() and not any(TO_ALL.search(row["t"]) or PROOF_OF_ALL.search(row["t"]) for row in calls) and self.looked < max(calls[0]["at"], self.end) + BOT_PROOF_WAIT:
+            return ""
+        return " … ".join(dict.fromkeys(re.sub(r"\s+", " ", row["t"]).strip()[:200] for row in calls[:1] + calls[-1:]))        # (the last one may tell where it is to be sent)
 
     def own_sign(self) -> str:
         """What the account itself told since the round's end ("": nothing)."""
@@ -21731,7 +21829,7 @@ class BotGroup(RoundGroup):
         self.usual = len(self.tweets) or self.usual
         self.prune(self.round)
         self.tweets, self.placed, self.redone, self.logged = {}, set(), {}, ()
-        self.proof, self.proof_told, self.till = "", 0, 0
+        self.proof, self.proof_told, self.till, self.under = "", 0, 0, None
         self.begun = self.end = self.shared = self.shut = self.put = 0
         self.sends, self.fails, self.barred, self.next_try, self.said = 0, 0, 0, 0.0, {}
 
@@ -21742,7 +21840,7 @@ class BotGroup(RoundGroup):
             row.update(k="r", r=str(mark), x=0)
         elif tweet := extract_status_id(words):
             by = re.search(r"x\.com/(\w+)/status/", words)
-            row.update(k="t", w=[[tweet, by.group(1) if by and by.group(1) != "i" else ""]])
+            row.update(k="t", w=[[tweet, by.group(1) if by and by.group(1) != "i" else ""]], i=str(came.get("id") or ""))
         else:
             row.update(k="w", t=words, i=str(came.get("id") or ""))
         self.rows[int(row["s"])] = row
@@ -21755,7 +21853,6 @@ class BotRun(RoundRun):
     tweets: what is to be sent in the groups is sent then, and while no round is on the next opening is awaited here."""
 
     kind = BotGroup
-    asks = {"marks": True}                          # (which message is which, and the 🔥s put on them, are asked for too)
 
     def __init__(self, asked: BotTask, account: str, pin: str, should_stop, publish, on_progress, others_wait, may_go_on, keep, leaves):
         super().__init__(asked, account, pin, should_stop, publish, on_progress)
@@ -21787,6 +21884,11 @@ class BotRun(RoundRun):
         self.feed: list[dict] = []
         self.rounds_done = self.said_done = self.left_rounds = 0          # (left: to the user, who took part in them by hand)
         self.broke = ""                             # why it takes on no new round (its balance, or it was turned off)
+
+    @property
+    def asks(self) -> dict:
+        """(Which message is which, the 🔥s put on them, and which say the account's name, are asked for too.)"""
+        return {"marks": True, "called": self.own_name()[1:]}
 
     # ---- what is told
 
@@ -21857,6 +21959,8 @@ class BotRun(RoundRun):
             if not group.tweet:
                 group.me, group.tweet, group.way = self.me, extract_status_id(self.asked.tweet), self.asked.ways.get(group.id, "")
                 group.put = self.asked.sent.get(group.id, 0)
+                if group.id in self.asked.twice:
+                    group.state, group.note = "skip", BOT_TWICE
 
     def begin(self, page) -> None:
         self.page, self.me = page, session_cookies(page)[1]
@@ -22116,6 +22220,7 @@ class BotRun(RoundRun):
         now, clock = time.monotonic(), int(row.get("now") or 0) or self.clock()
         for group in self.groups:
             one = rows.get(group.id) or {}
+            group.admins.update(str(who) for who in one.get("admins") or [])
             last, name = int(one.get("last") or 0), re.sub(r"\s+", " ", str(one.get("name") or "")).strip()
             if name and group.state in ("look", "wait") and not group.rows:
                 group.name, group.named = name, True
@@ -22257,6 +22362,8 @@ class BotRun(RoundRun):
         """(Between two tweets.) What is to be sent in a group now, one thing at a time. Whether the page was used for it."""
         now, leaves = time.monotonic(), self.leaves()
         self.heed_videos()
+        self.leave_twos()
+        self.heed_admins()
         if leaves:
             self.leave_off()
         elif not self.pen and self.pen_tries < BOT_PEN[0] and now >= self.pen_next and not self.in_rounds():
@@ -22276,7 +22383,7 @@ class BotRun(RoundRun):
         and again when all that it is to show is done."""
         for group in self.groups:
             stands = {"over": 1, "say": 2}.get(group.state, 0)
-            if stands <= group.proof_told or not (asked := group.proof or group.proof_call()):
+            if stands <= group.proof_told or not (asked := group.proof_call() or group.proof):
                 continue
             if not group.proof_told:
                 group.proof, group.note = asked, "يطلب المشرف فيديو توثيق، صوّره بنفسك"
@@ -22284,6 +22391,25 @@ class BotRun(RoundRun):
             words = "أكملتُ تغريداته. صوّر فيديو التوثيق الآن" if group.proof_told else "أكملتُه، والمشرف يطلب فيديو توثيق" if stands == 2 else "المشرف يطلب فيديو توثيق، وما زلت أكمل تغريداته"
             notify_group(stands == 2, "فيديو توثيق", group, f"{words}: «{asked}»")
             group.proof_told = stands
+
+    def leave_twos(self) -> None:
+        """The bot sends one tweet in a round: it takes no part in a group where each member sends two (see two_each), then or later."""
+        for group in self.groups:
+            if group.unheeded and group.state in ("wait", "open") and not group.sends and not group.put and group.two_each():
+                group.state, group.note, group.why = "skip", BOT_TWICE, ""
+                self.note("skip", BOT_TWICE, group)
+                self.keep(twice=[group.id])
+                self.changed = True
+
+    def heed_admins(self) -> None:
+        """What an admin says or does to the account itself is told to the user at once: who does not answer is often put out."""
+        for group in self.groups:
+            for what, words in group.called(self.since) if group.unheeded else []:
+                if DONE_CALL.fullmatch(words) and group.state in ("on", "over", "say"):
+                    continue
+                self.note("miss", what, group, words)
+                more = f": «{words}»" if words else ". غالبًا تفاعلك ناقص عنده" if what.endswith("«تم»") else ". افتح القروب لتعرف السبب"
+                notify_group(False, BOT_CALLED, group, f"{what}{more}." + (" وما زلتُ أكمل تغريدات الفترة." if group.state in ("on", "over") else ""), "admin")
 
     def leave_off(self) -> None:
         """(The user wants it to stop once what it began is done.) The rounds it sent the tweet in go on to their end; every other
@@ -22304,6 +22430,8 @@ class BotRun(RoundRun):
             return False
         if name_end_minute(group.name) is not None and group.ends() - clock < 45_000:
             return False                            # (it is about to close)
+        if group.two_each() is not False:           # (some put a number beside their tweet: a few more will tell)
+            return False
         shut = next((action for action in group.actions if self.refused.is_off(action) and self.back_at(action) > group.ends() + BOT_SLACK), "")
         if shut or not self.room(group):
             if not group.note:
@@ -22358,12 +22486,12 @@ class BotRun(RoundRun):
         """Whether what is said in a group goes straight to X now."""
         return self.pen and time.monotonic() >= self.straight_from
 
-    def speak(self, page, group: RoundGroup, words: str = "", mark: int = 0) -> tuple[str, str]:
-        """Something said in a group (words, or a 🔥 on the message of this number), put straight to X from the page now open: the
-        chat is not opened. (how, why): "sent" (X has it), "unsure" (no answer came: it may be there), "unsent" (X does not take
+    def speak(self, page, group: RoundGroup, words: str = "", mark: int = 0, to: dict | None = None) -> tuple[str, str]:
+        """Something said in a group (words, as an answer to that message of its if one is given; or a 🔥 on the message of this
+        number), put straight to X from the page now open: the chat is not opened. (how, why): "sent" (X has it), "unsure" (no answer came: it may be there), "unsent" (X does not take
         it now), or "no" (not this way: it is for the group's own page)."""
         ids = group.said.setdefault(words or f"{FIRE}{mark}", (str(uuid.uuid4()), str(uuid.uuid4())))
-        work = ChatWork(page, "say", group=group.id, id=ids[0], patience=20000, **({"mark": {"on": str(mark), "is": FIRE}} if mark else {"words": words, "card": ids[1]}))
+        work = ChatWork(page, "say", group=group.id, id=ids[0], patience=20000, **({"mark": {"on": str(mark), "is": FIRE}} if mark else {"words": words, "card": ids[1], **({"to": self.quoted(to)} if to else {})}))
         work.begin()
         if not work.id:
             return "unsent", "لم تكن الصفحة جاهزة"
@@ -22397,6 +22525,12 @@ class BotRun(RoundRun):
             self.straight_from = time.monotonic() + BOT_STRAIGHT_OFF
             self.note("miss", "لم يقبل X الإرسال المباشر، فأرسل من صفحة الدردشة")
         return "no", ""
+
+    @staticmethod
+    def quoted(row: dict) -> dict:
+        """A message of the group, as one that answers it holds it."""
+        tweet = str(row["w"][0][0]) if row["k"] == "t" else ""
+        return {"by": str(row["u"]), "text": str(row.get("t") or ""), "seq": str(row["s"]), "id": str(row["i"]), **({"card": [tweet, tweet_link(tweet, "")]} if tweet else {})}
 
     def share(self, page, group: RoundGroup) -> None:
         there = lambda: group.state == "on"         # (judge() found it among the round's tweets)
@@ -22484,11 +22618,13 @@ class BotRun(RoundRun):
         group.fails += max(count, held)
         group.next_try = time.monotonic() + (BOT_HELD if held else BOT_AGAIN[min(group.fails, len(BOT_AGAIN)) - 1])
 
-    def tell_done(self, page, group: RoundGroup, way: str, message: str) -> tuple[str, str, int]:
-        """The members' word, or their 🔥 on that message. (how, why: see speak; how much of the tries it counts for)"""
+    def tell_done(self, page, group: RoundGroup, way: str, message: str, to: dict | None = None) -> tuple[str, str, int]:
+        """The members' word (to: the message it answers), or their 🔥 on that message. (how, why: see speak; how much of the tries it
+        counts for)"""
         if self.straight():
             on = next((seq for seq, row in group.rows.items() if way == FIRE and row.get("i") == message), 0)
-            how, why = self.speak(page, group, "" if on else way, on) if on or way != FIRE else ("no", "")
+            how, why = self.speak(page, group, "" if on else way, on, to) if on or way != FIRE else ("no", "")
+            group.under = to if how in ("sent", "unsure") else None
             if how != "no":
                 return how, why, 1
         self.chat.wants_pen = not self.pen and self.chat.misses < 3
@@ -22528,13 +22664,17 @@ class BotRun(RoundRun):
             if way == "@":
                 untold("أكملتُه، لكن لم يُعرف اسم حسابك لأرسله. أرسله بنفسك", True)
                 return False
+        to, early = group.below() if way != FIRE else (None, False)
+        if early and clock < group.told_from() + BOT_NUMBER_WAIT:           # (its tweet was not given its number yet)
+            return False
+        to = to if group.fails + group.sends < 2 else None                  # (X does not take it so: by itself, then)
         why, got, count = "", None, 1
         if group.sends and not self.fresh(page, group):         # (it left before: sent again only when the group was read since)
             why = "لم يُعرف هل وصل"
         elif not there():
             self.say(f"أضع {FIRE} في {group.name}…" if way == FIRE else f"أرسل «{way}» في {group.name}…")
             try:
-                how, why, count = self.tell_done(page, group, way, message)
+                how, why, count = self.tell_done(page, group, way, message, to)
                 group.sends += how == "unsure"
                 got = there() or self.seen(page, group, there, 4.0 if why else BOT_SHOWS[count > 1])
             finally:
@@ -22560,6 +22700,7 @@ class BotRun(RoundRun):
         why: for its tweets that failed, see keep_unmet). The user is notified of it, whatever came of it. (head: of the
         notification, see notify_group; "": the user knows already)"""
         total, failed = self.count(group)[1], self.failed_on(group)
+        place = "" if told in ("", FIRE) or not group.under else " ردًا على تغريدتك" if group.under["k"] == "t" else " ردًا على المشرف" if ADMIN_SAYS.search(group.under["t"]) else " ردًا على رقمك"
         group.count_done += 1
         self.rounds_done += 1
         self.said_done += bool(told)
@@ -22569,7 +22710,7 @@ class BotRun(RoundRun):
         group.turn("done" if group.count_done >= self.asked.hours or self.clock() >= self.until else "wait")
         told = self.own_name() if told == "@" else told
         group.told, group.note, group.why, self.changed = told, note, why, True
-        said, did = f"وضعتُ {FIRE}" if told == FIRE else f"أرسلتُ «{told}»", f"أكملتُ {tweets_count(total)}" if total else "لم يشارك غيري في هذه الفترة"
+        said, did = f"وضعتُ {FIRE}" if told == FIRE else f"أرسلتُ «{told}»{place}", f"أكملتُ {tweets_count(total)}" if total else "لم يشارك غيري في هذه الفترة"
         self.note("told" if told else "miss", f"{said} بعد {tweets_count(total)}" if told else note, group, why=why)
         if head:
             replies = [{"comment": row["comment"]} for row in failed if "comment" in row]      # (one of them is enough for no «تم»: the note is of them)
@@ -22630,7 +22771,7 @@ class BotRun(RoundRun):
     def summary(self) -> tuple[bool, str]:
         rounds, untold = self.rounds_done, self.rounds_done - self.said_done
         if not rounds:
-            notes = {group.note.rstrip(".") for group in self.groups if group.note}
+            notes = {group.note.rstrip(".") for group in [one for one in self.groups if one.note != BOT_TWICE] or self.groups if group.note}
             none = "لم يُفتح دعم خلال المدة" + (" غير ما شاركتَ فيه بنفسك" if self.left_rounds else "")
             why = notes.pop() if len(notes) == 1 else "" if self.leaves() else none
             return False, self.broke or "لم أشارك في أي فترة" + (f": {why}." if why else ".")
@@ -24279,13 +24420,14 @@ def notify_task_done(success: bool, message: str) -> None:
         pass
 
 
-def notify_group(success: bool, head: str, group: "RoundGroup", words: str) -> None:
+def notify_group(success: bool, head: str, group: "RoundGroup", words: str, kind: str = "group") -> None:
     """In the app, a phone notification of what became of one group of a task, or of the bot, while the rest may go on: under the
-    group's name, after a word or two (head). The next one of the same group takes its place."""
+    group's name, after a word or two (head). The next one of the same group takes its place. (kind "admin": what its admin says
+    to the account stays beside that.)"""
     if os.environ.get("GG_IN_APP") == "1":
         try:
             name = group.name.strip(" :\ufe0f✅☑✔❌✖✘🟢🔓🔴🔒⛔🚫🛑") or group.name
-            post_notice("group-" + group.id, f"{head}: {name}", words)
+            post_notice(f"{kind}-{group.id}", f"{head}: {name}", words)
             return
         except Exception as exc:                    # (then as the task's own are shown)
             trace_click(f"تنبيه القروب: {type(exc).__name__}: {exc}"[:300])
@@ -24464,14 +24606,15 @@ def tweet_address(link) -> str:
 
 def clean_bot(value) -> dict:
     """What the user chose for the bot last: the tweet it sends, for how many hours, in every group that opens or in those
-    chosen; the groups it leaves alone (off); how each group's members tell that they are done, as it saw (ways); when it last
-    sent a tweet in each (sent: ms), by which it knows its own from those the user sends by hand; its last job."""
+    chosen; the groups it leaves alone (off), and those it takes no part in, as each member sends two tweets there (twice); how
+    each group's members tell that they are done, as it saw (ways); when it last sent a tweet in each (sent: ms), by which it
+    knows its own from those the user sends by hand; its last job."""
     value = value if isinstance(value, dict) else {}
     ways = {"g" + group_digits(group): way for group, way in value["ways"].items() if group_digits(group) and way in (*DONE_WAYS, FIRE)} if isinstance(value.get("ways"), dict) else {}
     sent = {"g" + group_digits(group): int(at) for group, at in value["sent"].items() if group_digits(group) and type(at) in (int, float) and 0 < at < 1e14} if isinstance(value.get("sent"), dict) else {}
-    groups, off = (["g" + digits for digits in dict.fromkeys(map(group_digits, value[name])) if digits][-300:] if isinstance(value.get(name), list) else [] for name in ("groups", "off"))
+    groups, off, twice = (["g" + digits for digits in dict.fromkeys(map(group_digits, value[name])) if digits][-300:] if isinstance(value.get(name), list) else [] for name in ("groups", "off", "twice"))
     return {"tweet": tweet_address(value.get("tweet")), "hours": max(1, min(BOT_HOURS_MAX, parse_requested_count(value.get("hours")) or 2)), "every": value.get("every") is not False,
-            "groups": groups, "off": off, "ways": dict(list(ways.items())[-300:]), "sent": dict(list(sent.items())[-300:]), "job_id": str(value.get("job_id") or ""), "job_key": str(value.get("job_key") or "")}
+            "groups": groups, "off": off, "twice": twice, "ways": dict(list(ways.items())[-300:]), "sent": dict(list(sent.items())[-300:]), "job_id": str(value.get("job_id") or ""), "job_key": str(value.get("job_key") or "")}
 
 
 def clean_screen(loaded: dict) -> dict:
@@ -24581,11 +24724,11 @@ def save_screen(**fields) -> None:
             pass
 
 
-def keep_bot(token: str, ways: dict | None = None, sent: dict | None = None, **chosen) -> dict:
-    """Keep what was chosen for this account's bot (the rest stays as it was; ways and sent are added to those known). All of it now."""
+def keep_bot(token: str, ways: dict | None = None, sent: dict | None = None, twice: list | None = None, **chosen) -> dict:
+    """Keep what was chosen for this account's bot (the rest stays as it was; ways, sent and twice are added to those known). All of it now."""
     with screen_lock:
         row = account_screen_unlocked(token)
-        row["bot"] = clean_bot({**row["bot"], **chosen, "ways": {**row["bot"]["ways"], **(ways or {})}, "sent": {**row["bot"]["sent"], **(sent or {})}})
+        row["bot"] = clean_bot({**row["bot"], **chosen, "ways": {**row["bot"]["ways"], **(ways or {})}, "sent": {**row["bot"]["sent"], **(sent or {})}, "twice": [*row["bot"]["twice"], *(twice or [])]})
         try:
             persist_account_screen_unlocked(token)
         except Exception:
@@ -24972,7 +25115,7 @@ def bot_run_endpoint(access_path: str):
     save_screen(auth_token=auth_token, chat_pin=pin)
     account_line_join(auth_digest, job_id)
     threading.Thread(target=run_bot, daemon=True, args=(
-        job_id, auth_digest, auth_token, pin, BotTask(groups, actions, tweet, kept["hours"], kept["ways"], kept["sent"]), gemini_api_key, gemini_model,
+        job_id, auth_digest, auth_token, pin, BotTask(groups, actions, tweet, kept["hours"], kept["ways"], kept["sent"], kept["twice"]), gemini_api_key, gemini_model,
         voice if voice in REPLY_VOICES else DEFAULT_REPLY_VOICE)).start()
     return jsonify(success=True, job_id=job_id, job_key=job_key)
 

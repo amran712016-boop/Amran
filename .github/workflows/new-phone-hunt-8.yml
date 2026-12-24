@@ -44,21 +44,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: steady connections, android: '30', build: debug, steps: prepare create copy server steady}
-          - {what: steady connections 2, android: '30', build: debug, steps: prepare create copy server steady}
-          - {what: steady connections, android: '28', build: debug, steps: prepare create copy server steady}
-          - {what: steady connections, android: '34', build: debug, steps: prepare create copy server steady}
-          - {what: steady connections, android: '36', build: debug, steps: prepare create copy server steady}
-          - {what: restarted at once 1, android: '34', build: debug, steps: prepare cut_at_once}
-          - {what: restarted at once 2, android: '34', build: debug, steps: prepare cut_at_once}
-          - {what: restarted at once 3, android: '34', build: debug, steps: prepare cut_at_once}
-          - {what: restarted at once, android: '37.2', build: debug, steps: prepare cut_at_once cut_off}
-          - {what: memory as in a phone, android: '28', build: debug, steps: prepare cut_short create copy sim elsewhere}
-          - {what: memory as in a phone, android: '29', build: debug, steps: prepare cut_short create copy sim elsewhere}
-          - {what: memory as in a phone, android: '30', build: debug, steps: prepare cut_short create copy sim elsewhere}
-          - {what: memory as in a phone, android: '31', build: debug, steps: prepare cut_short create copy sim elsewhere}
-          - {what: memory as in a phone 2, android: '29', build: debug, steps: prepare cut_short create copy sim reboot delete elsewhere}
-          - {what: left without its rights, android: '33', build: debug, image: google_apis, steps: prepare create broken}
+          - {what: removed in the settings, android: '29', build: debug, steps: prepare create removed}
+          - {what: removed in the settings, android: '31', build: debug, steps: prepare create removed}
+          - {what: removed in the settings, android: '34', build: debug, steps: prepare create removed}
+          - {what: removed in the settings, android: '36', build: debug, steps: prepare create removed}
+          - {what: removed in the settings, android: '37.2', build: debug, steps: prepare create removed}
+          - {what: what is seen of a leftover, android: '37.0', build: debug, steps: prepare cut_and_look}
+          - {what: what is seen of a leftover, android: '37.2', build: debug, steps: prepare cut_and_look}
+          - {what: what is seen of a leftover, android: '36', build: debug, steps: prepare cut_and_look}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7

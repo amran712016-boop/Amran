@@ -732,7 +732,7 @@ def by_switch(why):
         start_again()
         icon()
         if not wait(there, 60) and not flags() & 0x10:        # (one that has never been ready is not started again)
-            return remove()
+            return take_away()
     if not check("and then the icon leads into it", wait(there, 60), top() + " " + words()):
         for line in sh("logcat -d -v time | grep -E 'UserController|UserManager|ActivityManager.*[Uu]ser|QuietMode|User 1[0-9]' | grep -v 'Start proc' | tail -40 | cut -c1-260").splitlines():
             say("  user:", line)
@@ -743,10 +743,10 @@ def by_removal():
     """What Android has left behind will never start, and no app can see or remove it. The user does what this app says."""
     if not check("the user is told what was left, and where to remove it", find("~وبقي منه ملف ناقص"), words()):
         return
-    remove()
+    take_away()
 
 
-def remove():
+def take_away():
     """From the app's button to Android's own page, and there the new phone is taken away."""
     shot("left-behind")
     accounts()

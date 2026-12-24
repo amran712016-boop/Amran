@@ -554,6 +554,43 @@ def steady():
     time.sleep(3)
 
 
+def reboot():
+    say("== the phone is restarted")
+    u = (spaces() or [""])[0]
+    if not check("there is a space to try", u):
+        return
+    fresh(u)
+    tab("العنوان")
+    top()
+    if not find("^أوقف الاتصال المستقل$"):
+        tap("^بيانات الشريحة$", 8, 3, last=True)
+        wait("^أوقف الاتصال المستقل$", 25)
+    adb("reboot")
+    time.sleep(25)
+    adb("wait-for-device", timeout=240)
+    for _ in range(80):
+        if sh("getprop sys.boot_completed") == "1":
+            break
+        time.sleep(3)
+    time.sleep(30)
+    sh("input keyevent 82; settings put global hide_error_dialogs 1")
+    mobile()
+    up = False
+    for _ in range(30):
+        if "tun0" in sh("ip -4 -o addr"):
+            up = True
+            break
+        time.sleep(3)
+    network()
+    check("the second device gets its address back by itself", up, sh("pm list users"))
+    t = time.time()
+    sh("am start --user %s -n %s/.Probe" % (u, PROBE))
+    wait(r"^uid ", 40)
+    shot("after_restart")
+    seen = on_screen(600)
+    check("its apps are online again, on that address", "tun" in seen and "Hello" in seen and server.hits("/probe", t), seen)
+
+
 def insidewifi():
     say("== the space on a Wi-Fi link of its own")
     u = (spaces() or [""])[0]
@@ -757,7 +794,25 @@ def taken():
     ok = wait("أنت داخل|جاهز", 40)
     time.sleep(4)
     shot("joined")
-    check("it moves into that space", PKG in sh("pm list packages --user %s %s" % ((spaces() or ["0"])[0], PKG)), on_screen(600))
+    u = (spaces() or ["0"])[0]
+    check("it moves into that space", PKG in sh("pm list packages --user %s %s" % (u, PKG)), on_screen(600))
+    # only a guest there, as in Samsung's own spaces: Android asks about the VPN, and everything after that is the same
+    say(adb("install", "--user", u, "-r", probe, timeout=120))
+    fresh(u)
+    tab("العنوان")
+    top()
+    tap("^بيانات الشريحة$", 8, 3, last=True)
+    time.sleep(3)
+    shot("guest_vpn")
+    tap("^OK$", 6, 0)
+    ok = wait("^أوقف الاتصال المستقل$", 25)
+    shot("guest_on")
+    check("a guest gets the space an address too", ok, on_screen(500))
+    t = time.time()
+    sh("am start --user %s -n %s/.Probe" % (u, PROBE))
+    wait(r"^uid ", 25)
+    seen = on_screen(600)
+    check("and the apps there use it", "tun" in seen and "Hello" in seen and server.hits("/probe", t), seen)
 
 
 def night():
@@ -806,7 +861,7 @@ def arabic():
         say("  wireless:", on_screen(1500))
 
 
-ALL = [first, web, wifi, picks, nodata, create, copy, lock, freeze, steady, insidewifi, wipe, wireless, taken, night, arabic]
+ALL = [first, web, wifi, picks, nodata, create, copy, lock, freeze, steady, reboot, insidewifi, wipe, wireless, taken, night, arabic]
 adb("wait-for-device")
 sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; svc power stayon true; input keyevent 82")
 sh("settings put secure show_ime_with_hard_keyboard 0; settings put system screen_off_timeout 1800000")

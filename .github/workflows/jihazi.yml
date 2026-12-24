@@ -59,8 +59,8 @@ jobs:
         include:
           - { part: phone, api: 34, steps: "first,web,wifi,picks,nodata,night" }
           - { part: space, api: 34, steps: "create,copy,lock,freeze,insidewifi,wipe" }
-          - { part: steady, api: 34, steps: "create,copy,steady" }
-          - { part: steady-15, api: 35, steps: "create,copy,steady" }
+          - { part: steady, api: 34, steps: "create,copy,steady,reboot" }
+          - { part: steady-15, api: 35, steps: "create,copy,steady,reboot" }
           - { part: wireless, api: 34, steps: "wireless,taken" }
           - { part: space-15, api: 35, steps: "create,copy,lock,freeze,wipe" }
           - { part: wireless-15, api: 35, steps: "wireless,taken" }

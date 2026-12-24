@@ -44,9 +44,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: 'apps and address once more', android: '37.2', build: release, steps: prepare by_hand given_up cut_short create store copy locked file sim sim_lost crash server server_lost switching carrier remove reboot update delete}
-          - {what: 'apps and address once more, 2', android: '37.2', build: release, steps: prepare by_hand given_up cut_short create store copy locked file sim sim_lost crash server server_lost switching carrier remove reboot update delete}
-          - {what: 'restart after restart', android: '37.2', build: release, steps: prepare create copy sim reboot reboot reboot reboot reboot reboot delete}
+          - {what: 'restart after restart', android: '37.2', build: debug, steps: prepare create copy sim reboot reboot reboot reboot reboot reboot delete}
+          - {what: 'restart after restart', android: '37.0', build: debug, steps: prepare create copy sim reboot reboot reboot reboot reboot reboot delete}
+          - {what: 'cut short, and again', android: '29', build: release, steps: prepare cut_short create store copy sim reboot delete}
+          - {what: 'cut short, and again, 2', android: '29', build: release, steps: prepare cut_short create store copy sim reboot delete}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7

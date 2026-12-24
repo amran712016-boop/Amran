@@ -37,6 +37,7 @@ import urllib.request
 import uuid
 import zlib
 from collections import defaultdict, deque
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote, unquote, urlsplit
@@ -264,7 +265,7 @@ saved_gemini = {"api_key": "", "model": "gemini-3.5-flash"}
 JOB_FIELDS = (
     "owner", "client_id", "created_at", "updated_at", "status", "phase", "kind",
     "collected", "done", "requested", "message", "success",
-    "username", "actions", "items", "results", "groups", "bot", "key_hash", "auth_digest", "account", "run",
+    "username", "actions", "items", "results", "groups", "bot", "unmet", "key_hash", "auth_digest", "account", "run",
 )
 logging.getLogger("werkzeug").disabled = True
 
@@ -1312,6 +1313,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .fails-list a { display: block; margin-bottom: 4px; font-size: 12.5px; color: var(--brand-2); overflow-wrap: anywhere; text-align: left; }
     .fails-list p { margin: 2px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
     .fails-list b { font-weight: 600; color: var(--text); }
+    .fails-sum { display: block; margin-top: 6px; padding: 8px 11px; border: 1px solid var(--warn-line); border-radius: 11px; background: var(--warn-soft); color: var(--text-2); }
+    .fails-sum b { display: block; font-weight: 600; color: var(--warn); }
     .task-count {
       flex: none;
       direction: ltr;
@@ -2578,6 +2581,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
     .bot-group b { display: block; text-align: right; font-size: 13px; font-weight: 600; line-height: 1.55; overflow-wrap: anywhere; }
     .bot-group span { display: block; font-size: 12px; line-height: 1.65; color: var(--text-3); overflow-wrap: anywhere; }
     .bot-group span.is-bad { color: var(--warn); }
+    .bot-list > .bot-tells { cursor: pointer; }
+    .bot-why { display: block; padding: 2px 0 0; border: 0; background: none; color: var(--brand); font: inherit; font-size: 12px; font-weight: 600; line-height: 1.65; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
     .bot-line { display: flex; gap: 9px; font-size: 12.5px; line-height: 1.65; }
     .bot-line .i { flex: none; width: 15px; height: 15px; margin-top: 3px; color: var(--text-4); }
     .bot-line[data-kind="share"] .i, .bot-line[data-kind="done"] .i { color: var(--brand); }
@@ -4623,26 +4628,47 @@ EMBEDDED_PAGE = r'''<!doctype html>
     if (n === 2) return "تغريدتين";
     return n + (n >= 3 && n <= 10 ? " تغريدات" : " تغريدة");
   }
-  function closeFails() { failsBox.hidden = true; }
+  let failsTurn = 0;
+  function closeFails() { if ((history.state || {}).ggFails) history.back(); else failsBox.hidden = true; }
+  // (over the bot's sheet «back» closes it alone)
+  window.addEventListener("popstate", () => { if (!(history.state || {}).ggFails) failsBox.hidden = true; });
+  // (task.round: of the bot's rounds, the one a line of its sheet tells of)
   async function openFails(task) {
+    const turn = failsTurn += 1;
     failsList.textContent = "";
     failsNote.textContent = "جارٍ التحميل…";
     document.getElementById("fails-title").textContent = "ما لم يُنفَّذ" + (task.title ? " · " + task.title : "");
     failsBox.hidden = false;
+    if (task.round) { try { history.pushState({ggBot: 1, ggFails: 1}, ""); } catch (_) {} }
     let data;
     try {
-      const response = await fetchWithTimeout(apiRoot + "/jobs/" + encodeURIComponent(task.id) + "/failed", {
+      const response = await fetchWithTimeout(apiRoot + "/jobs/" + encodeURIComponent(task.id) + "/failed" + (task.round ? "?round=" + encodeURIComponent(task.round) : ""), {
         headers: {"X-CSRF-Token": csrf, "X-Job-Key": task.key || "", "X-Client-Id": clientId()},
         cache: "no-store"
       });
       data = await response.json();
       if (!response.ok || !data.success) throw new Error(data.message || "");
     } catch (error) {
-      failsNote.textContent = error.message || "تعذّر تحميل التفاصيل.";
+      if (turn === failsTurn) failsNote.textContent = error.message || "تعذّر تحميل التفاصيل.";
       return;
     }
+    if (turn !== failsTurn) return;                        // (another was opened meanwhile)
     const items = data.items || [], failed = items.filter((row) => !row.blocked).length;
-    failsNote.textContent = failed
+    if (task.round) {                                      // (each reason once, with how many tweets it is of; then the tweets)
+      const sums = new Map();
+      items.forEach((row) => Object.keys(row.actions || {}).forEach((key) => {
+        const words = (FAIL_NAMES[key] || key) + ": " + row.actions[key];
+        sums.set(words, (sums.get(words) || 0) + 1);
+      }));
+      failsNote.textContent = "";
+      [...sums].sort((one, other) => other[1] - one[1]).forEach(([words, n]) => {
+        const line = document.createElement("span"), count = document.createElement("b");
+        line.className = "fails-sum";
+        count.textContent = tweetsCount(n);
+        line.append(count, words);
+        failsNote.appendChild(line);
+      });
+    } else failsNote.textContent = failed
       ? (data.total > failed ? "آخر " + failed + " من " + data.total + " تغريدة. " : "")
         + "«إعادة المحاولة للفاشلة» تعيدها بعد انتهاء المهمة."
       : items.length ? "لا يوجد فشل." : "لا شيء لم يُنفَّذ.";
@@ -7955,17 +7981,26 @@ EMBEDDED_PAGE = r'''<!doctype html>
 
     // ---- what it does, and what it did
     const STATES = {look: "أتعرّف عليه…", wait: "مغلق، أنتظر فتحه", over: "أُغلق: نظرة أخيرة على ما أُرسل فيه", say: "أكملتُه، وأنتظر وقت «تم»", done: "أكملتُ كل فتراته", stop: "أُوقف"};
+    // (a line that tells of tweets not done: tapped, it shows them, each with why)
+    function tells(item, lines, why, name) {
+      if (!why) return item;
+      item.className = "bot-tells";
+      lines.append(button("bot-why", "عرض السبب", () => {}));
+      item.addEventListener("click", () => openFails({id: b.kept.job_id, key: b.kept.job_key, title: name, round: why}));
+      return item;
+    }
     function groupLine(row) {
-      const words = row.hand ? "شاركتَ فيه بنفسك" : row.sent ? "أرسل التغريدة فيه، وأتأكد من وصولها" : row.state === "open" ? "مفتوح" + (row.note ? "" : ": أتأكد أن الأعضاء يشاركون") : row.state === "on" ? (row.done < row.total ? "أنفّذ " + row.done + " من " + row.total : "نفّذتُ " + row.total + "، وأنتظر الجديد")
+      const rests = row.state === "over" && row.till && row.missed;
+      const words = rests ? "بقي " + tweetsCount(row.missed) + " رفضها X مؤقتًا، أعيدها الساعة " + clock(row.till) : row.hand ? "شاركتَ فيه بنفسك" : row.sent ? "أرسل التغريدة فيه، وأتأكد من وصولها" : row.state === "open" ? "مفتوح" + (row.note ? "" : ": أتأكد أن الأعضاء يشاركون") : row.state === "on" ? (row.done < row.total ? "أنفّذ " + row.done + " من " + row.total : "نفّذتُ " + row.total + "، وأنتظر الجديد")
         : row.state === "skip" ? "" : row.state === "done" && parting() ? "أكملتُه" : STATES[row.state] || "";
       const name = make("b", "", row.name || row.label), lines = make("div", "", name);
       name.dir = "auto";
-      if (words) lines.append(make("span", "", words + (row.missed ? "، ولم يكتمل " + row.missed : "")));
+      if (words) lines.append(make("span", "", words + (row.missed && !rests ? "، ولم يكتمل " + row.missed : "")));
       if (row.told && row.rounds) lines.append(make("span", "", (row.told === "🔥" ? "وضعتُ 🔥" : "أرسلتُ «" + row.told + "»") + (row.rounds > 1 ? "، وأكملتُ " + HOUR_WORDS(row.rounds).replace(/ \(.*/, "") : "")));
       if (row.note) lines.append(make("span", "is-bad", row.note));
       const node = make("div", "bot-group", lines);
       node.dataset.state = row.note && row.state !== "on" ? "bad" : row.state;
-      return make("li", "", node);
+      return tells(make("li", "", node), lines, row.why, row.name || row.label);
     }
     function part(name, key, nodes) {                     // (a part of the sheet is drawn again only when something in it changed)
       const now = JSON.stringify(key);
@@ -8013,7 +8048,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
         if (row.g) { const name = make("b", "", row.g); name.dir = "auto"; lines.append(name); }
         const line = make("div", "bot-line", icon(FEED_ICONS[row.k] || "info"), lines, make("time", "", clock(row.at)));
         line.dataset.kind = row.k;
-        return make("li", "", line);
+        return tells(make("li", "", line), lines, row.why, row.g);
       }))] : []);
       paintFoot();
     }
@@ -8106,7 +8141,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     box.addEventListener("click", (event) => { if (event.target === box) close(); });
     window.addEventListener("popstate", () => { if ((history.state || {}).ggBot) show(false); else hide(); });
     window.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape" || !b.open) return;
+      if (event.key !== "Escape" || !b.open || !failsBox.hidden) return;
       event.preventDefault();
       if (b.sure) { b.sure = false; paintFoot(); } else close();
     }, true);
@@ -8154,6 +8189,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
 
     setTimeout(tick, 900);
     if ((history.state || {}).ggBot) show(false);          // (the page was loaded again while it was open)
+    if ((history.state || {}).ggFails) history.back();
     return (on) => {                                       // (on: whether it is turned on, as it was just told; else: back in the app)
       if (on === undefined) tick();
       else if (on !== b.on) { b.on = on; paint(); }
@@ -9814,10 +9850,26 @@ def x_post_made(body) -> str | None:
     return post_id if post_id.isdigit() else None
 
 
+_lets_again: dict[tuple[str, str], float] = {}      # (account, button) -> when X takes it again, as its last refusal of it told
+
+
+def x_lets_again(response) -> float:
+    """When X takes such presses again, as its refusal tells (x-rate-limit-reset, by its own clock): a moment of
+    time.monotonic(), or 0 when it does not tell."""
+    try:
+        headers = response.headers
+        now = parsedate_to_datetime(headers["date"]).timestamp() if headers.get("date") else time.time()
+        left = int(headers["x-rate-limit-reset"]) - now
+    except Exception:
+        return 0.0
+    return time.monotonic() + left + 3 if 0 < left < 86_400 else 0.0
+
+
 def x_answer(request, bodies: dict | None = None) -> str:
     """"ok", "already", "limited", "blocked" (by the tweet's author), "duplicate" (a reply with the same words as one already posted), "dropped" (X took
     a new post's request but made no post: x_post_made), "error", "unreachable" (X's servers failed), or "" when
-    there is no answer. bodies: X's answer is kept there too (under "body"), when it could be read."""
+    there is no answer. bodies: X's answer is kept there too (under "body"), when it could be read; and when it takes such
+    presses again (under "lets"), when it refused this one and tells."""
     try:
         response = request.response()
     except Exception:
@@ -9826,6 +9878,8 @@ def x_answer(request, bodies: dict | None = None) -> str:
         return ""
     status = int(getattr(response, "status", 0) or 0)
     if status in (420, 429):
+        if bodies is not None:
+            bodies["lets"] = x_lets_again(response)
         return "limited"
     try:
         body = response.json()
@@ -9906,6 +9960,7 @@ class XAnswers:
         self.got: list = []
         self.read: dict[int, str] = {}
         self.bodies: dict[int, object] = {}
+        self.lets: dict[int, float] = {}
         self.listening = False
         self.watched: list = []             # (the requests seen on their way, sending())
         self.untold: list = []              # (those whose names do not say what they are: X's newer interface)
@@ -9951,6 +10006,8 @@ class XAnswers:
                 self._read(index)
                 if self.read[index]:
                     _x_answers_seen = True          # (X's answers are heard in this run: no answer means a lost one)
+                    if self.lets.get(index):
+                        _lets_again[(current_account(), action)] = self.lets[index]
                     return self.read[index]
         return ""
 
@@ -9960,6 +10017,8 @@ class XAnswers:
             self.read[index] = x_answer(self.got[index], kept)
             if "body" in kept:
                 self.bodies[index] = kept["body"]
+            if "lets" in kept:
+                self.lets[index] = kept["lets"]
 
     def _told(self, index: int) -> str:
         """What a request whose name does not say is, by X's answer to it (kept for its name from then on)."""
@@ -11928,7 +11987,7 @@ def execute_comment_actions(page, items: list[dict], actions: list[str], api_key
     (FxTwitter), asked before the tweet is opened (CommentsAhead): the page's pictures are not needed, so
     this browser keeps not loading them."""
     ahead = None
-    refused = RefusedButtons()
+    refused = refused_buttons(items)
     if "comment" in actions:
         ahead = CommentsAhead(
             lambda text, image, tweet_id: reply_for(api_key, model, image, text, voice, account, tweet_id),
@@ -12139,7 +12198,7 @@ def _execute_comment_actions(page, items: list[dict], task_actions: list[str], a
             on_snapshot(list(results))
         if on_progress:
             on_progress(index + 1, total, "act")
-        said = {} if item.get("again") else result["actions"]       # (one tried once more, see BotRun.outcome: X may never take it)
+        said = what_counts(item, refused, result["actions"])
         back = None if buttons_after(refused, limited, said) else limited.seen(index, said)
         if back is not None:
             page, index = x_limit_pause(limited, results, starts, back, index, should_stop, on_progress, on_snapshot, total, page)
@@ -16903,8 +16962,12 @@ class LimitedTweets:
 # bookmark, say, while the like goes through): refused on BUTTON_OFF_AFTER tweets in a row, and it is not pressed
 # again in this task. The tweets after that say BUTTON_OFF for it (a failure, which «إعادة المحاولة للفاشلة» redoes later), and a
 # tweet with nothing else to do is not opened. When X refuses every button, LimitedTweets pauses the task, as before.
+# The bot goes on for hours, and X takes a button again after a while: there one turned off is let rest (to the moment X told,
+# else so many seconds of BUTTON_RESTS: longer each time X still refuses it after that), then it is pressed again.
 BUTTON_OFF = "لم يُضغط: رفضه X ثلاث مرات متتالية في هذه المهمة"
 BUTTON_OFF_AFTER = 3
+BUTTON_RESTS = (900, 1800, 3600)
+BUTTON_WORDS = {"repost": "إعادة النشر", "like": "الإعجاب", "bookmark": "المرجعية", "comment": "الرد"}
 
 
 def refused_by_x(note: str) -> bool:
@@ -16912,29 +16975,43 @@ def refused_by_x(note: str) -> bool:
 
 
 class RefusedButtons:
-    def __init__(self):
+    def __init__(self, rests: tuple = ()):
+        self.rests = rests                      # (the bot's: BUTTON_RESTS; else what is turned off stays so to the task's end)
         self.streak: dict[str, int] = {}        # button -> refusals in a row
         self.others: dict[str, bool] = {}       # button -> another button went through meanwhile
-        self.off: set[str] = set()
+        self.off: dict[str, float] = {}         # button that was turned off -> when it is pressed again
+        self.rested: dict[str, int] = {}        # button -> its rests in a row, with nothing X took between them
+        self.turns = 0                          # how many times one was turned off
 
     def is_off(self, action: str) -> bool:
-        return action in self.off
+        return time.monotonic() < self.off.get(action, 0.0)
+
+    def rest(self, action: str) -> float:
+        """Until when a button is let rest that X has just refused again and again."""
+        if not self.rests:
+            return math.inf
+        now, told = time.monotonic(), _lets_again.pop((current_account(), action), 0.0)
+        self.rested[action] = self.rested.get(action, 0) + 1
+        return max(told, now + 30) if told > now else now + self.rests[min(self.rested[action], len(self.rests)) - 1]
 
     def seen(self, notes: dict) -> list[str]:
-        """This tweet's outcome. Returns the buttons it turns off for the rest of the task."""
+        """This tweet's outcome. Returns the buttons it turns off."""
         notes = {str(key): str(value) for key, value in (notes or {}).items()}
         done = {key for key, value in notes.items() if value == "تم التنفيذ"}
-        refused = {key for key, value in notes.items() if key not in self.off and refused_by_x(value)}
+        refused = {key for key, value in notes.items() if not self.is_off(key) and refused_by_x(value)}
         for action in done:
             self.streak[action] = 0
             self.others[action] = False
+            self.rested.pop(action, None)
         for action in refused:
             self.streak[action] = self.streak.get(action, 0) + 1
         for action, count in self.streak.items():
             if count and done - {action}:
                 self.others[action] = True
-        turned = sorted(action for action in refused if self.streak[action] >= BUTTON_OFF_AFTER and self.others.get(action))
-        self.off.update(turned)
+        turned = sorted(action for action in refused if self.streak[action] >= BUTTON_OFF_AFTER and (self.others.get(action) or action in self.off))
+        for action in turned:
+            self.off[action], self.streak[action] = self.rest(action), 0
+            self.turns += 1
         return turned
 
     def fresh(self) -> None:
@@ -16943,12 +17020,28 @@ class RefusedButtons:
         self.others.clear()
 
 
+def refused_buttons(items: list) -> RefusedButtons:
+    """The buttons X refuses, as a task's loop counts them: anew in each loop; the bot's are kept from one to the next."""
+    return isinstance(items, RoundItems) and items.task.refused or RefusedButtons()
+
+
+def what_counts(item: dict, refused: RefusedButtons, notes: dict) -> dict:
+    """What of a tweet's outcome says how X takes presses now: all of it; of one tried once more (see BotRun.outcome: X may
+    never take it) only that of a button X was seen to refuse before."""
+    return {action: note for action, note in notes.items() if action in refused.off} if item.get("again") else notes
+
+
+def clock_words(moment: float) -> str:
+    """A moment of time.monotonic(), as the user's clock shows it: «14:35»."""
+    return time.strftime("%H:%M", time.localtime(time.time() + moment - time.monotonic()))
+
+
 def buttons_after(refused: RefusedButtons, limited: LimitedTweets, notes: dict) -> bool:
     """After each tweet. True when a button was turned off by it (then the tweet is not counted as one X refused:
     that button is the trouble, and it is dealt with)."""
     turned = refused.seen(notes)
     for action in turned:
-        trace_click(f"{action}: رفضه X في {BUTTON_OFF_AFTER} تغريدات متتالية، فلا يُضغط في باقي المهمة")
+        trace_click(f"{action}: رفضه X في {BUTTON_OFF_AFTER} تغريدات متتالية، فلا يُضغط " + (f"قبل {clock_words(refused.off[action])}" if refused.rests else "في باقي المهمة"))
     if turned:
         limited.reset()
     return bool(turned)
@@ -17247,6 +17340,12 @@ def blocked_rows(job: dict) -> list[dict]:
             if isinstance(row, dict) and AUTHOR_BLOCKS in (row.get("actions") or {}).values()]
 
 
+def round_results(job: dict, why: str) -> list[dict]:
+    """What was not done of one of the bot's rounds (BotRun.keep_unmet), as a task's results tell it. why: as its lines carry it."""
+    kept = (job.get("unmet") or {}).get(why) or {"why": [], "rows": []}
+    return [{"url": "https://x.com" + path, "actions": {action: kept["why"][at] for action, at in notes.items()}} for path, notes in kept["rows"]]
+
+
 def failed_summary(job: dict) -> dict:
     """How many tweets each action was not done on: {"like": 12, "bookmark": 30}."""
     counts: dict[str, int] = {}
@@ -17288,7 +17387,7 @@ def visit_and_apply(page, items: list[dict], task_actions: list[str], on_progres
     total = len(items)
     failures = FailedTweets()
     limited = LimitedTweets()
-    refused = RefusedButtons()
+    refused = refused_buttons(items)
     outage = Outage(should_stop, on_progress, total)
     # Where each tweet's result starts in results: going back after a pause drops them from there on.
     starts: dict[int, int] = {}
@@ -17424,7 +17523,7 @@ def visit_and_apply(page, items: list[dict], task_actions: list[str], on_progres
             on_snapshot(list(results))
         if on_progress:
             on_progress(index + 1, total, "act")
-        said = {} if item.get("again") else result["actions"]       # (one tried once more, see BotRun.outcome: X may never take it)
+        said = what_counts(item, refused, result["actions"])
         back = None if buttons_after(refused, limited, said) else limited.seen(index, said)
         if back is not None:
             page, index = x_limit_pause(limited, results, starts, back, index, should_stop, on_progress, on_snapshot, total, page)
@@ -19810,6 +19909,7 @@ class RoundRun:
     between two tweets."""
 
     kind = RoundGroup
+    refused = None                                  # (the bot's: RefusedButtons)
     asks: dict = {}                                 # what more is asked for of the groups' messages (see signsIn)
 
     def __init__(self, asked: GroupsTask, account: str, pin: str, should_stop, publish, on_progress):
@@ -21055,6 +21155,7 @@ BOT_BARRED = 30                     # …and where its group takes no message at
 BOT_RESTS = (60, 120, 300, 300, 600)            # seconds a group whose messages do not come is left alone, each time, before it is given up
 BOT_BROWSERS = 3                    # the browser is opened again so many times in a row, when it was closed under the bot
 BOT_FEED = 60                       # what it did, as the page shows it: so many lines
+BOT_UNMET = 40                      # what was not done, and why, is kept of so many rounds (see BotRun.keep_unmet)
 FIRE = "🔥"
 FIRE_CALL = re.compile(r"شرار|spark", re.I)
 BOT_FIRES = 8                       # so many put a 🔥 on a message that does not ask for one, for that to be how they tell it
@@ -21417,7 +21518,9 @@ class BotGroup(RoundGroup):
         self.rest_until = 0.0
         self.hot = False                            # the list of the groups, or X's live line, says that something came in it
         self.overheard = 0                          # the newest message that line told of
-        self.redone: set[str] = set()               # tweets of the round tried once more
+        self.redone: dict[tuple, int] = {}          # what was tried once more in the round: (tweet, action) -> … (see BotRun.worth)
+        self.till = 0                               # what X refused of its round is tried again then (ms; 0: nothing waits so)
+        self.why = ""                               # what was not done of its round is kept under this (BotRun.unmet)
         self.put = 0                                # when the bot itself sent the tweet in this round (ms; 0: it did not)
         self.admins: set[str] = set()               # who was seen to name the group, to lock it, or to write while it is locked
         self.proof, self.proof_told = "", 0         # the video its admin asks all for after this round, in their words; and whether the user was told (1), with its tweets all done (2)
@@ -21473,16 +21576,16 @@ class BotGroup(RoundGroup):
         if new and self.put < last["at"] - 15_000:  # (that was in a round before; else in this one, by its last run)
             self.put = 0
         if own and not self.put:                    # (by the user's own hand: this round is not the bot's)
-            self.state, self.note, self.hand = "wait", "", own
+            self.state, self.note, self.why, self.hand = "wait", "", "", own
             return
         self.state = "open"
         if new:
-            self.note, self.told, self.hand, self.proof, self.proof_told = "", "", 0, "", 0
+            self.note, self.told, self.hand, self.proof, self.proof_told, self.why = "", "", 0, "", 0, ""
             self.sends, self.fails, self.barred, self.next_try, self.said = 0, 0, 0, 0.0, {}
             trace_click(f"القروب {self.id[-6:]}: فُتحت فترة عند {time.strftime('%H:%M:%S', time.localtime(last['at'] / 1000))}")
         self.round, self.begun, self.end = last["at"], last["at"], 0
         if own:
-            self.shared, self.put, self.state, self.redone = own, own, "on", set()
+            self.shared, self.put, self.state, self.redone = own, own, "on", {}
             super().judge()
 
     def joined_by_others(self) -> bool:
@@ -21595,8 +21698,8 @@ class BotGroup(RoundGroup):
         self.passed, self.state = max(self.passed, self.round, self.end), state
         self.usual = len(self.tweets) or self.usual
         self.prune(self.round)
-        self.tweets, self.placed, self.redone, self.logged = {}, set(), set(), ()
-        self.proof, self.proof_told = "", 0
+        self.tweets, self.placed, self.redone, self.logged = {}, set(), {}, ()
+        self.proof, self.proof_told, self.till = "", 0, 0
         self.begun = self.end = self.shared = self.shut = self.put = 0
         self.sends, self.fails, self.barred, self.next_try, self.said = 0, 0, 0, 0.0, {}
 
@@ -21644,6 +21747,10 @@ class BotRun(RoundRun):
         self.live: ChatWork | None = None
         self.live_since, self.live_next, self.deaf, self.perch = 0, 0.0, 0, 0
         self.redo: list[dict] = []                  # tweets tried once more
+        self.refused = RefusedButtons(BUTTON_RESTS)
+        self.rests_told: dict[str, float] = {}      # (the rests of a button the user was told of)
+        self.unmet: dict[str, dict] = {}            # of its last rounds not all done: which tweets, and why (keep_unmet)
+        self.unmet_count = 0
         self.pace, self.handed = BOT_TWEET_SECONDS, 0.0
         self.feed: list[dict] = []
         self.rounds_done = self.said_done = self.left_rounds = 0          # (left: to the user, who took part in them by hand)
@@ -21651,9 +21758,10 @@ class BotRun(RoundRun):
 
     # ---- what is told
 
-    def note(self, kind: str, text: str, group: RoundGroup | None = None, quote: str = "") -> None:
-        """A line of what it did, for the page. (quote: what somebody said in the group, after it; that does not go to the log.)"""
-        self.feed = (self.feed + [{"at": self.clock(), "k": kind, "t": text + (f": «{quote}»" if quote else ""), **({"g": group.name} if group else {})}])[-BOT_FEED:]
+    def note(self, kind: str, text: str, group: RoundGroup | None = None, quote: str = "", why: str = "") -> None:
+        """A line of what it did, for the page. (quote: what somebody said in the group, after it; that does not go to the log.
+        why: it tells of tweets not done, and tapping it shows why: see keep_unmet)"""
+        self.feed = (self.feed + [{"at": self.clock(), "k": kind, "t": text + (f": «{quote}»" if quote else ""), **({"g": group.name} if group else {}), **({"why": why} if why else {})}])[-BOT_FEED:]
         trace_click(f"البوت: {text}" + (f" ({group.id[-6:]})" if group else ""))
         self.tell()
 
@@ -21661,8 +21769,30 @@ class BotRun(RoundRun):
         self.publish(bot={"tweet": self.asked.tweet, "hours": self.asked.hours, "since": self.since, "until": self.until,
                           "feed": list(self.feed), "rounds": self.rounds_done, "said": self.said_done})
 
+    def keep_unmet(self, group: RoundGroup) -> None:
+        """What was not done of its round so far, and why: the page asks for it when a line that tells of it is tapped (round_results)."""
+        if group.state not in ("on", "over", "say"):
+            return
+        why, rows = [], []
+        for tweet, notes in self.notes_of(group).items():
+            told = {action: note for action, note in notes.items() if action in group.actions and (action_failed(note) or note == AUTHOR_BLOCKS)}
+            why += [note for note in dict.fromkeys(told.values()) if note not in why]
+            if told:
+                rows.append([urlsplit(group.tweets[tweet]).path, {action: why.index(note) for action, note in told.items()}])
+        if not rows:
+            group.why = ""
+            return
+        if not group.why:
+            self.unmet_count += 1
+            group.why = str(self.unmet_count)
+        now = {"why": why, "rows": rows}
+        if self.unmet.get(group.why) != now:
+            self.unmet = dict([*{**self.unmet, group.why: now}.items()][-BOT_UNMET:])
+            self.publish(unmet=self.unmet)
+
     def line(self, group: RoundGroup) -> dict:
-        return {**super().line(group), "shared": group.shared, "told": group.told, "rounds": group.count_done, "way": group.way, "hand": bool(group.hand),
+        self.keep_unmet(group)
+        return {**super().line(group), "why": group.why, "till": group.till, "shared": group.shared, "told": group.told, "rounds": group.count_done, "way": group.way, "hand": bool(group.hand),
                 "sent": group.state == "open" and group.put > 0}
 
     def seeking(self, group: RoundGroup | None) -> None:
@@ -21672,7 +21802,11 @@ class BotRun(RoundRun):
 
     def names(self, *states) -> str:
         """The groups in these states: «هذا», «هذا وقروبين غيره»… ("" when there is none)"""
-        names = [group.name for group in self.groups if group.state in states]
+        return self.named([group for group in self.groups if group.state in states])
+
+    @staticmethod
+    def named(groups: list) -> str:
+        names = [group.name for group in groups]
         return names[0] + (f" و{groups_count(len(names) - 1)} غيره" if len(names) > 1 else "") if names else ""
 
     def begun(self) -> list[RoundGroup]:
@@ -21723,8 +21857,9 @@ class BotRun(RoundRun):
         self.handed, self.shown, self.changed = 0.0, (), True
         for group in self.groups:
             group.placed = set()
+            group.till = 0
             if group.state == "say":                # (what failed in it is not known any more: it is gone through again)
-                group.state = "over"
+                group.state, group.why = "over", ""
         if moved:
             self.pen, self.live, self.live_since, self.live_next = pen_kept(page), None, 0, 0.0
             self.watch, self.watched, self.lost, self.offline = None, {}, 0, False
@@ -21760,9 +21895,35 @@ class BotRun(RoundRun):
         notes = self.notes_of(group)
         failed = {tweet: [action for action in group.actions if action in row and action_failed(row[action])] for tweet, row in notes.items()}
         failed = {tweet: actions for tweet, actions in failed.items() if actions}
-        again = [{"url": group.tweets[tweet], "text": "تغريدة", "g": [group.at], "only": [action for action in actions if action_retryable(action, notes[tweet][action])], "again": True}
-                 for tweet, actions in failed.items() if tweet not in group.redone]
+        again = [{"url": group.tweets[tweet], "text": "تغريدة", "g": [group.at], "only": [action for action in actions if self.worth(group, tweet, action, notes[tweet][action])], "again": True}
+                 for tweet, actions in failed.items()]
         return len(failed), sum("comment" in actions for actions in failed.values()), [item for item in again if item["only"]]
+
+    def worth(self, group: RoundGroup, tweet: str, action: str, note: str) -> bool:
+        """Whether what failed on this tweet is worth another try: one; and what X refused then too, one more after each rest of a button."""
+        before = group.redone.get((tweet, action))
+        return action_retryable(action, note) and (before is None or self.refused.turns > before and (note == BUTTON_OFF or refused_by_x(note)))
+
+    def back_at(self, action: str) -> int:
+        """When a button X refuses is pressed again (X's clock, ms)."""
+        return self.clock() + int(1000 * (self.refused.off[action] - time.monotonic()))
+
+    def let_rest(self, group: RoundGroup, again: list[dict]) -> bool:
+        """(All of its round was gone through, and too much of it failed for «تم».) Whether it waits until a button X refuses may be
+        pressed again on the rest of it: there is time for that."""
+        back = max((self.back_at(action) for item in again for action in item["only"]), default=0)
+        if not back or back + 1000 * len(again) * self.pace > group.end + BOT_LAST_CALL or any(one["at"] > group.end and not one["end"] for one in group.rounds()):
+            return False
+        if abs(back - group.till) > 5_000:
+            group.till = back
+        return True
+
+    def tell_rests(self) -> None:
+        """A button X refused again and again is let rest: that is told, with when it is pressed again."""
+        for action, until in self.refused.off.items():
+            if self.rests_told.get(action) != until:
+                self.rests_told[action] = until
+                self.note("skip", f"رفض X زر {BUTTON_WORDS[action]} مؤقتًا، فأتركه وأكمل بغيره. أعيد المحاولة الساعة {clock_words(until)}")
 
     def missed(self, group: RoundGroup) -> int:
         return self.outcome(group)[0]
@@ -21780,17 +21941,23 @@ class BotRun(RoundRun):
             if done < total:
                 group.state = "over"
             elif group.state == "over" and group.looked >= group.end + BOT_SETTLED:
-                failed, _replies, again = self.outcome(group)
+                failed, replies, left = self.outcome(group)
+                again = [{**item, "only": [action for action in item["only"] if not self.refused.is_off(action)]} for item in left]
+                again = [item for item in again if item["only"]]
+                if not again and (replies or failed > BOT_FAILS) and self.let_rest(group, left):
+                    continue
+                group.till = 0
                 if again:                           # (what failed is tried once more, before it is told)
-                    group.redone |= {tweet_status_id(item["url"]) for item in again}
+                    group.redone.update({(tweet_status_id(item["url"]), action): self.refused.turns for item in again for action in item["only"]})
                     self.redo += again
                     self.arrange(self.done - 1)
                     trace_click(f"القروب {group.id[-6:]}: تُعاد {len(again)} تغريدة لم تكتمل")
                     continue
+                self.keep_unmet(group)
                 group.state, group.asked = "say", 0.0
                 blocked = sum(AUTHOR_BLOCKS in notes.values() for notes in self.notes_of(group).values())
                 self.note("done", (f"أكملتُ {tweets_count(total)}" if total else "لم يشارك غيري في هذه الفترة") + (f"، ولم يكتمل {failed} منها" if failed else "")
-                          + (f"، وتخطيتُ {'واحدة' if blocked == 1 else blocked} منها لأن {'صاحبها حاظر' if blocked == 1 else 'أصحابها حاظرون'} حسابك" if blocked else ""), group)
+                          + (f"، وتخطيتُ {'واحدة' if blocked == 1 else blocked} منها لأن {'صاحبها حاظر' if blocked == 1 else 'أصحابها حاظرون'} حسابك" if blocked else ""), group, why=group.why)
 
     def rest(self, group: RoundGroup) -> None:
         """Its messages do not come: it is left alone for a while, then asked for again; given up when they never do."""
@@ -21803,7 +21970,7 @@ class BotRun(RoundRun):
             self.opened_for.clear()                 # (the chat may be opened for it once more)
             return
         busy = group.state in ("on", "over", "say")
-        group.state, group.note = "skip", why
+        group.state, group.note, group.why = "skip", why, ""
         self.note("bad", f"توقفت متابعته: {why}", group)
         if busy:
             notify_task_done(False, f"{group.name}: توقفت متابعته بعد المشاركة فيه ({why}). أكمله بنفسك.")
@@ -21829,6 +21996,7 @@ class BotRun(RoundRun):
         if took > 0.5:                              # (not those passed over)
             self.pace = 0.9 * self.pace + 0.1 * min(60.0, took)
         self.page = page
+        self.tell_rests()
         got = super().more(index, page)
         self.handed = time.monotonic() if got else 0.0
         return got
@@ -21870,13 +22038,13 @@ class BotRun(RoundRun):
         room = BOT_LOOKS_A_MINUTE - len(self.looks)
         waiting = self.waiting()
         turns = max(BOT_CLOSED[self.live_since > 0], waiting * 60 / ROUND_LOOKS_A_MINUTE) * slow if self.blind or waiting <= BOT_FEW else BOT_LIST_BLIND
-        pace = {"on": ROUND_LOOK_IDLE if idle else ROUND_LOOK_BUSY, "open": ROUND_LOOK_IDLE if idle else 2 * ROUND_LOOK_IDLE, "say": ROUND_LOOK_IDLE}
+        pace = {"on": ROUND_LOOK_IDLE if idle else ROUND_LOOK_BUSY, "open": ROUND_LOOK_IDLE if idle else 2 * ROUND_LOOK_IDLE, "say": ROUND_LOOK_IDLE, "over": ROUND_LOOK_BUSY}
         rows = []
         for group in self.groups if now >= self.hold and room > 0 else []:
             since = now - group.asked
             if group.state == "wait":
                 ready = group.hot or since >= turns
-            elif group.state == "over":
+            elif group.state == "over" and not group.till:
                 step = next((one for one in (ROUND_LAST_LOOKS[0], BOT_SETTLED) if group.looked < group.end + one), None)
                 ready = step is not None and self.clock() >= group.end + step + 1000 and since >= 5       # (X tells its clock in whole seconds)
             else:
@@ -22102,9 +22270,10 @@ class BotRun(RoundRun):
             return False
         if name_end_minute(group.name) is not None and group.ends() - clock < 45_000:
             return False                            # (it is about to close)
-        if not self.room(group):
+        shut = next((action for action in group.actions if self.refused.is_off(action) and self.back_at(action) > group.ends() + BOT_SLACK), "")
+        if shut or not self.room(group):
             if not group.note:
-                group.note = "مفتوح، ولا يكفي الوقت لإكماله مع ما بدأتُه"
+                group.note = f"مفتوح، لكن X يرفض زر {BUTTON_WORDS[shut]} الآن، فلا يمكن إكماله" if shut else "مفتوح، ولا يكفي الوقت لإكماله مع ما بدأتُه"
                 self.note("skip", group.note, group)
             return False
         group.note = ""
@@ -22304,7 +22473,7 @@ class BotRun(RoundRun):
             return False
         failed, replies, _again = self.outcome(group)
         if replies or failed > BOT_FAILS:
-            self.close_round(group, "", "لم أرسل «تم»: " + ("فشل تعليق" if replies == 1 else f"فشلت {replies} تعليقات" if replies else f"فشلت {tweets_count(failed)}"), True)
+            self.close_round(group, "", "لم أرسل «تم»: " + ("فشل تعليق" if replies == 1 else f"فشلت {replies} تعليقات" if replies else f"فشلت {tweets_count(failed)}"), True, group.why)
             return False
         if clock > group.end + BOT_LAST_CALL:
             untold("انتهى وقت «تم» قبل إرساله", True)
@@ -22352,8 +22521,9 @@ class BotRun(RoundRun):
     def own_name(self) -> str:
         return "@" + str(account_names.get(self.account) or "")
 
-    def close_round(self, group: RoundGroup, told: str, note: str = "", alert: bool = False) -> None:
-        """That group's round is dealt with. told: how it was told there that all of it is done ("": it was not, and note says why)."""
+    def close_round(self, group: RoundGroup, told: str, note: str = "", alert: bool = False, why: str = "") -> None:
+        """That group's round is dealt with. told: how it was told there that all of it is done ("": it was not, and note says why;
+        why: for its tweets that failed, see keep_unmet)."""
         total = self.count(group)[1]
         group.count_done += 1
         self.rounds_done += 1
@@ -22363,8 +22533,8 @@ class BotRun(RoundRun):
             self.keep(ways={group.id: told})
         group.turn("done" if group.count_done >= self.asked.hours or self.clock() >= self.until else "wait")
         told = self.own_name() if told == "@" else told
-        group.told, group.note, self.changed = told, note, True
-        self.note("told" if told else "miss", (f"وضعتُ {FIRE}" if told == FIRE else f"أرسلتُ «{told}»") + f" بعد {tweets_count(total)}" if told else note, group)
+        group.told, group.note, group.why, self.changed = told, note, why, True
+        self.note("told" if told else "miss", (f"وضعتُ {FIRE}" if told == FIRE else f"أرسلتُ «{told}»") + f" بعد {tweets_count(total)}" if told else note, group, why=why)
         if alert:
             notify_task_done(False, f"{group.name}: {note}.")
 
@@ -22399,6 +22569,9 @@ class BotRun(RoundRun):
             return f"نفّذتُ كل ما أُرسل حتى الآن في {name}، وأنتظر الجديد حتى يُغلق."
         if name := self.names("say"):
             return f"أكملتُ {name}، وأنتظر وقت «تم»."
+        if rests := [group for group in self.groups if group.state == "over" and group.till]:
+            shut = " و".join(BUTTON_WORDS[action] for action in self.refused.off if self.refused.is_off(action))
+            return f"رفض X {shut or 'التفاعل'} مؤقتًا. أكمل ما بقي من {self.named(rests)} الساعة {time.strftime('%H:%M', time.localtime(min(group.till for group in rests) / 1000))}."
         if name := self.names("over"):
             return f"أُغلق {name}: نظرة أخيرة على ما أُرسل في آخر لحظة…"
         if name := self.names("open"):
@@ -22410,8 +22583,9 @@ class BotRun(RoundRun):
         groups = self.begun()
         for group in groups:
             done, total = self.count(group)
-            group.note = "أكملتُ تغريداته ولم أرسل «تم»" if group.state == "say" else "أرسلتُ التغريدة فيه ولم أتأكد من وصولها" if group.state == "open" else f"شاركتُ فيه ولم أُكمله: نفّذتُ {done} من {total}"
-            self.note("miss", group.note, group)
+            missed = self.missed(group)
+            group.note = "أكملتُ تغريداته ولم أرسل «تم»" if group.state == "say" else "أرسلتُ التغريدة فيه ولم أتأكد من وصولها" if group.state == "open" else f"شاركتُ فيه ولم أُكمله: نفّذتُ {done} من {total}" + (f"، ولم يكتمل {missed} منها" if missed else "")
+            self.note("miss", group.note, group, why=group.why)
         names = "، ".join(group.name for group in groups[:3]) + (f"، و{groups_count(len(groups) - 3)} غيرها" if len(groups) > 3 else "")
         return f" بقي عليك إكمال: {names}." if groups else ""
 
@@ -24948,7 +25122,7 @@ def job_status(access_path: str, job_id: str):
 @app.get("/<access_path>/jobs/<job_id>/failed")
 def job_failed(access_path: str, job_id: str):
     """«ما لم يُنفَّذ» in a task card: its tweets with an action not done, and why (the same keys as the task); then those whose
-    authors have blocked the account ("blocked"), which are not in `total`."""
+    authors have blocked the account ("blocked"), which are not in `total`. ?round=: of the bot's rounds, the one a line of its tells of."""
     if not hmac.compare_digest(access_path, ACCESS_PATH):
         abort(404)
     with jobs_lock:
@@ -24960,6 +25134,10 @@ def job_failed(access_path: str, job_id: str):
                 return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
             if not (bool(job.get("owner")) and job.get("owner") == session.get("csrf_token", "")):
                 return jsonify(success=False, message="لا توجد عملية بهذا المعرّف."), 404
+        if why := request.args.get("round", ""):
+            job = {"results": round_results(job, why)}
+            if not job["results"]:
+                return jsonify(success=False, message="لم تعد تفاصيل هذه الفترة محفوظة."), 404
         rows, blocked = failed_rows(job), blocked_rows(job)
     return jsonify(success=True, total=len(rows), items=blocked[-FAILED_SHOWN:] + rows[-FAILED_SHOWN:])        # (the page shows the last first)
 

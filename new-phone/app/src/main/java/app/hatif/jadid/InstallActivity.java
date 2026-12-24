@@ -41,7 +41,8 @@ public final class InstallActivity extends Screen {
     private long askedAt;
     private final Set<String> had = new HashSet<>();             // the apps that were here then
     private int refused;                                         // how many times this one was
-    private final Runnable unanswered = this::unanswered;
+    private boolean no;                                          // and whether that is what the sheet says now
+    private final Runnable unanswered = this::unanswered, late = this::late;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -70,6 +71,7 @@ public final class InstallActivity extends Screen {
         inFront = true;
         if (!started) begin();
         else if (question != null) put();
+        else if (no) late();
         else if (asked) App.ui.postDelayed(unanswered, 2_500);
     }
 
@@ -77,6 +79,7 @@ public final class InstallActivity extends Screen {
     protected void onPause() {
         inFront = false;
         App.ui.removeCallbacks(unanswered);
+        App.ui.removeCallbacks(late);
         super.onPause();
     }
 
@@ -90,6 +93,7 @@ public final class InstallActivity extends Screen {
         started = asked = false;
         question = null;
         refused = 0;
+        says(false);
         system = i.getBooleanExtra("system", false);
         pkg = i.getStringExtra("package");
         files = i.getStringArrayExtra("files");
@@ -301,6 +305,18 @@ public final class InstallActivity extends Screen {
         return false;
     }
 
+    /** It may even say so first, and install it then. */
+    private void late() {
+        if (arrived()) done();
+        else App.ui.postDelayed(late, 1_000);
+    }
+
+    private void says(boolean refused) {
+        no = refused;
+        App.ui.removeCallbacks(late);
+        if (no && inFront) App.ui.postDelayed(late, 1_000);
+    }
+
     /** What has been copied for an installation that will not happen now. */
     private void abandon() {
         int old = session;
@@ -309,6 +325,8 @@ public final class InstallActivity extends Screen {
     }
 
     private void done() {
+        says(false);
+        abandon();                                                // (only if it has come in another way)
         status(R.string.install_done, false);
         text(R.id.close, getString(R.string.done));
         try {
@@ -347,7 +365,9 @@ public final class InstallActivity extends Screen {
             case PackageInstaller.STATUS_FAILURE_STORAGE -> R.string.install_space;
             default -> R.string.install_bad_file;
         }, false);
+        says(status == PackageInstaller.STATUS_FAILURE_ABORTED);
         button(R.string.setup_again, () -> {
+            says(false);
             abandon();
             started = asked = false;
             begin();

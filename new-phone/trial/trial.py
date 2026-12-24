@@ -333,6 +333,16 @@ def prepare():
     check("the main phone is online (before anything)", can(at_first, "https", "tcp"), at_first)
 
 
+def google_asks():
+    """Android 9: "Turn on Play Protect?", at whichever installation comes to its mind. Its buttons cannot be read."""
+    if "ConsentDialog" not in top():
+        return False
+    w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
+    sh(f"input tap {w * 54 // 100} {h * 597 // 1000}")
+    time.sleep(3)
+    return True
+
+
 def by_hand(arabic=False):
     """
     Installs the app the way its user does: somebody has sent the file, a touch opens it, and then there are all of
@@ -393,10 +403,7 @@ def by_hand(arabic=False):
                 sh("input keyevent KEYCODE_BACK")
                 time.sleep(2)
             continue
-        if "ConsentDialog" in top():                          # (Android 9: "Turn on Play Protect?". Its buttons cannot be read)
-            w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
-            sh(f"input tap {w * 54 // 100} {h * 597 // 1000}")
-            time.sleep(3)
+        if google_asks():
             continue
         n = find("~Install without scanning", nodes)
         if n is not None:                                     # the last line of a longer text
@@ -1087,6 +1094,8 @@ def android_installs(answer=True):
         nodes = ui()
         if find("ثُبّت في هاتفك الجديد", nodes):
             break
+        if google_asks():
+            continue
         if find("يُثبَّت الآن…", nodes):                          # (minutes, while Android is updating its own apps)
             if end < began + 400:
                 say("  it says that Android is at it")

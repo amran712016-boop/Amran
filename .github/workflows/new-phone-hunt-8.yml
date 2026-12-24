@@ -94,7 +94,7 @@ jobs:
       - name: Try it out
         run: |
           sleep 15
-          timeout 2700 python3 -u trial/trial.py --app apks/app/build/outputs/apk/${{ matrix.build }}/app-${{ matrix.build }}.apk \
+          timeout 2700 python3 -u trial/trial.py --app ${{ matrix.build == 'release' && 'release/new-phone.apk' || 'apks/app/build/outputs/apk/debug/app-debug.apk' }} \
               --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
               --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on' \
               ${{ matrix.abi && '--abi' }} ${{ matrix.abi }} ${{ matrix.steps }}

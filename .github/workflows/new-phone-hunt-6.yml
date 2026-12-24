@@ -1,0 +1,105 @@
+# For a short time only: looks for the reasons of rare failures, on purpose and many times, beside the ordinary trial.
+name: new-phone-hunt-6
+on:
+  push:
+    branches: ['claude/exciting-babbage-quwrq2']
+    paths: ['.github/workflows/new-phone-hunt-6.yml']
+permissions:
+  contents: read
+concurrency:
+  group: new-phone-hunt-6
+  cancel-in-progress: true
+defaults:
+  run:
+    working-directory: new-phone
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: {distribution: temurin, java-version: 17, cache: gradle, cache-dependency-path: 'new-phone/**/*.gradle'}
+      - uses: actions/setup-go@v7
+        with: {go-version-file: new-phone/core/go.mod, cache-dependency-path: new-phone/core/go.sum}
+      - name: Android tools
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' 'platforms;android-36' 'build-tools;35.0.0' > /dev/null
+      - name: The Gradle wrapper is Gradle's own
+        run: echo "$(curl -sSfL --retry 5 https://services.gradle.org/distributions/gradle-8.14.3-wrapper.jar.sha256)  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c
+      - name: Network core, tested on a real tun interface
+        run: set -o pipefail; cd core && go vet . && sudo -E env "PATH=$PATH" go test -count=1 -v . | grep -vE '^=== '
+      - name: App, its unit tests and lint
+        run: ./gradlew --console=plain :app:assembleDebug :app:assembleRelease :app:assembleTrial :app:testDebugUnitTest :app:lintDebug :probe:assembleDebug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apks
+          path: |
+            new-phone/app/build/outputs/apk/*/app-*.apk
+            new-phone/trial/probe/build/outputs/apk/*/debug/probe-*-debug.apk
+
+  hunt:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {what: overload, android: '28', build: debug, steps: prepare overload}
+          - {what: overload, android: '29', build: debug, steps: prepare overload}
+          - {what: overload, android: '30', build: debug, steps: prepare overload}
+          - {what: births, android: '30', build: release, steps: prepare births}
+    name: ${{ matrix.what }}, Android API ${{ matrix.android }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: {name: apks, path: new-phone/apks}
+      - name: WireGuard server
+        run: |
+          for i in 1 2 3 4; do sudo timeout 90 apt-get install -y -q wireguard-tools imagemagick > /dev/null 2>&1 && break; done   # (it may hang)
+          trial/server.sh up /tmp/server.conf && sudo wg show wg-trial && curl -sS --retry 20 --retry-connrefused --retry-delay 1 -m 40 http://10.66.66.1:8080/
+      - name: Emulator
+        # (the images with a Play Store are the ones closest to a phone that is sold)
+        env: {IMAGE: 'system-images;android-${{ matrix.android }};google_apis_playstore;x86_64'}
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          export ANDROID_AVD_HOME=/tmp/avd && mkdir -p $ANDROID_AVD_HOME
+          yes | $tools/sdkmanager --install emulator platform-tools "$IMAGE" > /dev/null
+          echo no | $tools/avdmanager create avd --force -n trial -k "$IMAGE" -d pixel_5
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          # These images accept only the key that is there when they start, and adb makes one the first time it runs.
+          $ANDROID_HOME/platform-tools/adb start-server && ls -l ~/.android
+          nohup $ANDROID_HOME/emulator/emulator -avd trial -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim \
+              -camera-back none -camera-front none -memory 4096 -cores 3 -partition-size 6000 > /tmp/emulator.log 2>&1 &
+          emulator=$!
+          for i in $(seq 200); do
+              [ "$(timeout 5 $ANDROID_HOME/platform-tools/adb shell getprop sys.boot_completed 2> /dev/null)" = 1 ] && break
+              kill -0 $emulator || { cat /tmp/emulator.log; exit 1; }
+              sleep 1
+          done
+          # (adb may lose the device again for a moment right after its start)
+          for i in $(seq 40); do
+              timeout 10 $ANDROID_HOME/platform-tools/adb shell getprop ro.build.fingerprint && exit 0
+              sleep 2
+          done
+          tail -50 /tmp/emulator.log; exit 1
+      - name: Try it out
+        run: |
+          sleep 15
+          timeout 2700 python3 -u trial/trial.py --app apks/app/build/outputs/apk/${{ matrix.build }}/app-${{ matrix.build }}.apk \
+              --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
+              --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on' \
+              ${{ matrix.abi && '--abi' }} ${{ matrix.abi }} ${{ matrix.steps }}
+      - name: Screens
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p /tmp/shots; timeout 30 adb logcat -d > /tmp/shots/log.txt || true
+          for f in /tmp/shots/*.png; do
+              convert "$f" -resize 540x -quality 72 "${f%.png}.jpg" 2> /dev/null && base64 -w 3000 "${f%.png}.jpg" | sed "s|^|SHOT $(basename "$f" .png) |"
+          done
+          adb logcat -d -b crash | grep -E 'F DEBUG|libc ' | tail -80 | cut -c1-200 || true
+          grep -E "app.hatif|NewPhone|ManagedProvisioning|ActivityManager: (Killing|Process).*hatif|Vpn( |:)| E AndroidRuntime" /tmp/shots/log.txt | tail -n 400 | cut -c1-260
+

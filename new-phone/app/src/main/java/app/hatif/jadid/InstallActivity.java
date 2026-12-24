@@ -145,7 +145,7 @@ public final class InstallActivity extends Screen {
         boolean there = false;
         try {
             Phone.policy(this).setApplicationHidden(Phone.admin(this), app, false);
-            Phone.policy(this).enableSystemApp(Phone.admin(this), app);
+            if (Phone.installerFree(this)) Phone.policy(this).enableSystemApp(Phone.admin(this), app);
             getPackageManager().getApplicationInfo(app, 0);       // (Android does not say so when it did not)
             there = true;
         } catch (PackageManager.NameNotFoundException | RuntimeException e) {

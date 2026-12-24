@@ -298,9 +298,9 @@ def prepare():
 
     def on_its_modem():
         at_first.update(probe(0, "net"))
-        return re.search("wifi|cable", at_first.get("active", ""))
+        return re.search("wifi|cable", at_first.get("active", "")) and can(at_first, "https", "tcp")
     if not wait(on_its_modem, 40, 2):
-        say("  the emulator has come up without its Wi-Fi; again")
+        say("  the emulator has come up without a Wi-Fi that works; again")
         start_again()
         wait(on_its_modem, 90, 2)
     check("the main phone is online (before anything)", can(at_first, "https", "tcp"), at_first)
@@ -588,7 +588,7 @@ def births(rounds=5, hard=False):
         create(briefly=True, hard=hard)
         sh("pkill -f 'while :'")
         load.kill()
-        for line in sh("logcat -d -v time | grep -E 'NewPhone.*locked after|has no Vpn configuration|User 10 state|User 1[0-9] state'").splitlines()[-8:]:
+        for line in sh("logcat -d -v time | grep -E 'NewPhone.*(locked after|busy for)|has no Vpn configuration|User 1[0-9] state'").splitlines()[-10:]:
             say("  lock:", line[:200])
 
 
@@ -1236,9 +1236,11 @@ def dawn(leads=True, must=True):
             say("  start:", line)
     out = {x for line in lines if " dawn " in line for x in re.findall(r"(?:ANSWERED|sent) from ([0-9.]+)", line)} | set(r[1].split(", ") if r else ())
     out = sorted(out - {"", "172.19.0.1", "10.66.66.2", "10.9.9.2"})
+    # (on a device short of memory Android may end it before it has summed up)
+    tried = r or any(re.search(r" dawn \d+ (around|has) ", line) for line in lines)
     if not must:
-        return say("  the ordinary app", "got out from " + str(out) if out else "did not get out" if r else "has not tried")
-    check("while the device starts nothing gets out but through the tunnel", r and not out, r and r[0])
+        return say("  the ordinary app", "got out from " + str(out) if out else "did not get out" if tried else "has not tried")
+    check("while the device starts nothing gets out but through the tunnel", tried and not out, r and r[0])
     # (some versions let no app out that has just been woken up; then the main phone's is not either)
     if leads and any(" main " in line and "ANSWERED" in line for line in lines):
         check("and then it is through", r and r[2], r and r[0])

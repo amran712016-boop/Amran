@@ -11,4 +11,6 @@ cat > "$work/AndroidManifest.xml" <<XML
 </manifest>
 XML
 "$tools/aapt2" link --manifest "$work/AndroidManifest.xml" -I "$ANDROID_HOME/platforms/android-36/android.jar" -o "$1"
-"$tools/apksigner" sign --ks ~/.android/debug.keystore --ks-pass pass:android --min-sdk-version 28 --v4-signing-enabled false "$1"
+# (the key Gradle has made for everything here, in one of the places where it looks)
+key=$(ls "$ANDROID_USER_HOME/debug.keystore" "$XDG_CONFIG_HOME/.android/debug.keystore" ~/.android/debug.keystore 2> /dev/null | head -1)
+"$tools/apksigner" sign --ks "$key" --ks-pass pass:android --min-sdk-version 28 --v4-signing-enabled false "$1"

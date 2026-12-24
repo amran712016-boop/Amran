@@ -14,11 +14,15 @@ import android.os.Build;
 import android.os.Process;
 import android.os.UserHandle;
 import android.os.UserManager;
+import android.os.SystemClock;
 import android.provider.MediaStore;
+import android.util.Log;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -167,8 +171,7 @@ final class Phone {
      * What a phone has when it comes out of its box: Android leaves most of it out of a new profile. Asked for again each
      * time the home screen opens, because Android forgets who has an app if it is just then updating it, and a new phone
      * without its store would be of little use. Changes nothing for an app that is there. One the user has removed is only
-     * hidden, and stays so. This may take minutes, while Android is updating other apps, and until then Android 9 and 10
-     * answer nobody who asks about this phone's owner or its lock: nothing on the screen may wait for that.
+     * hidden, and stays so. This may take minutes, while Android is updating other apps: nothing on the screen may wait for it.
      */
     static void systemApps(Context c) {
         if (!fetching.compareAndSet(false, true)) return;
@@ -180,12 +183,15 @@ final class Phone {
     }
 
     private static final AtomicBoolean fetching = new AtomicBoolean();
+    private static boolean fetched;                              // once, by this process
 
     private static void fetch(Context c) {
         DevicePolicyManager d = policy(c);
         ComponentName a = admin(c);
+        if (fetched && !installerFree(c)) return;
         for (String p : new String[]{"com.android.vending", "com.google.android.gms", "com.google.android.gsf",
                 "com.android.providers.downloads.ui", "com.huawei.appmarket", "com.sec.android.app.samsungapps"}) {
+            if (!fetched && !installerFree(c)) return;
             try {
                 d.enableSystemApp(a, p);
             } catch (RuntimeException e) {
@@ -199,12 +205,40 @@ final class Phone {
                 Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY),
                 Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CONTACTS),
         }) {
+            if (!fetched && !installerFree(c)) return;
             try {
                 d.enableSystemApp(a, i.getSelector() == null ? i : i.getSelector().setAction(Intent.ACTION_MAIN));
             } catch (RuntimeException e) {
                 continue;                                              // this device has none
             }
         }
+        fetched = true;
+    }
+
+    /**
+     * Waits until Android's installer has nothing else to do, and is false when that takes more than ten minutes. Before
+     * Android 12, whoever enables an app holds everybody up who asks about the owner of a phone, for as long as the installer
+     * is busy with others. The whole device stands still then, and after a minute it starts again. So it has to be free first:
+     * it is asked to empty an app that has neither code nor data, which is on every device for Android's own tests. That
+     * answer comes in its turn, and holds up nobody.
+     */
+    static boolean installerFree(Context c) {
+        if (Build.VERSION.SDK_INT >= 31) return true;
+        try {
+            for (int i = 0; i < 5; i++) {
+                long since = SystemClock.elapsedRealtime();
+                CountDownLatch answer = new CountDownLatch(1);
+                policy(c).clearApplicationUserData(admin(c), "com.android.cts.ctsshim", Runnable::run, (app, done) -> answer.countDown());
+                if (!answer.await(10, TimeUnit.MINUTES)) return false;
+                long took = SystemClock.elapsedRealtime() - since;
+                if (took < 3_000) break;
+                Log.i("NewPhone", "the installer was busy for " + took + " ms");
+                SystemClock.sleep(2_000);
+            }
+        } catch (InterruptedException | RuntimeException e) {
+            App.note("ask the installer", e);
+        }
+        return true;
     }
 
     /** Copying, pasting and sharing between the two phones. Off unless the user turns it on. */

@@ -57,7 +57,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: phone, api: 34, steps: "first,web,wifi,picks,night" }
+          - { part: phone, api: 34, steps: "first,web,wifi,picks,nodata,night" }
           - { part: space, api: 34, steps: "create,copy,lock,freeze,insidewifi,wipe" }
           - { part: wireless, api: 34, steps: "wireless,taken" }
           - { part: space-15, api: 35, steps: "create,copy,lock,freeze,wipe" }

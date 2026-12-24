@@ -17,15 +17,24 @@ class Maker(private val c: Context, private val sh: Shell, private val tell: (St
         data class Failed(val at: Step, val detail: String) : End
     }
 
+    private companion object {
+        /** What the space is called until it is set up and takes its proper name. */
+        const val NAME = "Jihazi"
+    }
+
     private val me = c.packageName
 
     fun make(): End {
         tell(Step.CREATE)
-        val made = sh.run("pm create-user --profileOf 0 --managed Jihazi")
-        val id = Regex("created user id (\\d+)").find(made)?.groupValues?.get(1)?.toIntOrNull()
+        // An earlier try may have been cut short right after the space was made: finish that one.
+        var id = spaces().firstOrNull { it.second == NAME }?.first
         if (id == null) {
-            val l = spaces()
-            return if (l.isNotEmpty()) End.Taken(l, made) else End.Failed(Step.CREATE, made)
+            val made = sh.run("pm create-user --profileOf 0 --managed $NAME")
+            id = Regex("created user id (\\d+)").find(made)?.groupValues?.get(1)?.toIntOrNull()
+            if (id == null) {
+                val l = spaces()
+                return if (l.isNotEmpty()) End.Taken(l, made) else End.Failed(Step.CREATE, made)
+            }
         }
         val woke = wake(id)
         tell(Step.INSTALL)

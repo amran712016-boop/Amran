@@ -121,7 +121,8 @@ class LinkService : VpnService() {
             else Link.put(now.copy(mode = mode, before = before))
             val w = Watch(++round)
             watch = w
-            cm.requestNetwork(r.build(), w, ui)
+            // Without mobile data Android would let us wait forever; a Wi-Fi question needs time for the person to answer.
+            cm.requestNetwork(r.build(), w, ui, if (mode == Link.CELL) 20_000 else 150_000)
         } catch (e: Throwable) {
             Crash.note(this, "request $mode", e)
             quit(Phase.FAIL, "request")
@@ -419,6 +420,9 @@ class LinkService : VpnService() {
         }
     }
 }
+
+/** What the link is waiting for. */
+fun waits(s: Link.State): String = if (s.mode == Link.CELL) "نفتح بيانات الشريحة…" else "ينتظر موافقتك في نافذة أندرويد…"
 
 /** What went wrong with the link, in words a person can act on. */
 fun why(c: Context, s: Link.State): String = when (s.why) {

@@ -41,6 +41,19 @@ def tab(name):
     tap("^%s$" % name, 8, 0)
 
 
+def mobile():
+    """The test phone's mobile data sometimes needs a nudge before it carries anything."""
+    for k in range(3):
+        for _ in range(12):
+            if "10.0.2.15" in sh("ip -4 -o addr"):
+                return True
+            time.sleep(1.5)
+        say("  waking the test phone's mobile data")
+        sh("svc data disable; sleep 2; svc data enable; cmd connectivity airplane-mode enable; sleep 3; cmd connectivity airplane-mode disable")
+        time.sleep(8)
+    return False
+
+
 def spaces():
     return [u for u in re.findall(r"UserInfo\{(\d+):", sh("pm list users")) if u != "0"]
 
@@ -306,6 +319,22 @@ def picks():
     top()
     tap("^أوقف الاتصال المستقل$", 8, 2)
     time.sleep(2)
+
+
+def nodata():
+    say("== mobile data is off")
+    sh("svc data disable")
+    fresh()
+    tab("العنوان")
+    top()
+    tap("^بيانات الشريحة$", 8, 3, last=True)
+    time.sleep(3)
+    shot("cell_waiting")
+    ok = wait("لم نجد بيانات الشريحة", 40)
+    shot("cell_none")
+    check("it says plainly that mobile data is missing", ok, on_screen(500))
+    sh("svc data enable")
+    time.sleep(3)
 
 
 # ---------------------------------------------------------------- the isolated space
@@ -716,7 +745,7 @@ def arabic():
         say("  wireless:", on_screen(1500))
 
 
-ALL = [first, web, wifi, picks, create, copy, lock, freeze, insidewifi, wipe, wireless, taken, night, arabic]
+ALL = [first, web, wifi, picks, nodata, create, copy, lock, freeze, insidewifi, wipe, wireless, taken, night, arabic]
 adb("wait-for-device")
 sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; svc power stayon true; input keyevent 82")
 sh("settings put secure show_ime_with_hard_keyboard 0; settings put system screen_off_timeout 1800000")
@@ -732,6 +761,7 @@ for _ in range(10):
     time.sleep(5)
 say("android", sh("getprop ro.build.version.release"), sh("getprop ro.product.model"))
 server.start()
+say("mobile data ready:", mobile())
 say(adb("install", "--user", "0", "-r", apk, timeout=180))
 adb("logcat", "-G", "16M")
 adb("logcat", "-c")

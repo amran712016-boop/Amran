@@ -39,6 +39,7 @@ import app.jihaz.thani.Apps
 import app.jihaz.thani.Desk
 import app.jihaz.thani.Hands
 import app.jihaz.thani.Link
+import app.jihaz.thani.waits
 
 /** The second device seen from within: its plate, then its apps. */
 @Composable
@@ -144,7 +145,7 @@ fun LinkPlate(now: Desk.Now, link: Link.State) {
     val same = link.mode == Link.SAME
     when (link.phase) {
         Link.Phase.ON -> Plate(2, "الجهاز الثاني", if (same) "على عنوان هاتفك نفسه" else app.jihaz.thani.Report.kind(link.side.kind), if (same) Tone.BARE else Tone.LIT, address = if (same) now.phone.ip else link.side.ip)
-        Link.Phase.WAIT -> Plate(2, "الجهاز الثاني", "ينتظر موافقتك في نافذة أندرويد…", Tone.OUTLINE)
+        Link.Phase.WAIT -> Plate(2, "الجهاز الثاني", waits(link), Tone.OUTLINE)
         Link.Phase.LOST -> Plate(2, "الجهاز الثاني", "انقطع اتصاله. الإنترنت متوقف داخله.", Tone.BARE)
         else -> Plate(2, "الجهاز الثاني", "بلا عنوان الآن", Tone.BARE)
     }

@@ -57,6 +57,7 @@ import app.jihaz.thani.Side
 import app.jihaz.thani.Space
 import app.jihaz.thani.Spot
 import app.jihaz.thani.web.WebStore
+import app.jihaz.thani.waits
 import app.jihaz.thani.why
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -95,7 +96,7 @@ fun AddressTab(desk: Desk, now: Desk.Now, link: Link.State, hands: Hands, pad: P
             SideRow("هاتفك", now.phone, Report.kind(now.phone.kind))
             Rule()
             val s = if (link.mode == Link.SAME && on) now.phone else link.side
-            SideRow(if (now.inside) "الجهاز الثاني" else "أجهزة الويب والتطبيقات المختارة", if (on) s else Side(), if (on) Report.kind(s.kind) else if (busy) "ينتظر موافقتك" else if (link.phase == Link.Phase.LOST) "انقطع" else "بلا عنوان")
+            SideRow(if (now.inside) "الجهاز الثاني" else "أجهزة الويب والتطبيقات المختارة", if (on) s else Side(), if (on) Report.kind(s.kind) else if (busy) "في الانتظار" else if (link.phase == Link.Phase.LOST) "انقطع" else "بلا عنوان")
         }
         Spacer(Modifier.height(14.dp))
 
@@ -123,7 +124,7 @@ fun AddressTab(desk: Desk, now: Desk.Now, link: Link.State, hands: Hands, pad: P
                 Quiet("أوقف الاتصال المستقل") { hands.disconnect() }
             }
             Link.Phase.WAIT -> {
-                Go("ينتظر موافقتك في نافذة أندرويد", busy = true) { }
+                Go(waits(link), busy = true) { }
                 Spacer(Modifier.height(10.dp))
                 Quiet("ألغِ") { hands.disconnect() }
             }

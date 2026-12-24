@@ -5,6 +5,7 @@ import android.os.Build
 import app.jihaz.thani.Crash
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.AdbPairingRequiredException
+import io.github.muntashirakon.adb.AdbStream
 import io.github.muntashirakon.adb.android.AdbMdns
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -15,6 +16,7 @@ import java.security.cert.Certificate
 import java.util.Timer
 import java.util.TimerTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -45,36 +47,66 @@ class Adb(c: Context) : AbsAdbConnectionManager(), Shell {
 
     override fun getDeviceName(): String = "Jihazi"
 
+    private var pipe: AdbStream? = null
+    private var count = 0
+
+    /**
+     * One quiet shell for every command. The library can miss the phone's answer to an opening when it comes at once,
+     * as it does inside the same phone, and then waits forever. An empty shell does nothing, so opening it again is safe.
+     */
+    private fun shell(): AdbStream {
+        pipe?.let { if (!it.isClosed) return it }
+        repeat(8) {
+            val got = AtomicReference<AdbStream?>()
+            val t = Thread { runCatching { got.set(openStream("exec:sh")) } }
+            t.isDaemon = true
+            t.start()
+            t.join(2500)
+            got.get()?.let { s ->
+                pipe = s
+                return s
+            }
+            t.interrupt()
+            t.join(500)
+        }
+        throw IOException("the phone gave no shell")
+    }
+
+    @Synchronized
     override fun run(line: String): String {
-        val out = ByteArrayOutputStream()
-        val stream = openStream("shell:$line 2>&1; echo $END")
+        val s = shell()
+        val end = "${++count}#done"
+        val text = "( $line ) 2>&1 </dev/null; echo \"@@$end\"\n".toByteArray()
         // A command that never answers must not leave the person waiting forever.
         val guard = Timer(true)
         guard.schedule(object : TimerTask() {
             override fun run() {
-                runCatching { stream.close() }
+                runCatching { s.close() }
             }
         }, 45_000)
+        val out = ByteArrayOutputStream()
         try {
+            s.write(text, 0, text.size)
+            s.flush()
             val b = ByteArray(8192)
-            while (true) {
-                val n = stream.read(b, 0, b.size)
-                if (n <= 0) break
+            while ("@@$end" !in out.toString("UTF-8")) {
+                val n = s.read(b, 0, b.size)
+                if (n < 0) throw IOException("the shell closed during: $line")
                 out.write(b, 0, n)
-                if (out.toString("UTF-8").trimEnd().endsWith(END)) break
             }
-        } catch (e: IOException) {
-            if (out.size() == 0) throw e            // otherwise the command simply ended
         } finally {
             guard.cancel()
-            runCatching { stream.close() }
         }
-        return out.toString("UTF-8").replace("\r", "").substringBefore(END).trim()
+        return out.toString("UTF-8").replace("\r", "").substringBefore("@@$end").trim()
+    }
+
+    override fun close() {
+        runCatching { pipe?.close() }
+        super.close()
     }
 
     companion object {
         const val HOST = "127.0.0.1"
-        private const val END = "#ended#"
 
         /** Open ports of this phone in the range debugging picks from: only a knock on our own door. */
         suspend fun ports(): List<Int> = withContext(Dispatchers.IO) {

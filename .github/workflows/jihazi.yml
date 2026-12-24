@@ -138,9 +138,10 @@ jobs:
           path: jihazi-thani/ci/out
           retention-days: 3
 
+  # pictures and logs of a run, on a branch of their own, only when a commit asks for them with [pictures]
   publish:
     needs: [build, try, finished]
-    if: always()
+    if: always() && contains(github.event.head_commit.message, '[pictures]')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     defaults:

@@ -44,11 +44,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: removed in the settings, android: '28', build: debug, steps: prepare create quiet removed elsewhere}
-          - {what: removed in the settings, android: '30', build: debug, steps: prepare create quiet removed elsewhere}
-          - {what: removed in the settings, android: '33', build: debug, steps: prepare create quiet removed elsewhere}
-          - {what: removed in the settings, android: '35', build: debug, steps: prepare create quiet removed elsewhere}
-          - {what: removed in the settings, android: '37.0', build: debug, steps: prepare create quiet removed elsewhere}
+          - {what: 'apps and address once more', android: '28', build: release, steps: prepare by_hand given_up cut_short create store copy locked file sim sim_lost crash server server_lost switching carrier remove reboot update delete}
+          - {what: 'apps and address once more', android: '29', build: release, steps: prepare by_hand given_up cut_short create store copy locked file sim sim_lost crash server server_lost switching carrier remove reboot update delete}
+          - {what: 'apps and address once more, 2', android: '28', build: release, steps: prepare by_hand given_up cut_short create store copy locked file sim sim_lost crash server server_lost switching carrier remove reboot update delete}
+          - {what: 'apps and address once more, 2', android: '29', build: release, steps: prepare by_hand given_up cut_short create store copy locked file sim sim_lost crash server server_lost switching carrier remove reboot update delete}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7

@@ -458,14 +458,16 @@ def given_up():
     wait(lambda: find("create"), 30)
     for title, times in ("هاتف جديد داخل هاتفك", "once"), ("هاتفك يرفض إنشاء مساحة جديدة", "twice"):
         tap("create")
-        wait(lambda: "managedprovisioning" in top(), 30)
+        wait(lambda: "provisioning" in top() or "clouddpc" in top(), 30)
+        time.sleep(3)
         for _ in range(8):
-            time.sleep(3)
             sh("input keyevent KEYCODE_BACK")
+            time.sleep(1)
+            if f"{US}/.SetupActivity" not in top():           # (it may ask whether to stop)
+                say("  Android's screen:", top(), words()[:200])
+                tap("Stop", "Yes", "OK", "Cancel setup", timeout=2, quiet=True)
             if wait(lambda: f"{US}/.SetupActivity" in top(), 4):
                 break
-            say("  Android's screen stays:", top(), words()[:200])
-            tap("Stop", "Yes", "OK", "Cancel setup", timeout=2, quiet=True)
         check(f"given up {times}, the user is told what to do", wait(lambda: find(title) and find("أعد المحاولة"), 15), words())
         shot("given-up")
 

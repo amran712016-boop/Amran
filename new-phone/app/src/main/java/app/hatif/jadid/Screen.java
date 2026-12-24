@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.graphics.Insets;
 import android.os.Build;
+import android.text.TextUtils;
 import android.view.DisplayCutout;
 import android.view.View;
 import android.view.ViewGroup;
@@ -64,8 +65,10 @@ abstract class Screen extends Activity {
         return Math.round(n * getResources().getDisplayMetrics().density);
     }
 
+    /** A text that is there already is left alone: whoever has the screen read out would hear it again and again. */
     void text(int id, CharSequence s) {
-        this.<TextView>findViewById(id).setText(s);
+        TextView v = findViewById(id);
+        if (!TextUtils.equals(v.getText(), s)) v.setText(s);
     }
 
     void show(int id, boolean visible) {

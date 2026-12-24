@@ -1569,14 +1569,21 @@ def settings():
     shot("settings")
 
 
+def flip(name):
+    """Touches a switch, and waits until Android has taken note of it: until then it cannot be touched again."""
+    tap(name)
+    time.sleep(.5)
+    wait(lambda: (find(name) or {}).get("enabled") == "true", 30)
+
+
 def sharing():
     settings()
-    tap("share")
+    flip("share")
     probe(0, "copy", "SHARED-CLIP")
     r = probe(user(), "self")
     check("with sharing on, text can be pasted across", r.get("clipboard") == "SHARED-CLIP", r.get("clipboard"))
     settings()
-    tap("share")
+    flip("share")
     probe(0, "copy", "AGAIN-APART")
     r = probe(user(), "self")
     check("and with it off again, no longer", r.get("clipboard") != "AGAIN-APART", r.get("clipboard"))

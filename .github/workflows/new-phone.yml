@@ -52,7 +52,10 @@ jobs:
           - {android: '34', build: debug}
           - {android: '36', build: trial}
           - {android: '37.0', build: debug}
-    name: Android API ${{ matrix.android }}, ${{ matrix.build }} build
+          - {android: '34', build: debug, vpn: ch.protonvpn.android}
+          - {android: '34', build: debug, vpn: se.leap.riseupvpn}
+    continue-on-error: ${{ matrix.vpn != null }}
+    name: Android API ${{ matrix.android }}, ${{ matrix.build }} build${{ matrix.vpn && ', with ' }}${{ matrix.vpn }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -83,12 +86,24 @@ jobs:
               sleep 1
           done
           $ANDROID_HOME/platform-tools/adb shell getprop ro.build.fingerprint || { tail -50 /tmp/emulator.log; exit 1; }
+      - name: A VPN app people use
+        if: matrix.vpn
+        run: |
+          curl -sSfL --retry 5 https://f-droid.org/api/v1/packages/${{ matrix.vpn }} | tee /tmp/vpn.json | head -c 600; echo
+          # (some have one file for each kind of processor)
+          for code in $(python3 -c 'import json; print(*[p["versionCode"] for p in json.load(open("/tmp/vpn.json"))["packages"][:8]])'); do
+              curl -sSfL --retry 5 -o /tmp/vpn.apk https://f-droid.org/repo/${{ matrix.vpn }}_$code.apk || continue
+              kinds=$(unzip -l /tmp/vpn.apk | grep -o ' lib/[^/]*' | sort -u | tr '\n' ' ')
+              echo "version code $code: $(stat -c %s /tmp/vpn.apk) bytes, $kinds"
+              case "$kinds" in ''|*x86_64*) break;; esac
+          done
       - name: Try it out
         run: |
           sleep 15
           timeout 2100 python3 -u trial/trial.py --app apks/app/build/outputs/apk/${{ matrix.build }}/app-${{ matrix.build }}.apk \
               --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
-              --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on'
+              --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on' \
+              ${{ matrix.vpn && '--real-vpn /tmp/vpn.apk prepare create real_vpn' }}
       - name: Screens
         if: ${{ !cancelled() }}
         run: |
@@ -100,5 +115,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: trial-${{ matrix.android }}
+          name: trial-${{ matrix.android }}${{ matrix.vpn && '-' }}${{ matrix.vpn }}
           path: /tmp/shots

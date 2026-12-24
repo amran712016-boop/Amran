@@ -18,6 +18,7 @@ a.add_argument("--out", required=True)
 a.add_argument("--server", help="a WireGuard file; its server must answer http://<its address>:8080 with the caller's address")
 a.add_argument("--server-off", default="", help="command that silences the server")
 a.add_argument("--server-on", default="", help="command that brings it back")
+a.add_argument("--real-vpn", default="", help="the APK of a VPN app people use; only the step real_vpn needs it")
 a.add_argument("steps", nargs="*")
 args = a.parse_args()
 os.makedirs(args.out, exist_ok=True)
@@ -338,15 +339,32 @@ def choose_file(name):
     shot("android-files")
     if not check(f"the file {name} can be found", n, words()):
         return False
-    for _ in range(4):
+    # On Android 11 "input" says that its touch comes from no finger, and this list wants one. The emulator's own touch is real.
+    for finger in False, True, False, True:
         time.sleep(1.5)                                       # (the list is still moving when its first row appears)
         n = row()
-        if n is not None:
+        if n is not None and finger:
+            for down in "1", "0":
+                adb("emu", "event", "mouse", *map(str, n.xy), "0", down)
+                time.sleep(0.1)
+        elif n is not None:
             sh("input tap %d %d" % n.xy)
         if wait(lambda: "documentsui" not in top(), 8):
             return True
-        say("  the file was not taken; again")
+        say("  the file was not taken", "by a real touch" if finger else "by input tap")
+    for _ in range(15):                                       # and with the keys of a keyboard
+        sh("input keyevent KEYCODE_TAB")
+        n = next((x for x in ui() if x["focused"] == "true"), None)
+        if n is not None and name in words([x for x in ui() if inside(x, n)]):
+            sh("input keyevent KEYCODE_ENTER")
+            if wait(lambda: "documentsui" not in top(), 8):
+                return True
     return False
+
+
+def inside(a, b):
+    a, b = (list(map(int, re.findall(r"-?\d+", x["bounds"]))) for x in (a, b))
+    return a[0] >= b[0] and a[1] >= b[1] and a[2] <= b[2] and a[3] <= b[3]
 
 
 def file():
@@ -425,31 +443,33 @@ def crash():
 
     def pid():
         return (re.search(rf"u{u}_\S+\s+(\d+)\s.*{US}$", sh("ps -A -o USER,PID,NAME"), re.M) or [0, 0])[1]
-    def abort():
+
+    def end(signal):
         before = pid()
-        sh(f"run-as {US} --user {u} kill -ABRT {before} || su 0 kill -ABRT {before}")     # (a debug build; a debug Android)
+        sh("logcat -c")
+        sh(f"run-as {US} --user {u} kill -{signal} {before} || su 0 kill -{signal} {before}")     # (a debug build; a debug Android)
         return before and wait(lambda: pid() != before, 10) and before
 
-    sh("logcat -c")
-    if not abort():                                           # (a release build on an Android as it is sold: nobody may do this to it)
-        say("  skipped: the tunnel's process cannot be aborted here:", sh(f"run-as {US} --user {u} id 2>&1; su 0 id 2>&1")[:300])
-        return
-    say("  the tunnel's process was aborted")
-    r = probe(u, "net")
-    say("  right after the crash:", {k: v for k, v in r.items() if k in ("active", "https", "tcp")})
-    check("right after a crash there is no way around", "error" not in r and cannot(r, "six", *around(r)) and (can(r, "https") == ("vpn" in r["active"])), r)
-    ok = wait(lambda: can(probe(u, "net"), "https"), 45, 3)
-    say("  after a crash Android", "started it again" if ok else "did not start it again")
-    say(sh("logcat -d -v time | grep hatif | grep -vE 'hatif.probe|PROBE|DEBUG|nativeloader' | head -60"))
-    say(sh(f"dumpsys activity services {US} | grep -E 'ServiceRecord|created=|startRequested|crashCount|estart|onnections' | head -20"))
-    if not ok:
-        sh(f"cmd jobscheduler run -f -u {u} {US} 1")          # (what Android does every quarter of an hour)
-        ok = wait(lambda: can(probe(u, "net"), "https"), 40, 3)
-        check("it is started again within a quarter of an hour", ok)
-        check("the tunnel's process crashed again", abort(), f"now {pid()}")
-        time.sleep(5)
+    def online():
+        return can(probe(u, "net"), "https")
+
+    for signal, how in ("KILL", "ended to save memory"), ("ABRT", "crashed"):
+        if not end(signal):                                   # (a release build on an Android as it is sold: nobody may do this to it)
+            say("  skipped: the tunnel's process cannot be ended here:", sh(f"run-as {US} --user {u} id 2>&1; su 0 id 2>&1")[:300])
+            return
+        r = probe(u, "net")
+        check(f"{how}: there is no way around", "error" not in r and cannot(r, "six", *around(r)) and (can(r, "https") == ("vpn" in r["active"])), r)
+        ok = wait(online, 45, 3)
+        say(f"  {how}: Android", "started it again by itself" if ok else "did not start it again by itself")
+        say(sh("logcat -d -v time | grep hatif | grep -vE 'hatif.probe|PROBE|DEBUG|nativeloader|ActivityTaskManager' | head -40"))
+        say(sh(f"dumpsys activity services {US} | grep -E 'ServiceRecord|created=|startRequested|crashCount|estart|onnections' | head -20"))
+        if not ok:
+            sh(f"cmd jobscheduler run -f -u {u} {US} 1")      # (what Android does every quarter of an hour)
+            check(f"{how}: it is started again within a quarter of an hour", wait(online, 40, 3))
+    end("ABRT")
+    time.sleep(5)
     home()
-    check("opening the new phone connects it", wait(lambda: can(probe(u, "net"), "https"), 40, 3))
+    check("opening the new phone connects it", wait(online, 40, 3))
 
 
 def server():
@@ -666,9 +686,9 @@ def elsewhere():
     tap("OK", "Allow", "Connect", timeout=20)                 # (Android's own question, once)
     check("elsewhere: the SIM is connected and its address is shown", wait(shown, 60), words())
     shot("elsewhere-sim")
+    check("elsewhere: it says how to lock it", find("vpn_settings"), words())
     r = probe(u, "net")
     check("elsewhere: apps are online on that address", can(r, "https", "names") and "vpn" in r.get("active", ""), r)
-    check("elsewhere: it says how to lock it", find("vpn_settings"), words())
     home_again = sh(f"am start --user {u} -n {US}/.MainActivity")
     wait(lambda: find("dock"), 20)
     tap("أضف تطبيقًا")
@@ -678,9 +698,61 @@ def elsewhere():
     sh(f"pm remove-user {u}")
 
 
-everything = [prepare, create, copy, locked, file, sim, sim_lost, crash, server, server_lost, carrier, isolation, sharing, arabic, power, reboot, update, delete, elsewhere]
+def real_vpn():
+    """A VPN app people use: from the main phone into the new one, and connected there without an account."""
+    before = sh("pm list packages --user 0").split()
+    adb("install", "-r", "-g", args.real_vpn, timeout=300, check=True)
+    app = (set(sh("pm list packages --user 0").split()) - set(before)).pop().removeprefix("package:")
+    address_screen()
+    for _ in range(4):
+        if find("vpn_add"):
+            break
+        sh("input swipe 300 1100 300 500 300")
+        time.sleep(0.7)
+    tap("vpn_add")
+    check("real VPN app: it is on the list", wait(lambda: find("انسخ"), 30), words())
+    shot("real-list")
+    tap("انسخ")
+    android_installs()
+    check("real VPN app: copied into the new phone", find("خذ العنوان منه"), words())
+    shot("real-installed")
+    tap("خذ العنوان منه")
+    seen, end = "", time.time() + 300
+    while time.time() < end:
+        nodes = ui()
+        now = top() + " | " + words(nodes)
+        if now != seen:
+            say("  ", now[:500])
+            shot("real")
+        seen = now
+        if "VPN:" + app in sh("dumpsys connectivity | grep 'VPN CONNECTED'"):
+            time.sleep(5)
+            shot("real-connected")
+            break
+        for b in ("Continue as guest", "Continue without account", "Continue without an account", "Use without account", "Allow", "ALLOW", "Got it", "OK", "Get started",
+                  "Next", "Finish", "Skip", "Not now", "No thanks", "Close", "Quick connect", "Connect", "Turn on", "TURN ON", "Start"):
+            n = find(b, nodes)
+            if n is not None and n["enabled"] == "true":
+                sh("input tap %d %d" % n.xy)
+                break
+        time.sleep(3)
+    check("real VPN app: Android locks the internet to it", carried_by() == (app, "1"), carried_by())
+    r = probe(user(), "net")
+    check("real VPN app: the new phone is online through it", can(r, "https", "names") and "vpn" in r.get("active", ""), r)
+    main = probe(0, "net")
+    check("real VPN app: the two phones have different addresses", can(main, "https") and can(r, "https") and main["https"] != r["https"], [main.get("https"), r.get("https")])
+    check("real VPN app: and there is no way around it", cannot(r, *around(r)), {k: r[k] for k in around(r)})
+    address_screen()
+    check("real VPN app: the screen says so", wait(lambda: find("مختلفان"), 60), words())
+    shot("real-address")
+    home()
+    wait(lambda: find("مختلفان"), 20)
+    shot("real-home")
+
+
+everything = [prepare, create, copy, locked, file, sim, sim_lost, crash, server, server_lost, carrier, isolation, sharing, arabic, power, reboot, update, delete, elsewhere, real_vpn]
 for step in everything:
-    if args.steps and step.__name__ not in args.steps or not args.server and step in (server, server_lost):
+    if step.__name__ not in (args.steps or [s.__name__ for s in everything if s is not real_vpn]) or not args.server and step in (server, server_lost):
         continue
     say("==", step.__name__)
     try:

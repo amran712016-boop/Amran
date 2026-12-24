@@ -23,9 +23,9 @@
         android:maxLines="1"
         android:paddingEnd="2dp"
         android:paddingStart="2dp"
-        android:shadowColor="#99000000"
+        android:shadowColor="#CC000000"
         android:shadowDy="1"
-        android:shadowRadius="5"
+        android:shadowRadius="6"
         android:textColor="#FFFFFF"
         android:textSize="12sp" />
 </LinearLayout>

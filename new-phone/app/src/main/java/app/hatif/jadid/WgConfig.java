@@ -38,11 +38,11 @@ final class WgConfig {
             if (line.startsWith("[")) {
                 section = line.toLowerCase(Locale.ROOT);
                 if (section.equals("[peer]")) c.peers.add(peer = new Peer());
-                else if (!section.equals("[interface]")) throw new Bad("هذا ليس ملف WireGuard. ابحث عن ملف ينتهي بـ ‎.conf");
+                else if (!section.equals("[interface]")) throw new Bad("هذا ليس ملف WireGuard. ابحث عن ملف ينتهي بـ \u2066.conf\u2069");
                 continue;
             }
             int at = line.indexOf('=');
-            if (at < 0 || section.isEmpty()) throw new Bad("هذا ليس ملف WireGuard. ابحث عن ملف ينتهي بـ ‎.conf");
+            if (at < 0 || section.isEmpty()) throw new Bad("هذا ليس ملف WireGuard. ابحث عن ملف ينتهي بـ \u2066.conf\u2069");
             String key = line.substring(0, at).trim().toLowerCase(Locale.ROOT), value = line.substring(at + 1).trim();
             if (value.isEmpty()) continue;
             if (peer == null) c.own(key, value);

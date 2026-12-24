@@ -104,7 +104,8 @@ public final class Probe extends Activity {
         r.put("active", String.valueOf(active) + " " + transports(m, active));
         CompletableFuture<Void> all = CompletableFuture.allOf(
                 put(r, "https", () -> address(read(new URL("https://1.1.1.1/cdn-cgi/trace").openConnection()))),
-                put(r, "names", () -> InetAddress.getByName("example.com").getHostAddress()),
+                // (any name under github.io exists, and Android has not kept the answer for one it was never asked)
+                put(r, "names", () -> InetAddress.getByName("n" + System.nanoTime() + ".github.io").getHostAddress()),
                 put(r, "tcp", () -> {
                     try (Socket s = new Socket()) {
                         s.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{8, 8, 8, 8}), 53), 7000);

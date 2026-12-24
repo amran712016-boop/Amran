@@ -39,4 +39,4 @@ export ANDROID_HOME=<sdk>          # مع NDK، ويلزم Go 1.26 أو أحدث
 | `core/` | نواة الشبكة (Go): تمرير الإنترنت عبر الشريحة، و WireGuard |
 | `trial/` | تجربة آلية كاملة على محاكي أندرويد، كما يستخدمه صاحبه، مع تطبيق عادي يحاول الخروج من داخل الهاتف الجديد |
 
-الرخص: نواة الشبكة تستخدم [gVisor](https://github.com/google/gvisor) (Apache 2.0) و [wireguard-go](https://git.zx2c4.com/wireguard-go/about/) (MIT)، والخط [IBM Plex Sans Arabic](licenses/IBMPlexSansArabic-OFL.txt) (OFL).
+نواة الشبكة تستخدم [gVisor](https://github.com/google/gvisor) (Apache 2.0) و [wireguard-go](https://git.zx2c4.com/wireguard-go/about/) (MIT)، والخط IBM Plex Sans Arabic (OFL). نصوص الرخص في [`licenses`](licenses) وداخل التطبيق.

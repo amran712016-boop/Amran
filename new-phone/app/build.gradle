@@ -73,5 +73,6 @@ def core = tasks.register('core', Exec) {
     environment 'ANDROID_HOME', android.sdkDirectory.absolutePath
     commandLine(['../core/build.sh', out.get().asFile.absolutePath] + abis.toList())
 }
+android.sourceSets.main.assets.srcDir '../licenses'
 android.sourceSets.main.jniLibs.srcDir(files(layout.buildDirectory.dir("core/${abis.join('+')}")) { builtBy core })
 tasks.named('preBuild') { dependsOn core }

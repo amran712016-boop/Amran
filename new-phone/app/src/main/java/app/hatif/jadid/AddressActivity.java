@@ -118,7 +118,7 @@ public final class AddressActivity extends Screen {
                 if (used) openApp(r.serviceInfo.packageName);
                 else choose(r);
             });
-            v.<ImageView>findViewById(R.id.icon).setImageDrawable(r.serviceInfo.applicationInfo.loadIcon(getPackageManager()));
+            v.<ImageView>findViewById(R.id.icon).setImageDrawable(r.serviceInfo.applicationInfo.loadUnbadgedIcon(getPackageManager()));
             v.findViewById(R.id.remove).setVisibility(View.GONE);
         }
     }

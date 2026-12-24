@@ -26,9 +26,9 @@ jobs:
       - name: Android tools
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' 'platforms;android-36' 'build-tools;35.0.0' > /dev/null
       - name: Network core, tested on a real tun interface
-        run: cd core && go vet . && sudo -E env "PATH=$PATH" go test -count=1 -v . | grep -vE '^=== '
+        run: set -o pipefail; cd core && go vet . && sudo -E env "PATH=$PATH" go test -count=1 -v . | grep -vE '^=== '
       - name: App, its unit tests and lint
-        run: ./gradlew --console=plain :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :probe:assembleDebug -Pabis=x86_64,arm64-v8a,armeabi-v7a
+        run: ./gradlew --console=plain :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug :probe:assembleDebug -Pabis=x86_64,arm64-v8a,armeabi-v7a
       - name: Lint's remarks
         if: always()
         run: sed -n '1,120p' app/build/reports/lint-results-debug.txt || true
@@ -36,7 +36,7 @@ jobs:
         with:
           name: apks
           path: |
-            new-phone/app/build/outputs/apk/debug/app-debug.apk
+            new-phone/app/build/outputs/apk/*/app-*.apk
             new-phone/trial/probe/build/outputs/apk/*/debug/probe-*-debug.apk
 
   try:
@@ -46,8 +46,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        android: ['29', '30', '34', '36', '37.0']
-    name: Android API ${{ matrix.android }}
+        include:
+          # The images with a Play Store are the ones closest to a phone that is sold. Some of them refuse adb.
+          - {android: '29', image: google_apis, build: release}
+          - {android: '30', image: google_apis, build: debug}
+          - {android: '34', image: google_apis_playstore, build: debug}
+          - {android: '36', image: google_apis, build: release}
+          - {android: '37.0', image: google_apis_playstore, build: debug}
+    name: Android API ${{ matrix.android }}, ${{ matrix.build }} build
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -57,7 +63,7 @@ jobs:
           sudo apt-get install -y -q wireguard-tools imagemagick > /dev/null 2>&1
           trial/server.sh up /tmp/server.conf && sudo wg show wg-trial && curl -sS --retry 20 --retry-connrefused --retry-delay 1 -m 40 http://10.66.66.1:8080/
       - name: Emulator
-        env: {IMAGE: 'system-images;android-${{ matrix.android }};google_apis_playstore;x86_64'}
+        env: {IMAGE: 'system-images;android-${{ matrix.android }};${{ matrix.image }};x86_64'}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -69,7 +75,7 @@ jobs:
           nohup $ANDROID_HOME/emulator/emulator -avd trial -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim \
               -camera-back none -camera-front none -memory 4096 -cores 3 -partition-size 6000 > /tmp/emulator.log 2>&1 &
           emulator=$!
-          for i in $(seq 300); do
+          for i in $(seq 200); do
               [ "$(timeout 5 $ANDROID_HOME/platform-tools/adb shell getprop sys.boot_completed 2> /dev/null)" = 1 ] && break
               kill -0 $emulator || { cat /tmp/emulator.log; exit 1; }
               sleep 1
@@ -78,7 +84,7 @@ jobs:
       - name: Try it out
         run: |
           sleep 15
-          timeout 2100 python3 -u trial/trial.py --app apks/app/build/outputs/apk/debug/app-debug.apk \
+          timeout 2100 python3 -u trial/trial.py --app apks/app/build/outputs/apk/${{ matrix.build }}/app-${{ matrix.build }}.apk \
               --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
               --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on'
       - name: Screens

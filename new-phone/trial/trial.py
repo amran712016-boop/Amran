@@ -167,10 +167,16 @@ def around(r):
     return [k for k in r if k.startswith("around")]
 
 
-def home():
-    """The new phone's home screen, by its icon in the main phone."""
+def icon():
+    """The app's icon in the main phone."""
     sh("input keyevent KEYCODE_HOME")
+    time.sleep(1.5)                                           # (Android goes home a moment later, over whatever has opened since)
     sh(f"am start -n {US}/.MainActivity")
+
+
+def home():
+    """The new phone's home screen."""
+    icon()
     if not wait(lambda: find("dock"), 40):
         raise RuntimeError("the new phone did not open: " + top() + " " + words())
 
@@ -210,9 +216,10 @@ def prepare():
 
 
 def create():
-    sh("input keyevent KEYCODE_HOME")
-    sh(f"am start -n {US}/.MainActivity")
-    n = wait(lambda: find("create"), 40)
+    icon()
+    n = wait(lambda: find("create"), 30)
+    if not n:
+        say("  ", sh("logcat -d -s ActivityTaskManager NewPhone AndroidRuntime:E | tail -40"))
     check("the first screen", n and "أنشئ" in n["text"], words())
     shot("first-screen")
     tap("create")
@@ -322,7 +329,7 @@ def file():
     android_installs()
     u = user()
     check("an app was installed from a file of the main phone", VPN in sh(f"pm list packages --user {u}"), words())
-    check("being a VPN app, it is offered as this phone's address", find("اجعله عنوان هذا الهاتف"), words())
+    check("being a VPN app, it is offered as this phone's address", find("خذ العنوان منه"), words())
     shot("installed-vpn")
     tap("close")
 
@@ -390,7 +397,7 @@ def crash():
     def pid():
         return (re.search(rf"u{u}_\S+\s+(\d+)\s.*{US}$", sh("ps -A -o USER,PID,NAME"), re.M) or [0, 0])[1]
     before = pid()
-    sh(f"am crash --user {u} {US}")
+    sh(f"run-as {US} --user {u} kill -ABRT {before} || su 0 kill -ABRT {before}")     # (a debug build; a debug Android)
     check("the tunnel's process crashed", before and wait(lambda: pid() != before, 10), f"{before}, now {pid()}")
     r = probe(u, "net")
     say("  right after the crash:", {k: v for k, v in r.items() if k in ("active", "https", "tcp")})
@@ -401,7 +408,7 @@ def crash():
 
 def server():
     conf = open(args.server).read()
-    who = "http://" + re.search(r"# who (\S+)", conf)[1]
+    who = re.search(r"# who (\S+)", conf)[1]
     put(args.server, "Trial Paris.conf")
     address_screen()
     tap("server_add")
@@ -509,7 +516,7 @@ def sharing():
     check("and with it off again, no longer", r.get("clipboard") != "AGAIN-APART", r.get("clipboard"))
     settings()
     tap("place")
-    check("the location switch works", wait(lambda: "no_share_location" in sh("dumpsys device_policy"), 10))
+    check("the location switch works", wait(lambda: "no_share_location" in sh("dumpsys user; dumpsys device_policy"), 10))
     tap("lock")
     time.sleep(3)
     check("the lock opens Android's own screen", "settings" in top(), top())
@@ -583,6 +590,8 @@ for step in everything:
     except Exception as e:
         check(f"{step.__name__} ran to its end", False, f"{type(e).__name__}: {e}")
         traceback.print_exc()
+    if step is create and user() is None:
+        break                                                 # nothing else to try
 bad = [r for r in results if not r[1]]
 say(f"{len(results) - len(bad)} of {len(results)} checks passed")
 for n, _, d in bad:

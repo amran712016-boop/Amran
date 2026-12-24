@@ -25,7 +25,10 @@ public final class App extends Application {
                     .putString("last", trace.substring(0, Math.min(trace.length(), 6000))).commit();
             android.uncaughtException(thread, error);
         });
-        if (Phone.owner(this)) io.execute(() -> Phone.prepareOnce(this));
+        if (Phone.owner(this)) io.execute(() -> {
+            Phone.prepareOnce(this);
+            Phone.settle(this);
+        });
     }
 
     /** Something Android refused. Not worth stopping for, but worth knowing when a user asks why. */

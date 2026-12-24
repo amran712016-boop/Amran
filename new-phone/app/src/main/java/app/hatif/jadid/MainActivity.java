@@ -171,6 +171,7 @@ public final class MainActivity extends Screen {
 
     private void load() {
         App.io.execute(() -> {
+            if (Phone.owner(this)) Phone.settle(this);
             List<Item> l = new ArrayList<>();
             // (asked for by size, icons come without the briefcase Android puts on a work profile's apps)
             int size = getSystemService(ActivityManager.class).getLauncherLargeIconDensity();

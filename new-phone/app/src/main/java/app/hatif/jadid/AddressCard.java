@@ -19,6 +19,7 @@ final class AddressCard {
     private static final long FRESH = 60_000;
     // Kept between screens, so that going back and forth asks nothing again.
     private static volatile Lookup.Answer ours, modem;
+    private static volatile boolean modemIsSim;
     private static volatile long asked;
     private static volatile String askedFor = "";
 
@@ -99,7 +100,7 @@ final class AddressCard {
 
     private String about(Address.Source s, boolean none, boolean on, Lookup.Answer a, boolean same) {
         if (none) return screen.getString(R.string.address_locked_text);
-        if (same && s == Address.Source.SIM) return screen.getString(R.string.address_same_text);
+        if (same && s == Address.Source.SIM) return screen.getString(modemIsSim ? R.string.address_same_text : R.string.address_same_shared);
         String via = via(s);
         // Connected, and yet no answer: with a SIM that is nearly always the balance.
         if (on && a == null && !asking && s == Address.Source.SIM) return screen.getString(R.string.sim_no_internet);
@@ -126,9 +127,11 @@ final class AddressCard {
         App.io.execute(() -> {
             Network here = Lookup.ofApps(networks), there = Lookup.ofModem(networks);
             Lookup.Answer a = here == null ? null : Lookup.ask(here), m = there == null ? null : Lookup.ask(there);
+            boolean sim = Lookup.isSim(networks, there);
             App.ui.post(() -> {
                 ours = a;
                 modem = m;
+                modemIsSim = sim;
                 askedFor = what;
                 // An answer that did not come is asked for again soon, the next time something changes.
                 asked = a == null ? SystemClock.elapsedRealtime() - FRESH + 5_000 : SystemClock.elapsedRealtime();

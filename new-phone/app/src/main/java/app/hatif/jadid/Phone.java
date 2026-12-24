@@ -5,6 +5,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.LauncherActivityInfo;
 import android.content.pm.LauncherApps;
 import android.content.pm.PackageManager;
@@ -119,7 +120,11 @@ final class Phone {
         ComponentName a = admin(c);
         // First of all, so that no app of the new phone is ever seen with the modem's address.
         attempt("lock the internet", () -> Address.enforce(c));
-        attempt("name", () -> d.setProfileName(a, c.getString(R.string.app_name)));
+        attempt("name", () -> {
+            d.setProfileName(a, c.getString(R.string.app_name));
+            d.setOrganizationName(a, c.getString(R.string.app_name));        // Android's "managed by"
+            d.setShortSupportMessage(a, c.getString(R.string.blocked));      // instead of "ask your IT admin"
+        });
         attempt("bridge", () -> Bridge.allow(d, a));
         for (String r : new String[]{UserManager.DISALLOW_INSTALL_APPS, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES,
                 UserManager.DISALLOW_UNINSTALL_APPS, UserManager.DISALLOW_APPS_CONTROL, UserManager.DISALLOW_MODIFY_ACCOUNTS}) {
@@ -188,18 +193,25 @@ final class Phone {
      * until it is on again. What it holds stays as it is. Not for the main thread.
      */
     static void power(Context c, boolean on) throws Exception {
-        DevicePolicyManager d = policy(c);
-        Set<String> apps = new HashSet<>(prefs(c).getStringSet("asleep", Set.of()));
-        if (!on) {
-            for (LauncherActivityInfo i : c.getSystemService(LauncherApps.class).getActivityList(null, Process.myUserHandle())) {
-                apps.add(i.getApplicationInfo().packageName);
-            }
-            apps.remove(c.getPackageName());
-        }
-        prefs(c).edit().putBoolean("off", !on).putStringSet("asleep", on ? Set.of() : apps).commit();
-        d.setPackagesSuspended(admin(c), apps.toArray(new String[0]), !on);
+        prefs(c).edit().putBoolean("off", !on).commit();
+        settle(c);
         Address.enforce(c);
         Tunnel.start(c);
+    }
+
+    /**
+     * Makes the apps agree with the switch. They may not: Android writes down a few seconds late which apps sleep, so a
+     * battery that dies in that moment brings them back as they were before; and an app may be installed while off.
+     */
+    static synchronized void settle(Context c) {
+        boolean off = off(c);
+        Set<String> wrong = new HashSet<>();
+        for (LauncherActivityInfo i : c.getSystemService(LauncherApps.class).getActivityList(null, Process.myUserHandle())) {
+            ApplicationInfo a = i.getApplicationInfo();
+            if ((a.flags & ApplicationInfo.FLAG_SUSPENDED) != 0 != off) wrong.add(a.packageName);
+        }
+        wrong.remove(c.getPackageName());
+        if (!wrong.isEmpty()) attempt("settle", () -> policy(c).setPackagesSuspended(admin(c), wrong.toArray(new String[0]), off));
     }
 
     /** Deletes the new phone with everything in it. The main phone is not touched. */

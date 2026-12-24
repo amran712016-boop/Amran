@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">هاتف جديد</string>
+
+    <!-- Creating the new phone -->
+    <string name="opening">يُفتح الهاتف الجديد…</string>
+    <string name="setup_title">هاتف جديد داخل هاتفك</string>
+    <string name="setup_text">تطبيقات وحسابات وملفات منفصلة تمامًا عن هاتفك، وعنوان إنترنت غير عنوان المودم.</string>
+    <string name="setup_note">سيسمّيها أندرويد «ملف العمل»، ويذكر «مسؤولًا» يرى ما فيها. المسؤول هو هذا التطبيق داخل هاتفك، ولا يرسل بياناتك إلى أحد. وافق وأكمل.</string>
+    <string name="setup_button">أنشئ الهاتف الجديد</string>
+    <string name="setup_again">أعد المحاولة</string>
+    <string name="setup_wait">يُجهَّز هاتفك الجديد…</string>
+    <string name="setup_stopped">لم يكتمل الإنشاء. لم يتغير شيء في هاتفك، ويمكنك المحاولة مرة أخرى.</string>
+    <string name="refused_title">هاتفك يرفض إنشاء مساحة جديدة</string>
+    <string name="refused_never">هذا الهاتف لا يدعم المساحات المعزولة، وغالبًا لأنه يعمل بنسخة أندرويد المخففة (Go).</string>
+    <string name="refused_other">أندرويد يسمح بمساحة معزولة واحدة، وفي هاتفك واحدة الآن: ملف عمل، أو «التطبيقات المزدوجة». أوقفها من إعدادات هاتفك ثم أعد المحاولة. إيقافها يحذف ما بداخلها، فاحفظ ما تحتاجه أولًا.</string>
+    <string name="refused_unknown">لم يذكر أندرويد السبب. الغالب أن «التطبيقات المزدوجة» أو «المساحة الثانية» مفعّلة، أو أن جهة عمل تدير هاتفك.</string>
+    <string name="refused_samsung">أو استخدم «المجلد الآمن» في سامسونج: افتحه، وأضف إليه تطبيق «هاتف جديد»، ثم افتحه من داخله.</string>
+    <string name="refused_xiaomi">أو استخدم «المساحة الثانية» في شاومي: فعّلها من الإعدادات، وثبّت فيها «هاتف جديد»، ثم افتحه من داخلها.</string>
+    <string name="refused_private">أو استخدم «المساحة الخاصة»: فعّلها من إعدادات الأمان والخصوصية، وثبّت فيها «هاتف جديد»، ثم افتحه من داخلها.</string>
+    <string name="copy_details">انسخ التفاصيل</string>
+    <string name="details_copied">نُسخت التفاصيل</string>
+
+    <!-- Home -->
+    <string name="address_here">عنوان هذا الهاتف</string>
+    <string name="address_modem">عنوان المودم</string>
+    <string name="address_locked">الإنترنت مقفل</string>
+    <string name="address_locked_text">لن يتصل هذا الهاتف قبل أن تختار عنوانه، كي لا يظهر بعنوان المودم.</string>
+    <string name="address_choose">اختر العنوان</string>
+    <string name="address_connecting">جارٍ الاتصال…</string>
+    <string name="address_checking">جارٍ التحقق من العنوان…</string>
+    <string name="address_unknown">متصل، ولم نتمكن من معرفة العنوان</string>
+    <string name="address_other">مختلفان</string>
+    <string name="address_same">العنوان نفسه</string>
+    <string name="address_same_text">هاتفك الأساسي على الشريحة أيضًا، فالعنوان واحد. صِله بالواي فاي ليختلفا.</string>
+    <string name="via_sim">عبر الشريحة</string>
+    <string name="via_server">عبر %s</string>
+    <string name="first_app">اضغط + لتضيف أول تطبيق</string>
+    <string name="add_app">أضف تطبيقًا</string>
+    <string name="settings">الإعدادات</string>
+    <string name="app_info">معلومات التطبيق</string>
+    <string name="app_remove">إزالة</string>
+    <string name="app_remove_system">إزالة «%s» من الهاتف الجديد؟</string>
+    <string name="app_remove_system_text">تستطيع إعادته من: أضف تطبيقًا، ثم «من هاتفك الأساسي».</string>
+    <string name="app_not_opened">تعذّر فتح التطبيق</string>
+
+    <!-- Adding apps -->
+    <string name="add_store">متجر Play</string>
+    <string name="add_store_text">بحساب Google جديد أو بحسابك</string>
+    <string name="add_copy">من هاتفك الأساسي</string>
+    <string name="add_copy_text">تطبيق مثبّت عندك، يبدأ هنا من الصفر بلا بياناته</string>
+    <string name="add_file">ملف APK من هاتفك الأساسي</string>
+    <string name="add_file_text">من التنزيلات أو أي مجلد</string>
+    <string name="add_file_here">ملف APK</string>
+    <string name="needs_address">اختر عنوان الإنترنت أولًا. المتجر لا يعمل قبله.</string>
+    <string name="main_phone_away">تعذّر الوصول إلى هاتفك الأساسي. أغلق التطبيق وافتحه من جديد.</string>
+    <string name="new_phone_away">افتح الهاتف الجديد مرة واحدة أولًا، ثم أعد المحاولة.</string>
+    <string name="pick_title">انسخ إلى الهاتف الجديد</string>
+    <string name="pick_search">ابحث عن تطبيق</string>
+    <string name="pick_empty">لا يوجد تطبيق بهذا الاسم</string>
+    <string name="pick_copy">انسخ</string>
+    <string name="pick_there">موجود</string>
+    <string name="pick_useless">غير مناسب</string>
+    <string name="pick_vpn_title">اختر تطبيق VPN</string>
+    <string name="pick_vpn_suggest">ليس لديك تطبيق VPN؟ ‏Proton VPN مجاني ويعمل مع هذا الهاتف. ثبّته، ثم ارجع إلى هنا وانسخه.</string>
+    <string name="pick_vpn_store">افتحه في المتجر</string>
+    <string name="install_copying">يُنسخ إلى الهاتف الجديد…</string>
+    <string name="install_confirm">وافق على التثبيت في نافذة أندرويد</string>
+    <string name="install_done">ثُبّت في هاتفك الجديد</string>
+    <string name="install_permit">اسمح لـ«هاتف جديد» بتثبيت التطبيقات. تفعلها مرة واحدة فقط، ثم ارجع إلى هنا.</string>
+    <string name="install_permit_button">افتح الإذن</string>
+    <string name="install_cancelled">لم يُثبّت التطبيق</string>
+    <string name="install_conflict">في هاتفك الجديد نسخة مختلفة من هذا التطبيق. أزلها أولًا.</string>
+    <string name="install_incompatible">هذا التطبيق لا يناسب هاتفك.</string>
+    <string name="install_space">لا توجد مساحة كافية.</string>
+    <string name="install_bad_file">هذا ليس ملف تطبيق صالحًا.</string>
+    <string name="install_blocked">منع أندرويد تثبيت هذا التطبيق.</string>
+    <string name="open">افتح</string>
+    <string name="done">تم</string>
+    <string name="cancel">إلغاء</string>
+
+    <!-- The address -->
+    <string name="address_title">عنوان الإنترنت</string>
+    <string name="source_title">من أين يأخذ هذا الهاتف عنوانه؟</string>
+    <string name="source_sim">الشريحة</string>
+    <string name="source_sim_text">عنوان من شركة الاتصالات، ويبقى هاتفك على الواي فاي. يعمل فورًا، ويُحسب من باقة بياناتك.</string>
+    <string name="source_sim_missing">لا توجد شريحة في هاتفك.</string>
+    <string name="source_sim_off">بيانات الشريحة مطفأة. شغّلها ليتصل الهاتف الجديد.</string>
+    <string name="source_sim_settings">افتح إعدادات بيانات الشريحة</string>
+    <string name="source_server">خادم WireGuard</string>
+    <string name="source_server_text">عنوان الخادم الذي تملكه أو تشترك فيه، في أي بلد.</string>
+    <string name="source_app">تطبيق VPN</string>
+    <string name="source_app_text">مثل Proton VPN المجاني. انسخه من هاتفك إلى هنا ثم اختره.</string>
+    <string name="server_add">أضف خادمًا</string>
+    <string name="server_remove">إزالة «%s»؟</string>
+    <string name="vpn_copy">انسخ تطبيق VPN من هاتفك</string>
+    <string name="vpn_use">اجعله عنوان هذا الهاتف</string>
+    <string name="vpn_open">افتح «%s» وسجّل الدخول واتصل. الإنترنت مقفل هنا حتى يتصل.</string>
+    <string name="vpn_open_button">افتح %s</string>
+    <string name="vpn_unsupported">«%s» لا يدعم الاتصال الدائم، فلا يمكن ضمان العنوان به. جرّب تطبيقًا آخر.</string>
+    <string name="promise">إذا انقطع هذا المصدر توقف الإنترنت داخل الهاتف الجديد. لن يعود أبدًا إلى عنوان المودم.</string>
+    <string name="promise_not_owner">فعّل «تشغيل دائم» و«حظر الاتصال بلا VPN» لتطبيق «هاتف جديد»، كي لا يعود الإنترنت إلى عنوان المودم إذا انقطع المصدر.</string>
+    <string name="vpn_settings">افتح إعدادات VPN</string>
+    <string name="choice_failed">رفض أندرويد هذا الاختيار. بقي الاختيار السابق كما هو.</string>
+    <string name="sim_waiting">ينتظر بيانات الشريحة. تأكد أنها مشغّلة وأن في باقتك رصيدًا.</string>
+    <string name="server_waiting">يتصل بالخادم…</string>
+    <string name="server_silent">الخادم لا يجيب. ربما انتهت صلاحية الملف، أو تمنعه شبكتك. جرّب خادمًا آخر.</string>
+    <string name="server_unknown">لم نصل إلى الخادم %s. تأكد أن هاتفك متصل بالإنترنت.</string>
+    <string name="server_unreadable">تعذّرت قراءة ملف الخادم. احذفه وأضفه من جديد.</string>
+    <string name="tunnel_refused">تطبيق VPN آخر يمسك بالاتصال هنا. أوقفه ثم اختر المصدر مرة أخرى.</string>
+    <string name="tunnel_failed">تعذّر بدء الاتصال. اختر المصدر مرة أخرى.</string>
+
+    <!-- Choosing a file in the main phone -->
+    <string name="server_from_title">أضف خادم WireGuard</string>
+    <string name="server_from_text">يعطيك مزوّد الخدمة ملفًا ينتهي بـ ‎.conf. اختره، أو الصق محتواه.</string>
+    <string name="server_from_file">اختر الملف</string>
+    <string name="server_from_paste">الصق محتوى الملف هنا</string>
+    <string name="server_from_add">أضف</string>
+    <string name="file_unreadable">تعذّرت قراءة الملف.</string>
+
+    <!-- Settings -->
+    <string name="power_title">إطفاء الهاتف الجديد</string>
+    <string name="power_text">تتوقف تطبيقاته وإشعاراته وإنترنته حتى تشغّله، ولا يُحذف شيء.</string>
+    <string name="power_is_off">الهاتف الجديد مطفأ</string>
+    <string name="power_starting">يعمل الآن…</string>
+    <string name="power_on">شغّله</string>
+    <string name="share_title">النسخ والمشاركة بين الهاتفين</string>
+    <string name="share_text">وهو مطفأ لا ينتقل نص ولا ملف بين الهاتفين.</string>
+    <string name="place_title">إخفاء الموقع</string>
+    <string name="place_text">لا يعرف أي تطبيق هنا موقعك، حتى لو سمحت له.</string>
+    <string name="lock_title">قفل برمز خاص</string>
+    <string name="lock_text">رمز أو بصمة لفتح تطبيقات هذا الهاتف وحدها.</string>
+    <string name="delete_title">حذف الهاتف الجديد</string>
+    <string name="delete_text">يحذف كل ما بداخله. هاتفك الأساسي لا يتأثر.</string>
+    <string name="delete_ask">حذف الهاتف الجديد؟</string>
+    <string name="delete_ask_text">تُحذف تطبيقاته وحساباته وملفاته نهائيًا، ولا يمكن استرجاعها.</string>
+    <string name="delete_button">احذف نهائيًا</string>
+    <string name="version">الإصدار %s</string>
+</resources>

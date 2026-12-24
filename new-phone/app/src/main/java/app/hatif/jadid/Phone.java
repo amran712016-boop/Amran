@@ -1,0 +1,225 @@
+package app.hatif.jadid;
+
+import android.app.admin.DevicePolicyManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.LauncherActivityInfo;
+import android.content.pm.LauncherApps;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Process;
+import android.os.UserHandle;
+import android.os.UserManager;
+import android.provider.MediaStore;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * The new phone: a "managed profile" of Android that this app creates and owns. Android itself keeps its apps,
+ * accounts, files and identifiers apart from the main phone's, and lets the app that owns it decide what may cross
+ * between the two and how its apps reach the internet.
+ */
+final class Phone {
+    private Phone() {}
+
+    static DevicePolicyManager policy(Context c) {
+        return c.getSystemService(DevicePolicyManager.class);
+    }
+
+    static ComponentName admin(Context c) {
+        return new ComponentName(c, AdminReceiver.class);
+    }
+
+    /** True in the new phone that this app created. */
+    static boolean owner(Context c) {
+        try {
+            return policy(c).isProfileOwnerApp(c.getPackageName());
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * True in any phone-within-the-phone: the one we created, or one that came with the device (Samsung's Secure
+     * Folder, Xiaomi's Second Space, Android 15's Private Space) where the user installed this app himself.
+     */
+    static boolean inside(Context c) {
+        if (Process.myUid() / 100_000 != 0 || owner(c)) return true;
+        return Build.VERSION.SDK_INT >= 33 && c.getSystemService(UserManager.class).isProfile();
+    }
+
+    // ---------------------------------------------------------------- from the main phone
+
+    /** The way into the new phone, or null while there is none. */
+    static LauncherActivityInfo door(Context c) {
+        LauncherApps apps = c.getSystemService(LauncherApps.class);
+        for (UserHandle u : c.getSystemService(UserManager.class).getUserProfiles()) {
+            if (u.equals(Process.myUserHandle())) continue;
+            try {
+                if (Build.VERSION.SDK_INT >= 35 && apps.getLauncherUserInfo(u) != null
+                        && !UserManager.USER_TYPE_PROFILE_MANAGED.equals(apps.getLauncherUserInfo(u).getUserType())) continue;
+                List<LauncherActivityInfo> ours = apps.getActivityList(c.getPackageName(), u);
+                if (!ours.isEmpty()) return ours.get(0);
+            } catch (RuntimeException e) {
+                App.note("look into another profile", e);
+            }
+        }
+        return null;
+    }
+
+    static void open(Context c, LauncherActivityInfo door) {
+        c.getSystemService(LauncherApps.class).startMainActivity(door.getComponentName(), door.getUser(), null, null);
+    }
+
+    static boolean canCreate(Context c) {
+        return c.getPackageManager().hasSystemFeature(PackageManager.FEATURE_MANAGED_USERS)
+                && policy(c).isProvisioningAllowed(DevicePolicyManager.ACTION_PROVISION_MANAGED_PROFILE);
+    }
+
+    /** Android's own screens take over from here. */
+    static Intent create(Context c) {
+        return new Intent(DevicePolicyManager.ACTION_PROVISION_MANAGED_PROFILE)
+                .putExtra(DevicePolicyManager.EXTRA_PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME, admin(c))
+                .putExtra(DevicePolicyManager.EXTRA_PROVISIONING_SKIP_ENCRYPTION, true);
+    }
+
+    // ---------------------------------------------------------------- in the new phone
+
+    private static SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences("phone", Context.MODE_PRIVATE);
+    }
+
+    /** Prepares the new phone the first time, and again after each update of this app. */
+    static synchronized void prepareOnce(Context c) {
+        if (prefs(c).getInt("prepared", 0) == BuildConfig.VERSION_CODE) return;
+        prepare(c);
+        prefs(c).edit().putInt("prepared", BuildConfig.VERSION_CODE).apply();
+    }
+
+    private interface Step {
+        void run() throws Exception;
+    }
+
+    /** Phones differ in what they allow, and one refusal should not cost the user the rest. */
+    private static void attempt(String what, Step step) {
+        try {
+            step.run();
+        } catch (Exception | LinkageError e) {
+            App.note(what, e);
+        }
+    }
+
+    private static void prepare(Context c) {
+        DevicePolicyManager d = policy(c);
+        ComponentName a = admin(c);
+        // First of all, so that no app of the new phone is ever seen with the modem's address.
+        attempt("lock the internet", () -> Address.enforce(c));
+        attempt("name", () -> d.setProfileName(a, c.getString(R.string.app_name)));
+        attempt("bridge", () -> Bridge.allow(d, a));
+        for (String r : new String[]{UserManager.DISALLOW_INSTALL_APPS, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES,
+                UserManager.DISALLOW_UNINSTALL_APPS, UserManager.DISALLOW_APPS_CONTROL, UserManager.DISALLOW_MODIFY_ACCOUNTS}) {
+            attempt("allow " + r, () -> d.clearUserRestriction(a, r));
+        }
+        attempt("contacts apart", () -> {
+            d.setCrossProfileCallerIdDisabled(a, true);
+            d.setCrossProfileContactsSearchDisabled(a, true);
+            d.setBluetoothContactSharingDisabled(a, true);
+        });
+        attempt("isolate", () -> setSharing(c, prefs(c).getBoolean("sharing", false)));
+        systemApps(c, d, a);
+        attempt("enable", () -> d.setProfileEnabled(a));
+    }
+
+    /** What a phone has when it comes out of its box. Android leaves most of it out of a new profile. */
+    private static void systemApps(Context c, DevicePolicyManager d, ComponentName a) {
+        for (String p : new String[]{"com.android.vending", "com.google.android.gms", "com.google.android.gsf",
+                "com.android.providers.downloads.ui", "com.huawei.appmarket", "com.sec.android.app.samsungapps"}) {
+            try {
+                d.enableSystemApp(a, p);
+            } catch (RuntimeException e) {
+                continue;                                              // not on this device
+            }
+        }
+        for (Intent i : new Intent[]{
+                new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE),
+                new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),
+                new Intent(MediaStore.ACTION_IMAGE_CAPTURE),
+                Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY),
+                Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CONTACTS),
+        }) {
+            attempt("system app", () -> d.enableSystemApp(a, i.getSelector() == null ? i : i.getSelector().setAction(Intent.ACTION_MAIN)));
+        }
+    }
+
+    /** Copying, pasting and sharing between the two phones. Off unless the user turns it on. */
+    static boolean sharing(Context c) {
+        return prefs(c).getBoolean("sharing", false);
+    }
+
+    static void setSharing(Context c, boolean on) {
+        DevicePolicyManager d = policy(c);
+        for (String r : new String[]{UserManager.DISALLOW_CROSS_PROFILE_COPY_PASTE, UserManager.DISALLOW_SHARE_INTO_MANAGED_PROFILE}) {
+            if (on) d.clearUserRestriction(admin(c), r);
+            else d.addUserRestriction(admin(c), r);
+        }
+        prefs(c).edit().putBoolean("sharing", on).apply();
+    }
+
+    static boolean locationOff(Context c) {
+        return c.getSystemService(UserManager.class).hasUserRestriction(UserManager.DISALLOW_SHARE_LOCATION);
+    }
+
+    static void setLocationOff(Context c, boolean off) {
+        if (off) policy(c).addUserRestriction(admin(c), UserManager.DISALLOW_SHARE_LOCATION);
+        else policy(c).clearUserRestriction(admin(c), UserManager.DISALLOW_SHARE_LOCATION);
+    }
+
+    static boolean off(Context c) {
+        return prefs(c).getBoolean("off", false);
+    }
+
+    /**
+     * Off, like a phone that has been switched off: its apps cannot run on the screen or notify, and nothing connects,
+     * until it is on again. What it holds stays as it is. Not for the main thread.
+     */
+    static void power(Context c, boolean on) throws Exception {
+        DevicePolicyManager d = policy(c);
+        Set<String> apps = new HashSet<>(prefs(c).getStringSet("asleep", Set.of()));
+        if (!on) {
+            for (LauncherActivityInfo i : c.getSystemService(LauncherApps.class).getActivityList(null, Process.myUserHandle())) {
+                apps.add(i.getApplicationInfo().packageName);
+            }
+            apps.remove(c.getPackageName());
+        }
+        prefs(c).edit().putBoolean("off", !on).putStringSet("asleep", on ? Set.of() : apps).commit();
+        d.setPackagesSuspended(admin(c), apps.toArray(new String[0]), !on);
+        Address.enforce(c);
+        Tunnel.start(c);
+    }
+
+    /** Deletes the new phone with everything in it. The main phone is not touched. */
+    static void delete(Context c) {
+        policy(c).wipeData(0);
+    }
+
+    // ---------------------------------------------------------------- for the one who asks why it does not work
+
+    static String details(Context c) {
+        List<String> profiles = new ArrayList<>();
+        for (UserHandle u : c.getSystemService(UserManager.class).getUserProfiles()) profiles.add(String.valueOf(u.hashCode()));
+        PackageManager pm = c.getPackageManager();
+        return "هاتف جديد " + BuildConfig.VERSION_NAME + "\n"
+                + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (" + Build.VERSION.SDK_INT + ")\n"
+                + "owner " + owner(c) + ", inside " + inside(c) + ", off " + off(c) + ", profiles " + profiles + "\n"
+                + "managed_users " + pm.hasSystemFeature(PackageManager.FEATURE_MANAGED_USERS)
+                + ", device_admin " + pm.hasSystemFeature(PackageManager.FEATURE_DEVICE_ADMIN)
+                + ", can create " + canCreate(c) + "\n"
+                + "address " + Address.source(c) + ", " + Tunnel.describe() + "\n"
+                + App.notes(c);
+    }
+}

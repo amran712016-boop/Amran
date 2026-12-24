@@ -1,0 +1,78 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'app.hatif.jadid'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'app.hatif.jadid'
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+
+    signingConfigs {
+        release {
+            def keystore = System.getenv('NEW_PHONE_KEYSTORE')
+            if (keystore) {
+                storeFile file(keystore)
+                storePassword System.getenv('NEW_PHONE_KEYSTORE_PASSWORD')
+                keyAlias 'new-phone'
+                keyPassword System.getenv('NEW_PHONE_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (System.getenv('NEW_PHONE_KEYSTORE')) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packaging {
+        jniLibs {
+            // Compressed in the APK: a third of the download.
+            useLegacyPackaging true
+        }
+    }
+
+    lint {
+        abortOnError true
+        warningsAsErrors false
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
+
+// The network core (../core, in Go). The phones people use are ARM; x86_64 is only for the emulator:
+//   gradle :app:assembleDebug -Pabis=x86_64
+def abis = (project.findProperty('abis') ?: 'arm64-v8a,armeabi-v7a').toString().split(',')
+def core = tasks.register('core', Exec) {
+    def out = layout.buildDirectory.dir("core/${abis.join('+')}")
+    inputs.files(fileTree('../core') { include '*.go', 'go.mod', 'go.sum', 'build.sh' })
+    inputs.property('abis', abis.join(','))
+    outputs.dir(out)
+    environment 'ANDROID_HOME', android.sdkDirectory.absolutePath
+    commandLine(['../core/build.sh', out.get().asFile.absolutePath] + abis.toList())
+}
+android.sourceSets.main.jniLibs.srcDir(files(layout.buildDirectory.dir("core/${abis.join('+')}")) { builtBy core })
+tasks.named('preBuild') { dependsOn core }

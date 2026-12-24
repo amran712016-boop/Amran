@@ -1,0 +1,112 @@
+package app.hatif.jadid;
+
+import android.content.Intent;
+import android.content.pm.LauncherActivityInfo;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.UserManager;
+import android.view.View;
+import java.util.Locale;
+
+/** In the main phone, while there is no new phone: creates it, or says why this device will not. */
+public final class SetupActivity extends Screen {
+    private static final int CREATE = 1;
+    private boolean creating;
+    private int waited;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        setContentView(R.layout.setup);
+        creating = b != null && b.getBoolean("creating");
+        findViewById(R.id.wallpaper).setBackground(new Wallpaper(0));
+        findViewById(R.id.picture).setBackground(new PhonePicture());
+        tap(R.id.create, this::create);
+        tap(R.id.details, this::copyDetails);
+        if (!Phone.canCreate(this)) refused();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle b) {
+        super.onSaveInstanceState(b);
+        b.putBoolean("creating", creating);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!creating) enter();                                  // (created meanwhile, or by an earlier attempt)
+    }
+
+    private void create() {
+        try {
+            creating = true;
+            startActivityForResult(Phone.create(this), CREATE);
+        } catch (RuntimeException e) {                           // no such screen on this device, or not for us
+            App.note("create", e);
+            creating = false;
+            refused();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        if (request != CREATE) return;
+        if (result == RESULT_OK) {
+            waited = 0;
+            waitForIt();
+            return;
+        }
+        creating = false;
+        if (enter()) return;
+        if (!Phone.canCreate(this)) refused();
+        else {
+            text(R.id.note, getString(R.string.setup_stopped));
+            text(R.id.create, getString(R.string.setup_again));
+            show(R.id.details, true);
+        }
+    }
+
+    /** Android says "created" a little before the new phone can be opened. */
+    private void waitForIt() {
+        if (isDestroyed()) return;
+        text(R.id.text, getString(R.string.setup_wait));
+        show(R.id.note, false);
+        show(R.id.create, false);
+        if (enter()) return;
+        if (++waited < 60) App.ui.postDelayed(this::waitForIt, 500);
+        else {
+            creating = false;
+            recreate();
+        }
+    }
+
+    private boolean enter() {
+        LauncherActivityInfo door = Phone.door(this);
+        if (door == null) return false;
+        try {
+            Phone.open(this, door);
+        } catch (RuntimeException e) {
+            App.note("open the new phone", e);
+            return false;
+        }
+        finish();
+        return true;
+    }
+
+    private void refused() {
+        int why = !getPackageManager().hasSystemFeature(PackageManager.FEATURE_MANAGED_USERS) ? R.string.refused_never
+                : getSystemService(UserManager.class).getUserProfiles().size() > 1 ? R.string.refused_other : R.string.refused_unknown;
+        String maker = Build.MANUFACTURER.toLowerCase(Locale.ROOT);
+        int instead = maker.contains("samsung") ? R.string.refused_samsung
+                : maker.contains("xiaomi") ? R.string.refused_xiaomi
+                : Build.VERSION.SDK_INT >= 35 ? R.string.refused_private : 0;
+        text(R.id.title, getString(R.string.refused_title));
+        text(R.id.text, getString(why));
+        findViewById(R.id.note).setVisibility(instead == 0 ? View.GONE : View.VISIBLE);
+        if (instead != 0) text(R.id.note, getString(instead));
+        text(R.id.create, getString(R.string.setup_again));
+        show(R.id.details, true);
+    }
+}

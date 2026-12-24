@@ -1,0 +1,33 @@
+// An ordinary app, as far as Android is concerned: what it can and cannot do inside the new phone is what WhatsApp
+// or a browser can and cannot do there. Used by ../trial.py, never shipped.
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'app.hatif.probe'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'app.hatif.probe'
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName '1'
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        checkReleaseBuilds false
+    }
+}

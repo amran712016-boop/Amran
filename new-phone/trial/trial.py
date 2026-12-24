@@ -1,0 +1,555 @@
+#!/usr/bin/env python3
+"""Tries the app out on a running device or emulator, by tapping, the way its user does.
+
+What the app promises is not read from its own screens: an ordinary app, Probe, is put into the new phone and asked
+what it can reach from there, and the same is asked of it in the main phone.
+
+    trial.py --app app-debug.apk --probe probe-debug.apk --out <folder> [--server <conf>] [step ...]
+"""
+import argparse, json, os, re, subprocess, sys, time, traceback
+import xml.etree.ElementTree as ET
+
+US, PROBE = "app.hatif.jadid", "app.hatif.probe"
+a = argparse.ArgumentParser()
+a.add_argument("--app", required=True)
+a.add_argument("--probe", required=True)
+a.add_argument("--out", required=True)
+a.add_argument("--server", help="a WireGuard file; its server must answer http://<its address>:8080 with the caller's address")
+a.add_argument("--server-off", default="", help="command that silences the server")
+a.add_argument("--server-on", default="", help="command that brings it back")
+a.add_argument("steps", nargs="*")
+args = a.parse_args()
+os.makedirs(args.out, exist_ok=True)
+results, started = [], time.time()
+
+
+# ---------------------------------------------------------------- the device
+
+def adb(*c, timeout=60, check=False):
+    try:
+        r = subprocess.run(["adb", *c], capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if check:
+            raise
+        return ""
+    if check and r.returncode:
+        raise RuntimeError(f"adb {' '.join(c)}: {(r.stdout + r.stderr).decode(errors='replace')[-400:]}")
+    return r.stdout.decode(errors="replace")
+
+
+def sh(command, timeout=60):
+    return adb("shell", command, timeout=timeout).replace("\r", "").strip()
+
+
+def say(*s):
+    print(f"[{time.time() - started:6.1f}]", *s, flush=True)
+
+
+def check(name, ok, detail=""):
+    results.append((name, bool(ok), str(detail)))
+    say("PASS" if ok else "FAIL", name, "|", str(detail)[:600])
+    if not ok:
+        shot("FAIL-" + re.sub(r"\W+", "-", name)[:50])
+    return ok
+
+
+def shot(name):
+    n = f"{len(os.listdir(args.out)):02d}-{name}.png"
+    with open(os.path.join(args.out, n), "wb") as f:
+        try:
+            f.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=40).stdout)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+class Node(dict):
+    @property
+    def xy(self):
+        x = list(map(int, re.findall(r"-?\d+", self["bounds"])))
+        return (x[0] + x[2]) // 2, (x[1] + x[3]) // 2
+
+    @property
+    def name(self):
+        return self["resource-id"].split("/")[-1]
+
+
+def ui():
+    for _ in range(4):
+        x = adb("exec-out", "uiautomator dump /dev/tty", timeout=40)
+        if "<hierarchy" in x:
+            x = x[x.index("<?xml") if "<?xml" in x else x.index("<hierarchy"):x.rindex("</hierarchy>") + 12]
+            try:
+                return [Node(n.attrib) for n in ET.fromstring(x).iter("node")]
+            except ET.ParseError:
+                pass
+        time.sleep(0.7)
+    return []
+
+
+def find(what, nodes=None):
+    """By resource id, text or description. "~x" finds x inside a text."""
+    for n in ui() if nodes is None else nodes:
+        if what.startswith("~") and (what[1:] in n["text"] or what[1:] in n["content-desc"]):
+            return n
+        if what in (n.name, n["text"], n["content-desc"]):
+            return n
+    return None
+
+
+def tap(*what, timeout=25, quiet=False):
+    end = time.time() + timeout
+    while True:
+        nodes = ui()
+        for w in what:
+            n = find(w, nodes)
+            if n is not None and n["enabled"] == "true":
+                sh("input tap %d %d" % n.xy)
+                return n
+        if time.time() > end:
+            if quiet:
+                return None
+            raise RuntimeError(f"nothing to tap for {what}; on the screen: {words(nodes)}")
+        time.sleep(0.5)
+
+
+def words(nodes=None):
+    nodes = ui() if nodes is None else nodes
+    return " / ".join(n["text"] or n["content-desc"] for n in nodes if n["text"] or n["content-desc"])[:700]
+
+
+def wait(what, timeout=30, every=0.7):
+    """Until what() gives something true. What it gave last, either way."""
+    end = time.time() + timeout
+    while True:
+        r = what()
+        if r or time.time() > end:
+            return r
+        time.sleep(every)
+
+
+def top():
+    return (re.search(r"(?:topResumedActivity|mResumedActivity|ResumedActivity)[=:]\s*ActivityRecord\{\S+ (u\d+ \S+)", sh("dumpsys activity activities")) or [0, ""])[1]
+
+
+def user():
+    ids = [int(x) for x in re.findall(r"UserInfo\{(\d+):", sh("pm list users"))]
+    return max(ids) if len(ids) > 1 else None
+
+
+count = 0
+
+
+def probe(who, do, with_="", timeout=40):
+    """Has the ordinary app do something, in the main phone (who = 0) or in the new one."""
+    global count
+    count += 1
+    mark = f"n{count}x{int(time.time())}"
+    sh(f"am start --user {who} -n {PROBE}/.Probe --es id {mark} --es do {do}" + (f" --es with '{with_}'" if with_ else ""))
+
+    def answer():
+        m = re.search(rf"PROBE\s*(?:\(\s*\d+\))?:?\s*{mark} (\{{.*)", sh("logcat -d -s PROBE:I | tail -20"))
+        return m and json.loads(m[1])
+    r = wait(answer, timeout, 0.5) or {"error": "the app did not answer; on the screen: " + words()}
+    say(f"  probe in user {who}: {do} -> {json.dumps(r, ensure_ascii=False)}")
+    return r
+
+
+def can(r, *ways):
+    return all(str(r.get(w, "")).startswith("yes") or w == "names" and re.match(r"\d+\.", str(r.get(w, ""))) for w in ways)
+
+
+def cannot(r, *ways):
+    return "error" not in r and all(str(r.get(w, "")).startswith("no") for w in ways)
+
+
+def around(r):
+    return [k for k in r if k.startswith("around")]
+
+
+def home():
+    """The new phone's home screen, by its icon in the main phone."""
+    sh("input keyevent KEYCODE_HOME")
+    sh(f"am start -n {US}/.MainActivity")
+    if not wait(lambda: find("dock"), 40):
+        raise RuntimeError("the new phone did not open: " + top() + " " + words())
+
+
+def counters():
+    r = {}
+    for line in sh("cat /proc/net/dev").splitlines():
+        m = re.match(r"\s*(\S+):\s*(\d+)(?:\s+\d+){7}\s+(\d+)", line)
+        if m:
+            r[m[1]] = int(m[2])
+    return r
+
+
+def networks():
+    """Name of the interface of each connected network, by kind."""
+    r = {}
+    for m in re.finditer(r"NetworkAgentInfo\{.*?(?=NetworkAgentInfo\{|\Z)", sh("dumpsys connectivity --short") or sh("dumpsys connectivity"), re.S):
+        t, i = re.search(r"Transports: (\w+)", m[0]), re.search(r"InterfaceName: (\S+)", m[0])
+        if t and i:
+            r.setdefault(t[1], i[1])
+    return r
+
+
+# ---------------------------------------------------------------- the steps
+
+def prepare():
+    for s in ("settings put global hide_error_dialogs 1", "settings put global window_animation_scale 0",
+              "settings put global transition_animation_scale 0", "settings put global animator_duration_scale 0",
+              "settings put system screen_off_timeout 1800000", "svc power stayon true", "svc wifi enable", "svc data enable",
+              "input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard", "logcat -G 8M"):
+        sh(s)
+    adb("install", "-r", "-t", args.app, timeout=180, check=True)
+    adb("install", "-r", "-t", args.probe, timeout=180, check=True)
+    say("device", sh("getprop ro.build.version.release"), sh("getprop ro.product.model"), "| networks", networks())
+    r = probe(0, "net")
+    check("the main phone is online (before anything)", can(r, "https", "tcp"), r)
+
+
+def create():
+    sh("input keyevent KEYCODE_HOME")
+    sh(f"am start -n {US}/.MainActivity")
+    n = wait(lambda: find("create"), 40)
+    check("the first screen", n and "أنشئ" in n["text"], words())
+    shot("first-screen")
+    tap("create")
+    buttons, end, last = ("Accept & continue", "Accept and continue", "I agree", "Agree", "Agree and continue", "Continue", "Next", "Set up", "Done", "Got it", "OK"), time.time() + 240, ""
+    while time.time() < end:
+        nodes = ui()
+        if find("dock", nodes):
+            break
+        now = words(nodes)
+        if now != last and "managedprovisioning" in top():
+            say("  Android's screen:", now[:300])
+            shot("android-creates")
+        last = now
+        for b in buttons:
+            n = find(b, nodes)
+            if n is not None and n["enabled"] == "true":
+                sh("input tap %d %d" % n.xy)
+                break
+        time.sleep(1)
+    check("the new phone was created and opened", find("dock") and user(), f"user {user()}, {top()}")
+    wait(lambda: find("choose"), 10)
+    shot("new-phone")
+    p = sh("dumpsys device_policy")
+    check("Android locks its internet from the start", re.search(r"mAlwaysOnVpnPackage=app\.hatif\.jadid", p) and re.search(r"mAlwaysOnVpnLockdown=true", p),
+          re.findall(r"mAlwaysOnVpn\w+=\S+", p))
+
+
+def copy():
+    home()
+    tap("أضف تطبيقًا")
+    wait(lambda: find("copy"), 10)
+    shot("add")
+    tap("copy")
+    if not check("the list of the main phone's apps opens", wait(lambda: find("list"), 25), top() + " " + words()):
+        return
+    time.sleep(1.5)
+    shot("pick")
+    tap("search")
+    sh("input text Probe")
+    wait(lambda: len([n for n in ui() if n["text"] == "انسخ"]) == 1, 15)
+    tap("انسخ")
+    n = wait(lambda: find("افتح الإذن") or find("~Install") or find("~ثُبّت"), 40)
+    if n and n["text"] == "افتح الإذن":
+        shot("permit")
+        tap("افتح الإذن")
+        tap("~Allow from this source", "switch_widget", "~Allow app installs", timeout=25)
+        time.sleep(1)
+        shot("android-permission")
+        sh("input keyevent KEYCODE_BACK")
+    end = time.time() + 120
+    while time.time() < end:
+        nodes = ui()
+        if find("ثُبّت في هاتفك الجديد", nodes):
+            break
+        for b in ("Install", "INSTALL", "Install anyway", "Install without scanning", "Don’t send", "Don't send"):
+            n = find(b, nodes)
+            if n is not None and n["enabled"] == "true":
+                shot("android-asks")
+                sh("input tap %d %d" % n.xy)
+                break
+        else:
+            if find("More details", nodes) is not None:
+                tap("More details")
+        time.sleep(0.7)
+    shot("installed")
+    u = user()
+    check("an app was copied into the new phone", PROBE in sh(f"pm list packages --user {u}"), words())
+    tap("act")
+    check("and opens there", wait(lambda: f"u{u} {PROBE}" in top(), 20), top())
+    home()
+    check("and is on its home screen", wait(lambda: find("Probe"), 15), words())
+    shot("home-with-app")
+
+
+def locked():
+    r = probe(user(), "net")
+    check("before an address is chosen nothing in the new phone is online", cannot(r, "https", "names", "tcp", "udp", "six", *around(r)), r)
+    r = probe(0, "net")
+    check("while the main phone is", can(r, "https", "names", "tcp", "udp"), r)
+
+
+def address_screen():
+    home()
+    tap("address")
+    if not wait(lambda: find("sim_mark"), 20):
+        raise RuntimeError("the address screen did not open: " + words())
+
+
+def shown():
+    n = find("ip")
+    return n and re.fullmatch(r"[0-9a-f.:]{7,}", n["text"]) and n["text"]
+
+
+def sim():
+    address_screen()
+    shot("address")
+    tap("sim")
+    ip = wait(shown, 60)
+    check("the SIM is connected and its address is shown", ip and find("sim_mark"), words())
+    shot("sim")
+    r = probe(user(), "net")
+    check("apps in the new phone are online", can(r, "https", "names", "tcp", "udp") and "vpn" in r.get("active", ""), r)
+    check("and have no way around the SIM", around(r) and cannot(r, "six", *around(r)), {k: r[k] for k in around(r) + ["six"]})
+    check("the address on the screen is the one sites see", ip and r.get("https", "").endswith(str(ip)), f"{ip} / {r.get('https')}")
+    n, before = networks(), counters()
+    d = probe(user(), "load", "https://speed.cloudflare.com/__down?bytes=20000000", timeout=90)
+    after = counters()
+    used = {i: after.get(i, 0) - before.get(i, 0) for i in after if after.get(i, 0) - before.get(i, 0) > 200_000}
+    check("a download came through the SIM's own interface and not the Wi-Fi's", d.get("bytes") == 20_000_000 and used.get(n.get("CELLULAR"), 0) > 19e6
+          and used.get(n.get("WIFI"), 0) < 3e6, f"networks {n}, bytes by interface {used}, {d.get('bytes', 0) * 8 / 1000 / max(1, d.get('ms', 1)):.0f} Mbit/s")
+
+
+def sim_lost():
+    sh("svc data disable")
+    wait(lambda: "CELLULAR" not in networks(), 30)
+    r = probe(user(), "net")
+    check("without the SIM the new phone is offline, and does not fall back to the Wi-Fi", cannot(r, "https", "names", "tcp", "udp", "six", *around(r)), r)
+    r = probe(0, "net")
+    check("while the main phone stays online", can(r, "https", "tcp"), r)
+    address_screen()
+    check("the screen says what to do", wait(lambda: find("sim_settings"), 15), words())
+    shot("sim-off")
+    tap("sim_settings")
+    wait(lambda: "settings" in top() or "phone" in top(), 15)
+    check("the button opens the main phone's SIM settings", re.search(r"u0 com\.(android|google\.android)\.(settings|phone)", top()), top())
+    shot("android-sim-settings")
+    sh("svc data enable")
+    ok = wait(lambda: can(probe(user(), "net"), "https"), 60, 2)
+    check("and it is back by itself when the SIM is", ok)
+
+
+def crash():
+    u = user()
+    pid = re.search(rf"u{u}_\S+\s+(\d+)\s.*{US}$", sh("ps -A -o USER,PID,NAME"), re.M)
+    if not check("the tunnel's process is running", pid):
+        return
+    sh(f"run-as {US} --user {u} kill -9 {pid[1]}")
+    r = probe(u, "net")
+    say("  right after the crash:", {k: v for k, v in r.items() if k in ("active", "https", "tcp")})
+    check("right after a crash there is no way around", "error" not in r and cannot(r, "six", *around(r)) and (can(r, "https") == ("vpn" in r["active"])), r)
+    ok = wait(lambda: can(probe(u, "net"), "https"), 90, 2)
+    check("Android starts it again by itself", ok)
+
+
+def server():
+    conf = open(args.server).read()
+    who = "http://" + re.search(r"# who (\S+)", conf)[1]
+    adb("push", args.server, "/sdcard/Download/Trial Paris.conf", check=True)
+    address_screen()
+    tap("server_add")
+    check("the main phone asks for the server's file", wait(lambda: find("paste"), 20), top() + " " + words())
+    shot("server-add")
+    tap("file")
+    n = wait(lambda: find("~Trial Paris"), 15)
+    if n is None:                                             # not among the recent ones: in Downloads then
+        tap("Show roots", timeout=10, quiet=True)
+        tap("Downloads", timeout=10, quiet=True)
+        n = wait(lambda: find("~Trial Paris"), 15)
+    shot("android-files")
+    if not check("the file can be found", n, words()):
+        return
+    sh("input tap %d %d" % n.xy)
+    ok = wait(lambda: find("Trial Paris") and shown(), 60)
+    check("the server was added, chosen and connected", ok, words())
+    shot("server")
+    r = probe(user(), "net", who)
+    check("apps in the new phone are online through it", can(r, "https", "names", "tcp", "udp") and "vpn" in r.get("active", ""), r)
+    check("a site sees the address the server gave", r.get("who") == re.search(r"Address\s*=\s*([\d.]+)", conf)[1], r.get("who"))
+    check("and there is no way around it", around(r) and cannot(r, *around(r)), {k: r[k] for k in around(r)})
+    d = probe(user(), "load", "https://speed.cloudflare.com/__down?bytes=20000000", timeout=90)
+    check("a large download arrives whole", d.get("bytes") == 20_000_000, f"{d.get('bytes', 0) * 8 / 1000 / max(1, d.get('ms', 1)):.0f} Mbit/s")
+
+
+def server_lost():
+    subprocess.run(args.server_off, shell=True, check=True)
+    r = probe(user(), "net")
+    check("without the server the new phone is offline, and does not fall back", cannot(r, "https", "names", "tcp", "udp", *around(r)), r)
+    r = probe(0, "net")
+    check("while the main phone stays online (server)", can(r, "https", "tcp"), r)
+    address_screen()
+    end = time.time() + 60
+    while time.time() < end and not find("~لا يجيب"):
+        sh(f"am start --user {user()} -n {PROBE}/.Probe --es id quiet --es do net")   # (an app that keeps trying)
+        time.sleep(5)
+        address_screen()
+    check("the screen says that the server is silent", find("~لا يجيب"), words())
+    shot("server-silent")
+    subprocess.run(args.server_on, shell=True, check=True)
+    ok = wait(lambda: can(probe(user(), "net"), "https"), 90, 2)
+    check("and it is back by itself when the server is", ok)
+
+
+def carrier():
+    address_screen()
+    n = None
+    for _ in range(4):
+        nodes = ui()
+        n = next((x for x in nodes if x.name == "name" and "Probe" in x["text"]), None)
+        if n:
+            break
+        sh("input swipe 300 1100 300 500 300")
+        time.sleep(0.7)
+    if not check("a VPN app in the new phone is offered as a source", n, words()):
+        return
+    shot("sources")
+    sh("input tap %d %d" % n.xy)
+    u = user()
+    check("choosing it opens it", wait(lambda: f"u{u} {PROBE}" in top(), 20), top())
+    p = sh("dumpsys device_policy")
+    check("Android now locks the internet to that app", "mAlwaysOnVpnPackage=" + PROBE in p and "mAlwaysOnVpnLockdown=true" in p, re.findall(r"mAlwaysOnVpn\w+=\S+", p))
+    r = probe(u, "net")
+    check("which leads nowhere here, so nothing is online", cannot(r, "https", "tcp", "udp", *around(r)), r)
+    adb("shell", f"pm uninstall --user {u} {PROBE}")
+    check("it cannot be removed while the address depends on it", PROBE in sh(f"pm list packages --user {u}"))
+    address_screen()
+    shot("app-source")
+    tap("sim")
+    ok = wait(lambda: can(probe(u, "net"), "https"), 60, 2)
+    check("back on the SIM everything is online again", ok)
+    address_screen()
+    ip = wait(shown, 40)
+    check("and the screen shows its address", ip, words())
+
+
+def isolation():
+    u = user()
+    probe(0, "write", "MAIN-FILE")
+    probe(u, "write", "NEW-FILE")
+    probe(0, "copy", "MAIN-CLIP")
+    new = probe(u, "self")
+    check("the new phone cannot paste what the main phone copied", new.get("clipboard") == "", new.get("clipboard"))
+    probe(u, "copy", "NEW-CLIP")
+    main = probe(0, "self")
+    check("nor the main phone what the new one copied", main.get("clipboard") != "NEW-CLIP", main.get("clipboard"))
+    check("neither can open the other's files", str(new.get("file of 0")).startswith("no") and str(main.get(f"file of {u}")).startswith("no"),
+          [new.get("file of 0"), main.get(f"file of {u}")])
+    check("their identifiers differ", new.get("android_id") and new["android_id"] != main.get("android_id"), [new.get("android_id"), main.get("android_id")])
+
+
+def settings():
+    home()
+    tap("الإعدادات")
+    wait(lambda: find("share"), 15)
+    shot("settings")
+
+
+def sharing():
+    settings()
+    tap("share")
+    probe(0, "copy", "SHARED-CLIP")
+    r = probe(user(), "self")
+    check("with sharing on, text can be pasted across", r.get("clipboard") == "SHARED-CLIP", r.get("clipboard"))
+    settings()
+    tap("share")
+    probe(0, "copy", "AGAIN-APART")
+    r = probe(user(), "self")
+    check("and with it off again, no longer", r.get("clipboard") != "AGAIN-APART", r.get("clipboard"))
+    settings()
+    tap("place")
+    check("the location switch works", wait(lambda: "no_share_location" in sh("dumpsys device_policy"), 10))
+    tap("lock")
+    time.sleep(3)
+    check("the lock opens Android's own screen", "settings" in top(), top())
+    shot("android-lock")
+
+
+def power():
+    settings()
+    tap("power")
+    check("the new phone switches off", wait(lambda: find("on"), 30), words())
+    shot("off")
+    u = user()
+    sh(f"am start --user {u} -n {PROBE}/.Probe --es id asleep --es do net")
+    time.sleep(3)
+    check("its apps do not open", f"u{u} {PROBE}" not in top(), top())
+    shot("off-app")
+    home()
+    tap("on")
+    check("and it switches on again", wait(lambda: not find("on"), 30), words())
+    ok = wait(lambda: can(probe(u, "net"), "https"), 60, 2)
+    check("online as before", ok)
+
+
+def reboot():
+    u = user()
+    adb("reboot")
+    time.sleep(8)
+    adb("wait-for-device", timeout=240)
+    wait(lambda: sh("getprop sys.boot_completed") == "1", 240, 2)
+    sh("input keyevent KEYCODE_WAKEUP")
+    sh("wm dismiss-keyguard")
+    wait(lambda: "RUNNING_UNLOCKED" in sh(f"am get-started-user-state {u}"), 90, 1)
+    r = {}
+
+    def ready():
+        nonlocal r
+        r = probe(u, "net")
+        if "error" not in r and "vpn" not in r["active"] and (can(r, "https") or any(str(r[k]).startswith("yes") for k in around(r))):
+            check("nothing leaks while the device starts", False, r)
+        return can(r, "https")
+    ok = wait(ready, 120, 1)
+    check("after a restart it is online by itself, on its own address", ok and "vpn" in r["active"] and cannot(r, "six", *around(r)), r)
+
+
+def update():
+    adb("install", "-r", "-t", args.app, timeout=180, check=True)
+    ok = wait(lambda: can(probe(user(), "net"), "https"), 90, 2)
+    check("after an update of the app it is online by itself", ok)
+
+
+def delete():
+    settings()
+    sh("input swipe 300 1300 300 300 200")
+    tap("delete")
+    wait(lambda: find("احذف نهائيًا"), 10)
+    shot("delete")
+    tap("احذف نهائيًا")
+    check("the new phone was deleted", wait(lambda: user() is None, 60, 1), sh("pm list users"))
+    sh(f"am start -n {US}/.MainActivity")
+    check("and the app offers to create one again", wait(lambda: find("create"), 30), words())
+    check("the main phone's apps are still there", PROBE in sh("pm list packages --user 0"))
+
+
+everything = [prepare, create, copy, locked, sim, sim_lost, crash, server, server_lost, carrier, isolation, sharing, power, reboot, update, delete]
+for step in everything:
+    if args.steps and step.__name__ not in args.steps or not args.server and step in (server, server_lost):
+        continue
+    say("==", step.__name__)
+    try:
+        step()
+    except Exception as e:
+        check(f"{step.__name__} ran to its end", False, f"{type(e).__name__}: {e}")
+        traceback.print_exc()
+bad = [r for r in results if not r[1]]
+say(f"{len(results) - len(bad)} of {len(results)} checks passed")
+for n, _, d in bad:
+    say("FAIL", n, "|", d[:300])
+if "FATAL EXCEPTION" in (log := sh("logcat -d -b crash")) and US in log:
+    say("CRASHES:\n" + "\n".join(l for l in log.splitlines() if "AndroidRuntime" in l)[-6000:])
+    bad.append(1)
+sys.exit(1 if bad else 0)

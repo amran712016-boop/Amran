@@ -1,0 +1,285 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@color/page"
+    android:tag="insets">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="60dp"
+        android:gravity="center_vertical"
+        android:paddingEnd="20dp"
+        android:paddingStart="8dp">
+
+        <ImageButton
+            android:id="@+id/back"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/cancel"
+            android:src="@drawable/ic_back"
+            android:tint="@color/ink" />
+
+        <TextView
+            android:id="@+id/title"
+            style="@style/Title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:textSize="20sp"
+            android:text="@string/address_title" />
+    </LinearLayout>
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:paddingBottom="24dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingEnd="18dp"
+            android:paddingStart="18dp">
+
+            <FrameLayout
+                android:id="@+id/panel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <include layout="@layout/address_widget" />
+            </FrameLayout>
+
+            <TextView
+                style="@style/Head"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:text="@string/source_title" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/card"
+                android:orientation="vertical">
+                <LinearLayout
+                    android:id="@+id/sim"
+                    style="@style/Row">
+
+                    <ImageView
+                        style="@style/RowIcon"
+                        android:src="@drawable/ic_sim"
+                        android:tint="@color/brand" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            style="@style/Head"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/source_sim"
+                            android:textColor="@color/ink" />
+
+                        <TextView
+                            android:id="@+id/sim_text"
+                            style="@style/Body"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:textSize="13sp"
+                            android:text="@string/source_sim_text" />
+                    </LinearLayout>
+
+                    <ImageView
+                        android:id="@+id/sim_mark"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:layout_marginStart="14dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/radio" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/sim_settings"
+                    style="@style/Button.Soft"
+                    android:layout_width="match_parent"
+                    android:layout_marginBottom="16dp"
+                    android:layout_marginEnd="18dp"
+                    android:layout_marginStart="18dp"
+                    android:layout_marginTop="4dp"
+                    android:minHeight="48dp"
+                    android:text="@string/source_sim_settings"
+                    android:textSize="15sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/card"
+                android:orientation="vertical">
+                <LinearLayout
+                    android:id="@+id/server"
+                    style="@style/Row">
+
+                    <ImageView
+                        style="@style/RowIcon"
+                        android:src="@drawable/ic_server"
+                        android:tint="@color/brand" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            style="@style/Head"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/source_server"
+                            android:textColor="@color/ink" />
+
+                        <TextView
+                            android:id="@+id/server_text"
+                            style="@style/Body"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:textSize="13sp"
+                            android:text="@string/source_server_text" />
+                    </LinearLayout>
+
+                    <ImageView
+                        android:id="@+id/server_mark"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:layout_marginStart="14dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/radio" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/server_list"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
+                <TextView
+                    android:id="@+id/server_add"
+                    style="@style/Button.Soft"
+                    android:layout_marginBottom="16dp"
+                    android:layout_marginEnd="18dp"
+                    android:layout_marginStart="18dp"
+                    android:layout_marginTop="4dp"
+                    android:layout_width="match_parent"
+                    android:minHeight="48dp"
+                    android:text="@string/server_add"
+                    android:textSize="15sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/card"
+                android:orientation="vertical">
+                <LinearLayout
+                    android:id="@+id/vpn"
+                    style="@style/Row">
+
+                    <ImageView
+                        style="@style/RowIcon"
+                        android:src="@drawable/ic_key"
+                        android:tint="@color/brand" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            style="@style/Head"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/source_app"
+                            android:textColor="@color/ink" />
+
+                        <TextView
+                            android:id="@+id/vpn_text"
+                            style="@style/Body"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:textSize="13sp"
+                            android:text="@string/source_app_text" />
+                    </LinearLayout>
+
+                    <ImageView
+                        android:id="@+id/vpn_mark"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:layout_marginStart="14dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/radio" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/vpn_list"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
+                <TextView
+                    android:id="@+id/vpn_add"
+                    style="@style/Button.Soft"
+                    android:layout_marginBottom="16dp"
+                    android:layout_marginEnd="18dp"
+                    android:layout_marginStart="18dp"
+                    android:layout_marginTop="4dp"
+                    android:layout_width="match_parent"
+                    android:minHeight="48dp"
+                    android:text="@string/vpn_copy"
+                    android:textSize="15sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:paddingEnd="4dp"
+                android:paddingStart="4dp">
+
+                <ImageView
+                    style="@style/RowIcon"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:layout_marginEnd="10dp"
+                    android:src="@drawable/ic_lock"
+                    android:tint="@color/good" />
+
+                <TextView
+                    android:id="@+id/promise"
+                    style="@style/Body"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/promise" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/vpn_settings"
+                style="@style/Button.Soft"
+                android:layout_marginTop="14dp"
+                android:text="@string/vpn_settings" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

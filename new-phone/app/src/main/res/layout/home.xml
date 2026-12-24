@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/wallpaper"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:tag="insets">
+
+    <TextClock
+        android:id="@+id/clock"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:format12Hour="h:mm"
+        android:format24Hour="H:mm"
+        android:includeFontPadding="false"
+        android:paddingEnd="26dp"
+        android:paddingStart="26dp"
+        android:textAlignment="viewStart"
+        android:textColor="#FFFFFF"
+        android:textFontWeight="300"
+        android:textSize="68sp" />
+
+    <TextClock
+        android:id="@+id/date"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:format12Hour="EEEE d MMMM"
+        android:format24Hour="EEEE d MMMM"
+        android:paddingEnd="28dp"
+        android:paddingStart="28dp"
+        android:textAlignment="viewStart"
+        android:textColor="#E6FFFFFF"
+        android:textSize="17sp" />
+
+    <include
+        layout="@layout/address_widget"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="18dp"
+        android:layout_marginStart="18dp"
+        android:layout_marginTop="18dp" />
+
+    <GridView
+        android:id="@+id/apps"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="14dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:gravity="center"
+        android:listSelector="@android:color/transparent"
+        android:numColumns="4"
+        android:paddingBottom="8dp"
+        android:paddingEnd="12dp"
+        android:paddingStart="12dp"
+        android:scrollbars="none"
+        android:stretchMode="columnWidth"
+        android:verticalSpacing="6dp" />
+
+    <TextView
+        android:id="@+id/hint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:padding="10dp"
+        android:shadowColor="#80000000"
+        android:shadowRadius="6"
+        android:text="@string/first_app"
+        android:textColor="#FFFFFF"
+        android:textSize="15sp" />
+
+    <LinearLayout
+        android:id="@+id/dock"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:layout_marginEnd="18dp"
+        android:layout_marginStart="18dp"
+        android:background="@drawable/dock"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingBottom="12dp"
+        android:paddingTop="12dp" />
+</LinearLayout>
+
+<!-- Switched off: nothing else of it shows. -->
+<LinearLayout
+    android:id="@+id/off"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#F50A141D"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="32dp"
+    android:visibility="gone">
+
+    <TextView
+        android:id="@+id/off_text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="24dp"
+        android:text="@string/power_is_off"
+        android:textColor="#CCFFFFFF"
+        android:textSize="20sp" />
+
+    <TextView
+        android:id="@+id/on"
+        style="@style/Button"
+        android:layout_width="wrap_content"
+        android:background="@drawable/button_light"
+        android:minWidth="180dp"
+        android:text="@string/power_on"
+        android:textColor="#1F4E6B" />
+</LinearLayout>
+</FrameLayout>

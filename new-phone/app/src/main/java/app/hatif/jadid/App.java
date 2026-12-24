@@ -1,7 +1,9 @@
 package app.hatif.jadid;
 
+import android.Manifest;
 import android.app.Application;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.UserManager;
@@ -16,16 +18,23 @@ public final class App extends Application {
     static final ExecutorService io = Executors.newCachedThreadPool();
     private static final ArrayDeque<String> notes = new ArrayDeque<>();
     private static UserManager phone;
+    private static boolean broken;
 
     /** Whether this phone's storage is open. In a new phone with a PIN of its own it is not, until that has been entered. */
     static boolean readable() {
         return phone.isUserUnlocked();
     }
 
+    /** Whether Android has forgotten to give this app what it gives every app. */
+    static boolean broken() {
+        return broken;
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
         phone = getSystemService(UserManager.class);
+        broken = checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) != PackageManager.PERMISSION_GRANTED;
         Thread.UncaughtExceptionHandler android = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
             try {
@@ -45,7 +54,7 @@ public final class App extends Application {
             Phone.prepareOnce(this);
             Phone.settle(this);
             Phone.attempt("lock the internet", () -> Address.enforce(this));
-            Keeper.hire(this);
+            Phone.attempt("keep it connected", () -> Keeper.hire(this));
         });
     }
 

@@ -182,9 +182,12 @@ public final class SetupActivity extends Screen {
         return true;
     }
 
-    /** From there it is one step to Android's own switch for the new phone, and to its removal. No app may lead any nearer. */
+    /**
+     * To Android's own switch for the new phone, and to its removal. No app may lead any nearer than its page of accounts, and
+     * the one that Android 17 opens here leaves out those of a second phone: there the way begins at the first page.
+     */
     private void showAccounts() {
-        for (String page : new String[]{Settings.ACTION_SYNC_SETTINGS, Settings.ACTION_SETTINGS}) {
+        for (String page : new String[]{Build.VERSION.SDK_INT < 37 ? Settings.ACTION_SYNC_SETTINGS : Settings.ACTION_SETTINGS, Settings.ACTION_SETTINGS}) {
             try {
                 startActivity(new Intent(page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));     // (or the icon would lead back to it)
                 return;

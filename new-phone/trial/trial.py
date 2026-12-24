@@ -653,21 +653,28 @@ def cut_short():
         delete()
 
 
-def to_the_switch():
-    """The user's way from Android's page of accounts to its switch for the new phone."""
-    for k in range(6):
+def by_accounts(goal):
+    """The user's way from where the app's button leads to `goal`, as the app says: the accounts, and there the part for work."""
+    been, high = set(), int(re.findall(r"\d+x(\d+)", sh("wm size"))[-1])
+    for _ in range(16):
         nodes = ui()
-        n = find("~ork profile settings", nodes)
-        if n is not None:
-            sh("input tap %d %d" % n.xy)
-            return wait(lambda: the_switch() and not find("~emove work profile"), 10)
-        n = find("Work", nodes)                               # (a page of its own, since Android 11)
-        if n is not None and k < 2:
-            sh("input tap %d %d" % n.xy)
+        for step in [goal] + [s for s in ("~ccounts and backup", "Work", "Manage accounts") if s not in been]:
+            n = find(step, nodes)
+            if n is not None and n.xy[1] < high * .9:         # (not under the buttons of the device)
+                sh("input tap %d %d" % n.xy)
+                time.sleep(2)
+                if step == goal:
+                    return True
+                been.add(step)
+                break
         else:
-            sh("input swipe 300 1300 300 500 300")
-        time.sleep(1.5)
+            sh("input swipe 300 1300 300 700 300")
+            time.sleep(1.5)
     return False
+
+
+def to_the_switch():
+    return by_accounts("~ork profile settings") and wait(lambda: the_switch() and not find("~emove work profile"), 10)
 
 
 def the_switch(nodes=None):
@@ -690,14 +697,14 @@ def switch(what):
 def accounts():
     """The app's button leads to Android's page of accounts. Whether the words there are the ones that this app uses, can be read below."""
     tap("create")
-    check("the button leads to Android's page of accounts", wait(lambda: "settings" in top().lower() and find("~ork"), 15), top() + " " + words())
+    check("the button leads into Android's settings", wait(lambda: "settings" in top().lower(), 15), top() + " " + words())
     if int(sh("getprop ro.build.version.sdk")) < 33:
         return
     for language in "ar-EG", "en-US":
         sh(f"cmd locale set-app-locales com.android.settings --user 0 --locales {language}")
         time.sleep(4)
         if language == "ar-EG":
-            tap("العمل", timeout=5, quiet=True)
+            tap("تطبيقات العمل", "ملف العمل", timeout=5, quiet=True)
             time.sleep(2)
         say(f"  Android's settings, {language}:", words())
         shot("accounts")
@@ -719,21 +726,19 @@ def by_switch(why):
     shot("not-started-switch")
     check("it can be switched off and on there", off and on, f"{off} {on} {flags():x} {words()}")
     icon()
-    check("and then the icon leads into it", wait(lambda: find("dock"), 60), top() + " " + words())
+    if not check("and then the icon leads into it", wait(lambda: find("dock") or find("هاتفك الجديد ناقص"), 60), top() + " " + words()):
+        for line in sh("logcat -d -v time | grep -E 'UserController|UserManager|ActivityManager.*[Uu]ser|QuietMode|User 1[0-9]' | grep -v 'Start proc' | tail -40 | cut -c1-260").splitlines():
+            say("  user:", line)
     check("its internet is locked", wait(lambda: carried_by() == (US, "1"), 15), carried_by())
 
 
 def by_removal():
     """What Android has left behind will never start, and no app can see or remove it. The user does what this app says."""
-    if not check("the user is told what was left, and where to remove it", find("~«ملف عمل» ناقص"), words()):
+    if not check("the user is told what was left, and where to remove it", find("~وبقي منه ملف ناقص"), words()):
         return
     shot("left-behind")
     accounts()
-    for k in range(5):
-        if tap("~emove work profile", timeout=2, quiet=True):
-            break
-        k < 2 and tap("Work", timeout=1, quiet=True) or sh("input swipe 300 1300 300 500 300")
-        time.sleep(1.5)
+    check("and from there it is not far to its removal", by_accounts("~emove work profile"), top() + " " + words())
     shot("left-behind")
     tap("Delete", "Remove", timeout=10, quiet=True)
     check("what was left can be removed there", wait(lambda: user() is None, 60, 1), top() + " " + words())
@@ -808,14 +813,25 @@ def cut_at_once():
     start_again()
     say(f"  user {user()} {state(user())}, noted {flags():x}")
     icon()
-    wait(lambda: find("dock") or find("~لم يبدأ أندرويد الهاتف الجديد") or find("~«ملف عمل» ناقص"), 100)
-    if find("~«ملف عمل» ناقص"):
+    wait(lambda: find("dock") or find("~لم يبدأ أندرويد الهاتف الجديد") or find("~وبقي منه ملف ناقص"), 100)
+    if find("~وبقي منه ملف ناقص"):
         return by_removal()
     if find("dock"):
         say("  it has started all the same")
     else:
         by_switch("restarted at once")
-    delete()
+    if find("هاتفك الجديد ناقص"):                              # (Android has not given the apps in it their rights)
+        shot("broken")
+        tap("create")
+        time.sleep(1)
+        shot("broken")
+        tap("yes")
+        check("it can be deleted there", wait(lambda: user() is None, 60, 1), top() + " " + words())
+        icon()
+        check("and the app offers to create one again", wait(lambda: find("أنشئ الهاتف الجديد"), 20), words())
+        check("nothing of it has crashed", not crashes(), "")
+    else:
+        delete()
 
 
 def cut_off():
@@ -845,7 +861,10 @@ def cut_off():
     time.sleep(6)
     shot("cut-off")
     say("  what the user sees:", words())
-    if wait(lambda: find("dock") or find("~«ملف عمل» ناقص") or find("أنشئ الهاتف الجديد"), 100) and find("dock"):
+    def settled():
+        nodes = ui()                                          # (one of Android's own screens may still be over it)
+        return any(find(x, nodes) for x in ("dock", "~وبقي منه ملف ناقص", "أنشئ الهاتف الجديد")) or onward(nodes) and False
+    if wait(settled, 100) and find("dock"):
         say("  it has got ready by itself")
         check("its internet is locked", carried_by() == (US, "1"), carried_by())
         return

@@ -44,18 +44,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: restarted at once 1, android: '33', build: debug, steps: prepare cut_at_once}
-          - {what: restarted at once 2, android: '33', build: debug, steps: prepare cut_at_once}
-          - {what: restarted at once 3, android: '33', build: debug, steps: prepare cut_at_once}
-          - {what: restarted at once 4, android: '33', build: debug, steps: prepare cut_at_once}
-          - {what: restarted at once 5, android: '33', build: debug, steps: prepare cut_at_once}
+          - {what: steady connections, android: '30', build: debug, steps: prepare create copy server steady}
+          - {what: steady connections 2, android: '30', build: debug, steps: prepare create copy server steady}
+          - {what: steady connections, android: '28', build: debug, steps: prepare create copy server steady}
+          - {what: steady connections, android: '34', build: debug, steps: prepare create copy server steady}
+          - {what: steady connections, android: '36', build: debug, steps: prepare create copy server steady}
           - {what: restarted at once 1, android: '34', build: debug, steps: prepare cut_at_once}
           - {what: restarted at once 2, android: '34', build: debug, steps: prepare cut_at_once}
           - {what: restarted at once 3, android: '34', build: debug, steps: prepare cut_at_once}
-          - {what: restarted at once 4, android: '34', build: debug, steps: prepare cut_at_once}
-          - {what: restarted at once, android: '35', build: debug, steps: prepare cut_at_once cut_off}
-          - {what: the switch of Android, android: '35', build: debug, steps: prepare create copy sim by_android}
-          - {what: the switch of Android, android: '34', build: debug, steps: prepare create copy sim by_android}
+          - {what: restarted at once, android: '37.2', build: debug, steps: prepare cut_at_once cut_off}
+          - {what: memory as in a phone, android: '28', build: debug, steps: prepare cut_short create copy sim elsewhere}
+          - {what: memory as in a phone, android: '29', build: debug, steps: prepare cut_short create copy sim elsewhere}
+          - {what: memory as in a phone, android: '30', build: debug, steps: prepare cut_short create copy sim elsewhere}
+          - {what: memory as in a phone, android: '31', build: debug, steps: prepare cut_short create copy sim elsewhere}
+          - {what: memory as in a phone 2, android: '29', build: debug, steps: prepare cut_short create copy sim reboot delete elsewhere}
+          - {what: left without its rights, android: '33', build: debug, image: google_apis, steps: prepare create broken}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7
@@ -63,11 +66,11 @@ jobs:
         with: {name: apks, path: new-phone/apks}
       - name: WireGuard server
         run: |
-          trial/tools.sh wireguard-tools imagemagick
+          trial/tools.sh wireguard-tools imagemagick tcpdump
           trial/server.sh up /tmp/server.conf && sudo wg show wg-trial && curl -sS --retry 20 --retry-connrefused --retry-delay 1 -m 40 http://10.66.66.1:8080/
       - name: Emulator
         # (the images with a Play Store are the ones closest to a phone that is sold)
-        env: {IMAGE: 'system-images;android-${{ matrix.android }};google_apis_playstore;x86_64'}
+        env: {IMAGE: "system-images;android-${{ matrix.android }};${{ matrix.image || 'google_apis_playstore' }};x86_64"}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm

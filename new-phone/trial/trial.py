@@ -844,23 +844,30 @@ def by_android():
 
 def look_around():
     """What this Android shows of one that was left behind, wherever a user may look for it. For whoever writes the words of this app."""
-    u = user()
+    u, high = user(), int(re.findall(r"\d+x(\d+)", sh("wm size"))[-1])
     say("  there is:", sh("dumpsys user | grep -A3 'UserInfo{1'").replace("\n", " / ")[:600])
     say("  its owner:", sh("dumpsys device_policy | grep -iE 'owner|User 1[0-9]|admin=' | head -20").replace("\n", " / ")[:900])
 
-    def page(name, *way, deep=4):
+    def begin():
         sh("am force-stop com.android.settings")
         sh("am start -a android.settings.SETTINGS")
         time.sleep(3)
+
+    def go(x):
+        for _ in range(8):
+            n = find(x)
+            if n is not None and n.xy[1] < high * .9:
+                sh("input tap %d %d" % n.xy)
+                time.sleep(3)
+                return True
+            sh("input swipe 300 1300 300 700 300")
+            time.sleep(1)
+
+    def page(name, *way, deep=2):
+        begin()
         for x in way:
-            for _ in range(7):
-                if tap(x, timeout=1, quiet=True):
-                    break
-                sh("input swipe 300 1500 300 900 300")
-                time.sleep(1)
-            else:
+            if not go(x):
                 return say(f"  {name}: no way to {x}", words())
-            time.sleep(3)
         for _ in range(deep):
             say(f"  {name}:", top(), words())
             shot("look")
@@ -869,30 +876,32 @@ def look_around():
 
     page("accounts and backup", "~ccounts and backup")
     page("accounts", "~ccounts and backup", "~anage accounts")
-    page("users", "System", "~sers")
-    page("system", "System")
-    page("apps", "Apps", "~ll apps", deep=1)
-    page("security", "~ecurity", deep=4)
-    page("admins", "~ecurity", "~ore security", "~evice admin", deep=2)
-    for a in "MANAGED_PROFILE_SETTINGS", "USER_SETTINGS", "SYNC_SETTINGS":
-        sh("am force-stop com.android.settings")
-        say(f"  {a}:", sh(f"am start -a android.settings.{a} 2>&1").strip()[-160:])
-        time.sleep(4)
-        say("   ", top(), words())
+    page("accounts", "~ccounts and backup", "Work")
+    page("passwords", "~asswords", deep=3)
+    page("admins", "~ecurity", "~ore security", "~evice admin", deep=1)
+    if go("هاتف جديد"):
+        say("  its page as an admin:", top(), words())
         shot("look")
-    for text in "work", "remove":
-        sh("am force-stop com.android.settings")
-        sh("am start -a android.settings.SETTINGS")
-        time.sleep(3)
-        tap("~earch", timeout=5, quiet=True)
-        time.sleep(3)
-        sh(f"input text {text}")
-        time.sleep(4)
-        say(f"  a search for {text}:", top(), words())
-        shot("look")
+    for text in "work%sprofile", "remove%swork%sprofile":
+        for k in range(5):
+            begin()
+            tap("~earch", timeout=5, quiet=True)
+            time.sleep(3)
+            sh(f"input text {text}")
+            time.sleep(4)
+            found = [n for n in ui() if "ork" in n["text"] and n["resource-id"].endswith("title")]
+            if k == 0:
+                say(f"  a search for {text}:", top(), words())
+                shot("look")
+            if k >= len(found):
+                break
+            sh("input tap %d %d" % found[k].xy)
+            time.sleep(4)
+            say(f"    under {found[k]['text']}:", top(), words())
+            shot("look")
     say("  and the user is still", u, state(u))
     sh(f"am start-user {u}")
-    time.sleep(20)
+    time.sleep(30)
     say("  started by hand:", state(u), f"{flags():x}")
     icon()
     time.sleep(10)
@@ -901,19 +910,19 @@ def look_around():
 
 
 def cut_and_look():
-    """As in cut_off, and then what is there to be seen of it."""
+    """As in cut_at_once, and then what is there to be seen of it."""
     icon()
     wait(lambda: find("create"), 30)
     tap("create")
     end = time.time() + 300
-    while time.time() < end and user() is None:
-        if onward(ui()):
-            wait(user, 20, .1)
-    sh("am restart", timeout=60)
-    time.sleep(15)
-    wait(lambda: "auncher" in top(), 200, 2)
-    sh("input keyevent KEYCODE_WAKEUP")
-    sh("wm dismiss-keyguard")
+    lives = lambda: user() and "RUNNING" in state(user())
+    while time.time() < end and not lives():
+        nodes = ui()
+        if not lives() and onward(nodes):
+            wait(lives, 6, .2)
+    say(f"  user {user()} {state(user())}, noted {flags():x}")
+    start_again()
+    say(f"  user {user()} {state(user())}, noted {flags():x}")
     look_around()
 
 

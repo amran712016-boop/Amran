@@ -133,7 +133,7 @@ def web():
     time.sleep(1.5)
     shot("needs_address")
     check("it asks for an address first", find("بيانات الشريحة"), on_screen())
-    tap("^بيانات الشريحة$")
+    tap("^بيانات الشريحة$", 8, 3, last=True)
     ok = wait("^مواقعه$", 30)
     time.sleep(1)
     shot("web_open")
@@ -189,7 +189,7 @@ def web():
     root(False)
     fresh()
     tab("العنوان")
-    tap("^بيانات الشريحة$", 8, 3)
+    tap("^بيانات الشريحة$", 8, 3, last=True)
     wait("^أوقف الاتصال المستقل$", 20)
     tab("الأجهزة")
     tap("^Work$", 8, 3)
@@ -282,7 +282,7 @@ def picks():
     tap("^احفظ", 5, 0)
     time.sleep(1)
     top()
-    tap("^بيانات الشريحة$", 8, 3)
+    tap("^بيانات الشريحة$", 8, 3, last=True)
     time.sleep(2)
     shot("vpn_question")
     tap("^OK$", 6, 0)
@@ -353,7 +353,7 @@ def inside(way="usual"):
     check("it starts locked: no address, no internet (%s)" % way, find("الإنترنت مقفل"), on_screen())
     tab("العنوان")
     time.sleep(1)
-    tap("^بيانات الشريحة$", 8, 3)
+    tap("^بيانات الشريحة$", 8, 3, last=True)
     time.sleep(3)
     asked = find("^OK$")
     shot("inside_vpn_" + way)
@@ -567,6 +567,7 @@ def wireless():
                 time.sleep(.3)
         time.sleep(1)
         start()
+        allow_notes()
         shot("pair_ready")
         check("our page notices that the developer options are on", wait("^ابدأ وافتح الإعدادات$", 10), on_screen(600))
     tap("^ابدأ وافتح الإعدادات$", 8, 3)
@@ -734,9 +735,8 @@ server.start()
 say(adb("install", "--user", "0", "-r", apk, timeout=180))
 adb("logcat", "-G", "16M")
 adb("logcat", "-c")
-for step in ALL:
-    if step.__name__ not in (only or [f.__name__ for f in ALL if f is not arabic]):
-        continue
+names = {f.__name__: f for f in ALL}
+for step in [names[n] for n in only] if only else [f for f in ALL if f is not arabic]:
     t = time.time()
     try:
         step()

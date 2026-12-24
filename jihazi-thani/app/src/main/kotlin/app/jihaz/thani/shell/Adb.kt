@@ -12,6 +12,8 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.PrivateKey
 import java.security.cert.Certificate
+import java.util.Timer
+import java.util.TimerTask
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -46,6 +48,13 @@ class Adb(c: Context) : AbsAdbConnectionManager(), Shell {
     override fun run(line: String): String {
         val out = ByteArrayOutputStream()
         val stream = openStream("shell:$line 2>&1; echo $END")
+        // A command that never answers must not leave the person waiting forever.
+        val guard = Timer(true)
+        guard.schedule(object : TimerTask() {
+            override fun run() {
+                runCatching { stream.close() }
+            }
+        }, 45_000)
         try {
             val b = ByteArray(8192)
             while (true) {
@@ -57,6 +66,7 @@ class Adb(c: Context) : AbsAdbConnectionManager(), Shell {
         } catch (e: IOException) {
             if (out.size() == 0) throw e            // otherwise the command simply ended
         } finally {
+            guard.cancel()
             runCatching { stream.close() }
         }
         return out.toString("UTF-8").replace("\r", "").substringBefore(END).trim()

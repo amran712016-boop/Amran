@@ -27,7 +27,7 @@ class Maker(private val c: Context, private val sh: Shell, private val tell: (St
             val l = spaces()
             return if (l.isNotEmpty()) End.Taken(l, made) else End.Failed(Step.CREATE, made)
         }
-        val woke = sh.run("am start-user -w $id")
+        val woke = wake(id)
         tell(Step.INSTALL)
         val put = sh.run("pm install-existing --user $id $me")
         if (!has(id)) {
@@ -45,7 +45,7 @@ class Maker(private val c: Context, private val sh: Shell, private val tell: (St
     /** Moves into a space that is already there, such as the one for doubled messaging apps. */
     fun join(id: Int): End {
         tell(Step.INSTALL)
-        sh.run("am start-user $id")
+        wake(id)
         val put = sh.run("pm install-existing --user $id $me")
         return if (has(id)) start(id, false) else End.Failed(Step.INSTALL, put)
     }
@@ -54,6 +54,16 @@ class Maker(private val c: Context, private val sh: Shell, private val tell: (St
         tell(Step.START)
         val go = sh.run("am start --user $id -n $me/.MainActivity")
         return if ("Error" in go || "Exception" in go) End.Failed(Step.START, go) else End.Made(id, ours)
+    }
+
+    /** Starts the space and gives it a moment. Asking the phone itself to wait for it hangs on some versions. */
+    private fun wake(id: Int): String {
+        val said = sh.run("am start-user $id")
+        repeat(25) {
+            if ("UNLOCKED" in sh.run("am get-started-user-state $id")) return said
+            Thread.sleep(600)
+        }
+        return "$said, still locked"
     }
 
     private fun has(id: Int) = "package:$me" in sh.run("pm list packages --user $id $me").lines()

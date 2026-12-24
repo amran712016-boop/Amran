@@ -1900,15 +1900,19 @@ def reboot():
 
     def ready():
         nonlocal r
+        opened = round(time.time() - began, 1)
         r = probe(u, "net")
         if "error" not in r and "vpn" not in r["active"] and (can(r, "https") or any(str(r[k]).startswith("yes") for k in around(r))):
-            leaks.append((round(time.time() - began, 1), r))
+            leaks.append((opened, r))
         if "error" in r:                                      # (Android 17's own lock screen may stay in front after a start, all black)
             for c in "input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard", "input keyevent KEYCODE_HOME":
                 sh(c)
         return can(r, "https") and "vpn" in r["active"]
     ok = wait(ready, 160, 1)
-    # (Android 14 and newer learn of the lock only some seconds after the new phone has started. Nobody opens an app that soon.)
+    # Android 14 and newer learn of the lock only some seconds after the new phone has started, as the README says. On a device
+    # with a PIN those are over before anybody can open an app: see pin. This one has none.
+    if leaks:
+        say("  opened", ", ".join(f"{x[0]} s" for x in leaks), "after the start, an app got out")
     check("nothing leaks while the device starts", not leaks or sdk >= 34 and leaks[-1][0] < 8, leaks)
     check("after a restart it is online by itself, on its own address", ok and cannot(r, "six", *around(r)), r)
     dawn()

@@ -838,6 +838,81 @@ def by_android():
     check("and it is online by itself", wait(lambda: can(probe(u, "net"), "https"), 60, 2), state(u))
 
 
+def look_around():
+    """What this Android shows of one that was left behind, wherever a user may look for it. For whoever writes the words of this app."""
+    u = user()
+    say("  there is:", sh("dumpsys user | grep -A3 'UserInfo{1'").replace("\n", " / ")[:600])
+    say("  its owner:", sh("dumpsys device_policy | grep -iE 'owner|User 1[0-9]|admin=' | head -20").replace("\n", " / ")[:900])
+
+    def page(name, *way, deep=4):
+        sh("am force-stop com.android.settings")
+        sh("am start -a android.settings.SETTINGS")
+        time.sleep(3)
+        for x in way:
+            for _ in range(7):
+                if tap(x, timeout=1, quiet=True):
+                    break
+                sh("input swipe 300 1500 300 900 300")
+                time.sleep(1)
+            else:
+                return say(f"  {name}: no way to {x}", words())
+            time.sleep(3)
+        for _ in range(deep):
+            say(f"  {name}:", top(), words())
+            shot("look")
+            sh("input swipe 300 1500 300 600 300")
+            time.sleep(1.5)
+
+    page("accounts and backup", "~ccounts and backup")
+    page("accounts", "~ccounts and backup", "~anage accounts")
+    page("users", "System", "~sers")
+    page("system", "System")
+    page("apps", "Apps", "~ll apps", deep=1)
+    page("security", "~ecurity", deep=4)
+    page("admins", "~ecurity", "~ore security", "~evice admin", deep=2)
+    for a in "MANAGED_PROFILE_SETTINGS", "USER_SETTINGS", "SYNC_SETTINGS":
+        sh("am force-stop com.android.settings")
+        say(f"  {a}:", sh(f"am start -a android.settings.{a} 2>&1").strip()[-160:])
+        time.sleep(4)
+        say("   ", top(), words())
+        shot("look")
+    for text in "work", "remove":
+        sh("am force-stop com.android.settings")
+        sh("am start -a android.settings.SETTINGS")
+        time.sleep(3)
+        tap("~earch", timeout=5, quiet=True)
+        time.sleep(3)
+        sh(f"input text {text}")
+        time.sleep(4)
+        say(f"  a search for {text}:", top(), words())
+        shot("look")
+    say("  and the user is still", u, state(u))
+    sh(f"am start-user {u}")
+    time.sleep(20)
+    say("  started by hand:", state(u), f"{flags():x}")
+    icon()
+    time.sleep(10)
+    say("   ", top(), words())
+    shot("look")
+
+
+def cut_and_look():
+    """As in cut_off, and then what is there to be seen of it."""
+    icon()
+    wait(lambda: find("create"), 30)
+    tap("create")
+    end = time.time() + 300
+    while time.time() < end and user() is None:
+        if onward(ui()):
+            wait(user, 20, .1)
+    sh("am restart", timeout=60)
+    time.sleep(15)
+    wait(lambda: "auncher" in top(), 200, 2)
+    sh("input keyevent KEYCODE_WAKEUP")
+    sh("wm dismiss-keyguard")
+    look_around()
+
+
 def android_again():
     """What roomy does, asked for: is all of it there afterwards?"""
     roomy(True)
@@ -2094,7 +2169,7 @@ def real_vpn():
 
 
 everything = [prepare, by_hand, given_up, cut_short, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, by_android, quiet, update, taken_away, delete, elsewhere]
-only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, broken, removed, android_again, pages, steady, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
+only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, broken, removed, android_again, cut_and_look, pages, steady, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
 known = {s.__name__: s for s in everything + only_if_asked}
 for step in [known[s] for s in args.steps] or everything:
     if not args.server and step in (server, server_lost, switching):

@@ -16,6 +16,7 @@ import java.util.Locale;
 /** In the main phone, while there is no new phone to open: creates it, waits for it, or says why this device will not. */
 public final class SetupActivity extends Screen {
     private static final int CREATE = 1;
+    private boolean seen;                                        // whether this screen is the one in front
     private boolean creating;
     /** How often it has not got there. Android has two ways to do it, and they take turns. */
     private int failed;
@@ -52,11 +53,13 @@ public final class SetupActivity extends Screen {
     @Override
     protected void onResume() {
         super.onResume();
+        seen = true;
         if (!creating) watch();
     }
 
     @Override
     protected void onPause() {
+        seen = false;
         App.ui.removeCallbacks(watching);
         super.onPause();
     }
@@ -143,11 +146,15 @@ public final class SetupActivity extends Screen {
 
     /** Android says "created" a little before the new phone can be opened. */
     private void waitForIt() {
-        if (isDestroyed()) return;
+        if (isDestroyed() || enter()) return;
+        if (there != 0) {                                        // it is there, and the rest is as on any other day
+            creating = false;
+            if (seen) watch();
+            return;
+        }
         text(R.id.text, getString(R.string.setup_wait));
         show(R.id.note, false);
         show(R.id.create, false);
-        if (enter()) return;
         if (++waited < 180) App.ui.postDelayed(this::waitForIt, 500);
         else {
             creating = false;

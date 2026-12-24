@@ -46,21 +46,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: restarts, android: '34', build: debug, steps: prepare create copy sim starts cuts}
-          - {what: restarts, android: '35', build: debug, steps: prepare create copy sim starts cuts}
-          - {what: restarts, android: '36', build: trial, steps: prepare create copy sim starts cuts}
-          - {what: restarts, android: '37.0', build: debug, steps: prepare create copy sim starts cuts}
-          - {what: restarts, android: '37.2', build: debug, steps: prepare create copy sim starts cuts}
-          - {what: restarts, android: '29', build: debug, steps: prepare create copy sim starts}
+          - {what: by hand and with a PIN, android: '28', build: release, steps: prepare by_hand create copy sim pin reboot pause}
+          - {what: by hand and with a PIN, android: '29', build: debug, steps: prepare by_hand create copy sim pin reboot pause}
+          - {what: by hand and with a PIN, android: '30', build: debug, steps: prepare by_hand create copy sim pin reboot pause}
+          - {what: by hand and with a PIN, android: '31', build: debug, steps: prepare by_hand create copy sim pin reboot pause}
+          - {what: by hand and with a PIN, android: '33', build: release, steps: prepare by_hand create copy sim pin reboot pause}
+          - {what: by hand and with a PIN, android: '34', build: debug, steps: prepare by_hand create copy sim pin reboot pause}
+          - {what: by hand and with a PIN, android: '35', build: release, steps: prepare by_hand create copy sim pin reboot pause}
+          - {what: by hand and with a PIN, android: '36', build: trial, steps: prepare by_hand create copy sim pin reboot pause}
+          - {what: by hand and with a PIN, android: '37.0', build: debug, steps: prepare by_hand create copy sim pin reboot pause}
+          - {what: by hand and with a PIN, android: '37.2', build: debug, steps: prepare by_hand create copy sim pin reboot pause}
+          - {what: births, android: '28', build: release, steps: prepare create births}
+          - {what: births, android: '30', build: debug, steps: prepare create births}
+          - {what: births, android: '33', build: release, steps: prepare create births}
+          - {what: births, android: '34', build: debug, steps: prepare create births}
+          - {what: births, android: '35', build: release, steps: prepare create births}
+          - {what: births, android: '36', build: trial, steps: prepare create births}
+          - {what: births, android: '37.0', build: debug, steps: prepare create births}
+          - {what: births, android: '37.2', build: debug, steps: prepare create births}
           - {what: restarts with a VPN app, android: '34', build: debug, steps: prepare create copy file carrier_starts}
-          - {what: restarts with a VPN app, android: '35', build: debug, steps: prepare create copy file carrier_starts}
           - {what: restarts with a VPN app, android: '36', build: trial, steps: prepare create copy file carrier_starts}
-          - {what: restarts with a VPN app, android: '37.0', build: debug, steps: prepare create copy file carrier_starts}
-          - {what: updates, android: '31', build: debug, steps: prepare create copy sim updates}
-          - {what: updates, android: '33', build: debug, steps: prepare create copy sim updates}
-          - {what: updates, android: '36', build: trial, steps: prepare create copy sim updates}
-          - {what: updates of a VPN app, android: '30', build: debug, steps: prepare create copy file carrier_updates}
-          - {what: updates of a VPN app, android: '36', build: trial, steps: prepare create copy file carrier_updates}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7

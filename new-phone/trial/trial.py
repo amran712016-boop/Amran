@@ -343,13 +343,15 @@ def by_hand(arabic=False):
             touch()
             continue
         if find("~Allow from this source", nodes) or find("switch_widget", nodes):
-            tap("~Allow from this source", "switch_widget")
-            time.sleep(1)
-            say("   ", sh(f"appops get {PROBE} REQUEST_INSTALL_PACKAGES").strip())
-            if arabic:                                        # (only the windows matter then, and changing languages may undo it)
-                sh(f"appops set {PROBE} REQUEST_INSTALL_PACKAGES allow")
-            sh("input keyevent KEYCODE_BACK")
-            time.sleep(2)
+            def allowed():
+                return "allow" in sh(f"appops get {PROBE} REQUEST_INSTALL_PACKAGES")
+            if not allowed():
+                tap("~Allow from this source", "switch_widget")
+                if not wait(allowed, 10):
+                    say("    not allowed:", sh(f"appops get {PROBE} REQUEST_INSTALL_PACKAGES"))
+            if not wait(lambda: "settings" not in top().lower(), 5):        # (Android goes on by itself, or has to be led back)
+                sh("input keyevent KEYCODE_BACK")
+                time.sleep(2)
             continue
         if "ConsentDialog" in top():                          # (Android 9: "Turn on Play Protect?". Its buttons cannot be read)
             w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])

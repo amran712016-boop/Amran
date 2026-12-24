@@ -838,6 +838,16 @@ def by_android():
     check("and it is online by itself", wait(lambda: can(probe(u, "net"), "https"), 60, 2), state(u))
 
 
+def removed():
+    """The very last thing the app says, when Android will not start the new phone: it is removed in Android's own settings."""
+    u = user()
+    sh(f"am stop-user -w -f {u}", timeout=90)
+    wait(lambda: not re.search("RUNNING|STOPPING", state(u)), 100)
+    icon()
+    if check("it does not run, and the user is told where it can be removed", wait(lambda: find("~فأزل ملف العمل"), 60), top() + " " + words()):
+        take_away()
+
+
 def cut_at_once():
     """The device starts again in the very moment in which the new phone was there. Android then does not start it any more by itself."""
     def lives():
@@ -2061,7 +2071,7 @@ def real_vpn():
 
 
 everything = [prepare, by_hand, given_up, cut_short, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, by_android, quiet, update, taken_away, delete, elsewhere]
-only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, broken, pages, steady, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
+only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, broken, removed, pages, steady, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
 known = {s.__name__: s for s in everything + only_if_asked}
 for step in [known[s] for s in args.steps] or everything:
     if not args.server and step in (server, server_lost, switching):

@@ -70,7 +70,8 @@ public final class SetupActivity extends Screen {
     /** The new phone may have been created meanwhile, or by an earlier attempt that this screen gave up too soon. */
     private void watch() {
         if (enter()) return;
-        if (left && Phone.canCreate(this)) {                     // the user has removed it
+        // The user has removed it meanwhile, in Android's settings.
+        if ((left || there != 0 && Phone.door(this) == null) && Phone.canCreate(this)) {
             begun(false);
             recreate();
             return;

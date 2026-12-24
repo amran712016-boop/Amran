@@ -1,4 +1,4 @@
-# For a short time only: how much memory Android itself may use in each of these images, compared with a phone that is sold.
+# For a short time only: looks for the reasons of rare failures, on purpose and many times, beside the ordinary trial.
 name: new-phone-hunt-7
 on:
   push:
@@ -9,45 +9,105 @@ permissions:
 concurrency:
   group: new-phone-hunt-7
   cancel-in-progress: true
+defaults:
+  run:
+    working-directory: new-phone
+
 jobs:
-  hunt:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: {distribution: temurin, java-version: 17, cache: gradle, cache-dependency-path: 'new-phone/**/*.gradle'}
+      - uses: actions/setup-go@v7
+        with: {go-version-file: new-phone/core/go.mod, cache-dependency-path: new-phone/core/go.sum}
+      - name: Android tools
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' 'platforms;android-36' 'build-tools;35.0.0' > /dev/null
+      - name: The Gradle wrapper is Gradle's own
+        run: echo "$(curl -sSfL --retry 5 https://services.gradle.org/distributions/gradle-8.14.3-wrapper.jar.sha256)  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c
+      - name: App, its unit tests and lint
+        run: ./gradlew --console=plain :app:assembleDebug :probe:assembleDebug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apks
+          path: |
+            new-phone/app/build/outputs/apk/*/app-*.apk
+            new-phone/trial/probe/build/outputs/apk/*/debug/probe-*-debug.apk
+
+  hunt:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
     strategy:
       fail-fast: false
-      matrix: {android: ['28', '29', '30', '31', '34', '37.2']}
-    name: Memory of Android itself, API ${{ matrix.android }}
+      matrix:
+        include:
+          - {what: steady connections, android: '28', build: debug, steps: prepare create copy server steady}
+          - {what: steady connections, android: '30', build: debug, steps: prepare create copy server steady}
+          - {what: steady connections, android: '31', build: debug, steps: prepare create copy server steady}
+          - {what: steady connections, android: '33', build: debug, steps: prepare create copy server steady}
+          - {what: steady connections, android: '34', build: debug, steps: prepare create copy server steady}
+          - {what: steady connections, android: '36', build: debug, steps: prepare create copy server steady}
+          - {what: Android once more without the device, android: '28', build: debug, steps: prepare android_again create copy android_again sim reboot delete elsewhere}
+          - {what: Android once more without the device, android: '29', build: debug, steps: prepare android_again create copy android_again sim reboot delete elsewhere}
+          - {what: Android once more without the device, android: '30', build: debug, steps: prepare android_again create copy android_again sim reboot delete elsewhere}
+          - {what: removed in the settings, android: '29', build: debug, steps: prepare create removed}
+          - {what: removed in the settings, android: '31', build: debug, steps: prepare create removed}
+          - {what: removed in the settings, android: '34', build: debug, steps: prepare create removed}
+          - {what: removed in the settings, android: '36', build: debug, steps: prepare create removed}
+          - {what: removed in the settings, android: '37.2', build: debug, steps: prepare create removed}
+    name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: {name: apks, path: new-phone/apks}
+      - name: WireGuard server
+        run: |
+          trial/tools.sh wireguard-tools imagemagick tcpdump
+          trial/server.sh up /tmp/server.conf && sudo wg show wg-trial && curl -sS --retry 20 --retry-connrefused --retry-delay 1 -m 40 http://10.66.66.1:8080/
       - name: Emulator
-        env: {IMAGE: 'system-images;android-${{ matrix.android }};google_apis_playstore;x86_64'}
+        # (the images with a Play Store are the ones closest to a phone that is sold)
+        env: {IMAGE: "system-images;android-${{ matrix.android }};${{ matrix.image || 'google_apis_playstore' }};x86_64"}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          tools=$ANDROID_HOME/cmdline-tools/latest/bin; adb=$ANDROID_HOME/platform-tools/adb
+          tools=$ANDROID_HOME/cmdline-tools/latest/bin
           export ANDROID_AVD_HOME=/tmp/avd && mkdir -p $ANDROID_AVD_HOME
           yes | $tools/sdkmanager --install emulator platform-tools "$IMAGE" > /dev/null
           echo no | $tools/avdmanager create avd --force -n trial -k "$IMAGE" -d pixel_5
-          $adb start-server
-          look() {
-              echo "=== $1"
-              grep -iE 'heap|ram' /tmp/avd/trial.avd/config.ini
-              nohup $ANDROID_HOME/emulator/emulator -avd trial -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim \
-                  -camera-back none -camera-front none -memory 4096 -cores 3 -partition-size 6000 > /tmp/emulator.log 2>&1 &
-              emulator=$!
-              for i in $(seq 240); do [ "$(timeout 5 $adb shell getprop sys.boot_completed 2> /dev/null)" = 1 ] && break; sleep 1; done
-              sleep 20
-              grep -iE 'heap' /tmp/emulator.log
-              grep -iE 'heap' /tmp/avd/trial.avd/hardware-qemu.ini
-              $adb shell getprop | grep -iE 'heap|dalvik.vm.[a-z]*size'
-              $adb shell cat /proc/cmdline | tr ' ' '\n' | grep -iE 'heap|dalvik'
-              for what in system_server com.android.systemui; do
-                  echo "  $what: started with $($adb shell "ps -A -o PID,ARGS | grep $what | head -1")"
-                  $adb shell "dumpsys meminfo $([ $what = system_server ] && echo system || echo $what)" | grep -E 'Heap +(Size|Pss|Clean)|Dalvik Heap' | head -4
-              done
-              $adb shell "logcat -d | grep -iE 'heapgrowth|growth limit|large heap|Clamp' | tail -5"
-              $adb shell "logcat -b events -d | grep -E 'am_low_memory|boot_progress_start' | tail -5"
-              $adb emu kill; sleep 8; kill -9 $emulator 2> /dev/null; sleep 2
-          }
-          look 'as it is made'
-          sed -i '/^vm.heapSize/d' /tmp/avd/trial.avd/config.ini; echo 'vm.heapSize=512M' >> /tmp/avd/trial.avd/config.ini
-          look 'with 512 MB'
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          # These images accept only the key that is there when they start, and adb makes one the first time it runs.
+          $ANDROID_HOME/platform-tools/adb start-server && ls -l ~/.android
+          nohup $ANDROID_HOME/emulator/emulator -avd trial -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim \
+              -camera-back none -camera-front none -memory 4096 -cores 3 -partition-size 6000 > /tmp/emulator.log 2>&1 &
+          emulator=$!
+          for i in $(seq 200); do
+              [ "$(timeout 5 $ANDROID_HOME/platform-tools/adb shell getprop sys.boot_completed 2> /dev/null)" = 1 ] && break
+              kill -0 $emulator || { cat /tmp/emulator.log; exit 1; }
+              sleep 1
+          done
+          # (adb may lose the device again for a moment right after its start)
+          for i in $(seq 40); do
+              timeout 10 $ANDROID_HOME/platform-tools/adb shell getprop ro.build.fingerprint && exit 0
+              sleep 2
+          done
+          tail -50 /tmp/emulator.log; exit 1
+      - name: Try it out
+        run: |
+          sleep 15
+          timeout 2700 python3 -u trial/trial.py --app ${{ matrix.build == 'release' && 'release/new-phone.apk' || 'apks/app/build/outputs/apk/debug/app-debug.apk' }} \
+              --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
+              --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on' \
+              ${{ matrix.abi && '--abi' }} ${{ matrix.abi }} ${{ matrix.steps }}
+      - name: Screens
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p /tmp/shots; timeout 30 adb logcat -d > /tmp/shots/log.txt || true
+          for f in /tmp/shots/*.png; do
+              convert "$f" -resize 540x -quality 72 "${f%.png}.jpg" 2> /dev/null && base64 -w 3000 "${f%.png}.jpg" | sed "s|^|SHOT $(basename "$f" .png) |"
+          done
+          adb logcat -d -b crash | grep -E 'F DEBUG|libc ' | tail -80 | cut -c1-200 || true
+          grep -E "app.hatif|NewPhone|ManagedProvisioning|ActivityManager: (Killing|Process).*hatif|Vpn( |:)| E AndroidRuntime" /tmp/shots/log.txt | tail -n 400 | cut -c1-260
+

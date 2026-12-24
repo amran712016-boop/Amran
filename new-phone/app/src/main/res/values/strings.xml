@@ -65,8 +65,9 @@
     <string name="pick_there">موجود</string>
     <string name="pick_useless">غير مناسب</string>
     <string name="pick_vpn_title">اختر تطبيق VPN</string>
-    <string name="pick_vpn_suggest">ليس لديك تطبيق VPN؟ ‏Proton VPN مجاني ويعمل مع هذا الهاتف. ثبّته، ثم ارجع إلى هنا وانسخه.</string>
-    <string name="pick_vpn_store">افتحه في المتجر</string>
+    <string name="pick_vpn_suggest">ليس لديك تطبيق VPN؟ ثبّت أحد هذين من المتجر، ثم ارجع إلى هنا وانسخه.</string>
+    <string name="pick_vpn_riseup">‏Riseup VPN، مجاني وبلا حساب</string>
+    <string name="pick_vpn_proton">‏Proton VPN، مجاني بحساب</string>
     <string name="install_copying">يُنسخ إلى الهاتف الجديد…</string>
     <string name="install_confirm">وافق على التثبيت في نافذة أندرويد</string>
     <string name="install_done">ثُبّت في هاتفك الجديد</string>
@@ -95,7 +96,7 @@
     <string name="source_server">خادم WireGuard</string>
     <string name="source_server_text">عنوان الخادم الذي تملكه أو تشترك فيه، في أي بلد.</string>
     <string name="source_app">تطبيق VPN</string>
-    <string name="source_app_text">مثل Proton VPN المجاني. انسخه من هاتفك إلى هنا ثم اختره.</string>
+    <string name="source_app_text">مثل Riseup VPN، وهو مجاني وبلا حساب. انسخه من هاتفك إلى هنا ثم اختره.</string>
     <string name="source_app_sign_in">إذا طلب تسجيل الدخول في المتصفح، فاختر الشريحة حتى تسجّل، ثم عد إلى هنا واختره.</string>
     <string name="battery_title">ليبقى متصلًا دائمًا</string>
     <string name="battery_text">اسمح له بالعمل في الخلفية، كي لا يوقفه هاتفك لتوفير البطارية.</string>

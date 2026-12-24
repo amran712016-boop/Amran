@@ -10,40 +10,57 @@
     android:orientation="vertical"
     android:tag="insets">
 
-    <TextClock
-        android:id="@+id/clock"
+    <ScrollView
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:format12Hour="h:mm"
-        android:format24Hour="H:mm"
-        android:includeFontPadding="false"
-        android:paddingEnd="26dp"
-        android:paddingStart="26dp"
-        android:textAlignment="viewStart"
-        android:textColor="#FFFFFF"
-        android:textFontWeight="300"
-        android:textSize="@dimen/clock" />
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fadingEdgeLength="28dp"
+        android:requiresFadingEdge="vertical"
+        android:scrollbars="none">
 
-    <TextView
-        android:id="@+id/date"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingEnd="28dp"
-        android:paddingStart="28dp"
-        android:textAlignment="viewStart"
-        android:textColor="#E6FFFFFF"
-        android:textSize="17sp" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
 
-    <include
-        layout="@layout/address_widget"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginEnd="18dp"
-        android:layout_marginStart="18dp"
-        android:layout_marginTop="18dp" />
+            <TextClock
+                android:id="@+id/clock"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:format12Hour="h:mm"
+                android:format24Hour="H:mm"
+                android:includeFontPadding="false"
+                android:paddingEnd="26dp"
+                android:paddingStart="26dp"
+                android:textAlignment="viewStart"
+                android:textColor="#FFFFFF"
+                android:textFontWeight="300"
+                android:textSize="@dimen/clock" />
 
-    <include layout="@layout/home_apps" />
+            <TextView
+                android:id="@+id/date"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingEnd="28dp"
+                android:paddingStart="28dp"
+                android:textAlignment="viewStart"
+                android:textColor="#E6FFFFFF"
+                android:textSize="17sp" />
+
+            <include
+                layout="@layout/address_widget"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="18dp"
+                android:layout_marginStart="18dp"
+                android:layout_marginTop="18dp" />
+
+            <include layout="@layout/home_grid" />
+        </LinearLayout>
+    </ScrollView>
+
+    <include layout="@layout/home_dock" />
 </LinearLayout>
 
 <include layout="@layout/home_off" />

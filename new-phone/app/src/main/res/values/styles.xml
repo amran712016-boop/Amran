@@ -10,6 +10,13 @@
         <item name="android:enforceNavigationBarContrast" tools:targetApi="29">false</item>
     </style>
 
+    <!-- The wallpaper with a sheet below: the buttons at the bottom are on the sheet, dark by day. -->
+    <style name="DawnOverSheet" parent="Base">
+        <item name="android:windowBackground">@color/sky</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="29">false</item>
+    </style>
+
     <!-- A sheet at the bottom, over what was there before. -->
     <style name="Sheet" parent="Base">
         <item name="android:windowIsTranslucent">true</item>

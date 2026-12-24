@@ -74,11 +74,19 @@
             android:textSize="15sp" />
 
         <TextView
-            android:id="@+id/store"
+            android:id="@+id/riseup"
             style="@style/Button.Soft"
             android:layout_marginTop="14dp"
             android:minHeight="48dp"
-            android:text="@string/pick_vpn_store"
+            android:text="@string/pick_vpn_riseup"
+            android:textSize="15sp" />
+
+        <TextView
+            android:id="@+id/proton"
+            style="@style/Button.Soft"
+            android:layout_marginTop="10dp"
+            android:minHeight="48dp"
+            android:text="@string/pick_vpn_proton"
             android:textSize="15sp" />
     </LinearLayout>
 

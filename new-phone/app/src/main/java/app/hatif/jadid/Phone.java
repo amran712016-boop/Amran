@@ -103,7 +103,7 @@ final class Phone {
     static synchronized void prepareOnce(Context c) {
         int before = prefs(c).getInt("prepared", 0);
         if (before == BuildConfig.VERSION_CODE) return;
-        prepare(c, before == 0);
+        prepare(c);
         prefs(c).edit().putInt("prepared", BuildConfig.VERSION_CODE).apply();
     }
 
@@ -120,7 +120,7 @@ final class Phone {
         }
     }
 
-    private static void prepare(Context c, boolean first) {
+    private static void prepare(Context c) {
         DevicePolicyManager d = policy(c);
         ComponentName a = admin(c);
         // First of all, so that no app of the new phone is ever seen with the modem's address.
@@ -142,12 +142,19 @@ final class Phone {
             d.setBluetoothContactSharingDisabled(a, true);
         });
         attempt("isolate", () -> setSharing(c, prefs(c).getBoolean("sharing", false)));
-        if (first) systemApps(d, a);                                     // (later the user may have removed one)
+        systemApps(c);
         attempt("enable", () -> d.setProfileEnabled(a));
     }
 
-    /** What a phone has when it comes out of its box. Android leaves most of it out of a new profile. */
-    private static void systemApps(DevicePolicyManager d, ComponentName a) {
+    /**
+     * What a phone has when it comes out of its box: Android leaves most of it out of a new profile. Asked for again each
+     * time the home screen opens, because Android forgets who has an app if it is just then updating it, and a new phone
+     * without its store would be of little use. Changes nothing for an app that is there. One the user has removed is only
+     * hidden, and stays so. Not for the main thread.
+     */
+    static synchronized void systemApps(Context c) {
+        DevicePolicyManager d = policy(c);
+        ComponentName a = admin(c);
         for (String p : new String[]{"com.android.vending", "com.google.android.gms", "com.google.android.gsf",
                 "com.android.providers.downloads.ui", "com.huawei.appmarket", "com.sec.android.app.samsungapps"}) {
             try {

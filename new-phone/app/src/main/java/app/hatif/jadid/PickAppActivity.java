@@ -28,7 +28,7 @@ import java.util.Set;
 
 /** In the main phone: its apps, each to be copied into the new phone. Only the app is copied, none of its data. */
 public final class PickAppActivity extends Screen {
-    private static final String PROTON = "ch.protonvpn.android";
+    private static final String RISEUP = "se.leap.riseupvpn", PROTON = "ch.protonvpn.android";
 
     private record Item(ApplicationInfo app, String label, Drawable icon) {}
 
@@ -49,16 +49,8 @@ public final class PickAppActivity extends Screen {
         vpn = getIntent().getBooleanExtra("vpn", false);
         if (vpn) text(R.id.title, getString(R.string.pick_vpn_title));
         show(R.id.search, !vpn);
-        tap(R.id.store, () -> {
-            for (String s : new String[]{"market://details?id=", "https://play.google.com/store/apps/details?id="}) {
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(s + PROTON)));
-                    return;
-                } catch (RuntimeException e) {
-                    App.note("open the store", e);
-                }
-            }
-        });
+        tap(R.id.riseup, () -> store(RISEUP));
+        tap(R.id.proton, () -> store(PROTON));
         ListView list = findViewById(R.id.list);
         list.setAdapter(rows);
         this.<EditText>findViewById(R.id.search).addTextChangedListener(new TextWatcher() {
@@ -79,6 +71,17 @@ public final class PickAppActivity extends Screen {
     protected void onResume() {
         super.onResume();
         App.io.execute(this::load);                              // again each time: one may have just been copied
+    }
+
+    private void store(String app) {
+        for (String s : new String[]{"market://details?id=", "https://play.google.com/store/apps/details?id="}) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(s + app)));
+                return;
+            } catch (RuntimeException e) {
+                App.note("open the store", e);
+            }
+        }
     }
 
     private void load() {
@@ -109,7 +112,7 @@ public final class PickAppActivity extends Screen {
             all.clear();
             all.addAll(l);
             there = have;
-            show(R.id.suggest, vpn && !carriers.contains(PROTON));
+            show(R.id.suggest, vpn && !carriers.contains(RISEUP) && !carriers.contains(PROTON));
             filter();
         });
     }

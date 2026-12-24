@@ -130,6 +130,7 @@ public final class MainActivity extends Screen {
             Tunnel.ensure(this);
             card.resume();
             power();
+            if (Phone.owner(this)) App.io.execute(() -> Phone.systemApps(this));
             return;
         }
         LauncherActivityInfo door = Phone.door(this);

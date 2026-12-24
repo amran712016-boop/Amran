@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<app.hatif.jadid.AppGrid xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/apps"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:clipToPadding="false"
+    android:focusable="false"
+    android:gravity="center"
+    android:listSelector="@android:color/transparent"
+    android:numColumns="4"
+    android:overScrollMode="never"
+    android:paddingBottom="8dp"
+    android:paddingEnd="12dp"
+    android:paddingStart="12dp"
+    android:paddingTop="14dp"
+    android:scrollbars="none"
+    android:stretchMode="columnWidth"
+    android:verticalSpacing="6dp" />

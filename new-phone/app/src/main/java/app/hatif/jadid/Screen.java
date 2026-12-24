@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.graphics.Insets;
 import android.os.Build;
+import android.view.DisplayCutout;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -25,7 +26,8 @@ abstract class Screen extends Activity {
 
     /**
      * Draws behind the bars, and pads the views tagged "insets", "top" or "bottom" so that nothing to read or tap sits
-     * under them or under the keyboard. On its side, a phone has its buttons or its camera at the left or the right.
+     * under them or under the keyboard. On its side, a phone has its buttons or its camera at the left or the right: the
+     * same room is then left at the other end, to keep everything in the middle.
      */
     static void makeRoom(Window w, View v, boolean top, boolean bottom) {
         if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
@@ -37,20 +39,20 @@ abstract class Screen extends Activity {
         int t = first == null ? 0 : first.getPaddingTop(), b = last == null ? 0 : last.getPaddingBottom();
         int l = v.getPaddingLeft(), r = v.getPaddingRight();
         v.setOnApplyWindowInsetsListener((x, insets) -> {
-            int up, down, left, right;
+            int up, down, side;
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 up = bars.top;
                 down = bars.bottom;
-                left = bars.left;
-                right = bars.right;
+                side = Math.max(bars.left, bars.right);
             } else {
-                up = insets.getSystemWindowInsetTop();
+                DisplayCutout hole = insets.getDisplayCutout();
+                up = Math.max(insets.getSystemWindowInsetTop(), hole == null ? 0 : hole.getSafeInsetTop());
                 down = insets.getSystemWindowInsetBottom();
-                left = insets.getSystemWindowInsetLeft();
-                right = insets.getSystemWindowInsetRight();
+                side = Math.max(Math.max(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetRight()),
+                        hole == null ? 0 : Math.max(hole.getSafeInsetLeft(), hole.getSafeInsetRight()));
             }
-            v.setPadding(l + left, v.getPaddingTop(), r + right, v.getPaddingBottom());
+            v.setPadding(l + side, v.getPaddingTop(), r + side, v.getPaddingBottom());
             if (first != null) first.setPaddingRelative(first.getPaddingStart(), t + up, first.getPaddingEnd(), first.getPaddingBottom());
             if (last != null) last.setPaddingRelative(last.getPaddingStart(), last.getPaddingTop(), last.getPaddingEnd(), b + down);
             return insets;

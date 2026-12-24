@@ -47,8 +47,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {android: '28', build: release}
           - {android: '29', build: release}
           - {android: '30', build: debug}
+          - {android: '31', build: debug}
+          - {android: '33', build: release}
           - {android: '34', build: debug}
           - {android: '35', build: release}
           - {android: '36', build: trial}

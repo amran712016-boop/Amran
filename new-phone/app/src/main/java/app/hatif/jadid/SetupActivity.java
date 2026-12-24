@@ -7,6 +7,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.UserManager;
 import android.view.View;
+import android.widget.ImageView;
 import java.util.Locale;
 
 /** In the main phone, while there is no new phone: creates it, or says why this device will not. */
@@ -24,7 +25,7 @@ public final class SetupActivity extends Screen {
         creating = b != null && b.getBoolean("creating");
         alone = b == null || b.getBoolean("alone");
         findViewById(R.id.wallpaper).setBackground(new Wallpaper(0));
-        findViewById(R.id.picture).setBackground(new PhonePicture());
+        this.<ImageView>findViewById(R.id.picture).setImageDrawable(new PhonePicture(dp(90)));
         tap(R.id.create, this::create);
         tap(R.id.details, this::copyDetails);
         if (!Phone.canCreate(this)) refused();

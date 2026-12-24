@@ -71,7 +71,7 @@
             android:name=".SetupActivity"
             android:exported="false"
             android:launchMode="singleTop"
-            android:theme="@style/Dawn" />
+            android:theme="@style/DawnOverSheet" />
         <activity
             android:name=".PickAppActivity"
             android:excludeFromRecents="true"

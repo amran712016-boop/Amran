@@ -224,7 +224,8 @@ def prepare():
 # Phones differ: name, how to make this one into such a phone, and how to undo it.
 SMALL = "small", ("wm size 720x1280", "wm density 320", "settings put system font_scale 1.3"), ("settings put system font_scale 1.0", "wm density reset", "wm size reset")
 DARK = "dark", ("cmd uimode night yes",), ("cmd uimode night no",)
-SIDEWAYS = "sideways", ("settings put system accelerometer_rotation 0", "settings put system user_rotation 1"), ("settings put system user_rotation 0",)
+SIDEWAYS = ("sideways", ("settings put system accelerometer_rotation 0", "settings put system user_rotation 1", "wm set-user-rotation lock 1; wm user-rotation lock 1"),
+            ("settings put system user_rotation 0", "wm set-user-rotation lock 0; wm user-rotation lock 0"))
 
 
 def turned_into(phone):
@@ -265,8 +266,13 @@ def looks():
         for name in turned_into(phone):
             home()
             wait(shown, 30)
-            check(f"{name}: the home screen has room for everything", fits("clock", "address", "apps", "dock"), words())
+            check(f"{name}: the home screen has room for the address and the buttons", wait(lambda: fits("clock", "address", "dock"), 20), words())
             shot(f"{name}-home")
+            reach("Probe")
+            shot(f"{name}-home-below")
+            tap("Probe")
+            check(f"{name}: and every app can be reached and opens", wait(lambda: f"u{user()} {PROBE}" in top(), 20), top() + " " + words())
+            home()
             tap("أضف تطبيقًا")
             wait(lambda: find("copy"), 10)
             check(f"{name}: so has the sheet for adding apps", find("store") and find("copy") and find("file"), words())
@@ -294,12 +300,12 @@ def create():
         for phone in SMALL, DARK, SIDEWAYS:
             for name in turned_into(phone):
                 icon()
-                check(f"{name}: the first screen fits", wait(lambda: fits("title", "create"), 15) or name == "sideways" and find("title"), words())
+                check(f"{name}: the first screen fits", wait(lambda: fits("title", "create"), 60) or name == "sideways" and find("title"), words())
                 shot(f"{name}-first-screen")
     icon()
     wait(lambda: find("create"), 30)
     tap("create")
-    buttons, end, last = ("Accept & continue", "Accept and continue", "I agree", "Agree", "Agree and continue", "Continue", "Next", "Set up", "Done", "Got it", "OK"), time.time() + 240, ""
+    buttons, end, last = ("Accept & continue", "Accept and continue", "I agree", "Agree", "Agree and continue", "Continue", "Next", "Set up", "Done", "Got it", "OK"), time.time() + 360, ""
     while time.time() < end:
         nodes = ui()
         if find("dock", nodes):
@@ -311,6 +317,10 @@ def create():
         last = now
         if re.search(r"Can.t (set up|add|create)", now):
             break
+        if now.startswith("(unreadable") and "managedprovisioning" in top():
+            # On Android 9 a picture there never stands still, and nothing beside it can be read. Its button is here:
+            w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
+            sh(f"input tap {w // 2} {h * 67 // 100}")
         for b in buttons:
             n = find(b, nodes)
             if n is not None and n["enabled"] == "true":
@@ -362,6 +372,21 @@ def copy():
     home()
     check("and is on its home screen", wait(lambda: find("Probe"), 15), words())
     shot("home-with-app")
+
+
+def store():
+    """Android forgets who has an app if it is just then updating it, as it does with the store of a device in its first minutes."""
+    if "com.android.vending" not in sh("pm list packages --user 0"):
+        return say("  this device has none")
+
+    def there():
+        return find("Play Store") or find("Google Play Store")
+    home()
+    check("the new phone has a store of its own", wait(there, 30), words())
+    sh(f"pm uninstall --user {user()} com.android.vending")
+    say("  taken away:", wait(lambda: not there(), 15))
+    home()
+    check("and gets it back when Android has lost it", wait(there, 30), words())
 
 
 def android_installs():
@@ -432,6 +457,11 @@ def choose_file(name):
     return False
 
 
+def wide(n):
+    x = list(map(int, re.findall(r"-?\d+", n["bounds"])))
+    return x[2] - x[0]
+
+
 def inside(a, b):
     a, b = (list(map(int, re.findall(r"-?\d+", x["bounds"]))) for x in (a, b))
     return a[0] >= b[0] and a[1] >= b[1] and a[2] <= b[2] and a[3] <= b[3]
@@ -493,10 +523,15 @@ def sim():
     check("apps in the new phone are online", can(r, "https", "names", "tcp", "udp") and "vpn" in r.get("active", ""), r)
     check("and have no way around the SIM", around(r) and cannot(r, "six", *around(r)), {k: r[k] for k in around(r) + ["six"]})
     check("the address on the screen is the one sites see", ip and r.get("https", "").endswith(str(ip)), f"{ip} / {r.get('https')}")
-    n, before, wifi = networks(), counters(), over_wifi(user())
-    d = probe(user(), "load", "https://speed.cloudflare.com/__down?bytes=20000000", timeout=90)
-    after, wifi = counters(), over_wifi(user()) - wifi
-    used = {i: after.get(i, 0) - before.get(i, 0) for i in after if after.get(i, 0) - before.get(i, 0) > 200_000}
+    for again in True, False:
+        n, before, wifi = networks(), counters(), over_wifi(user())
+        d = probe(user(), "load", "https://speed.cloudflare.com/__down?bytes=20000000", timeout=90)
+        after, wifi = counters(), over_wifi(user()) - wifi
+        used = {i: after.get(i, 0) - before.get(i, 0) for i in after if after.get(i, 0) - before.get(i, 0) > 200_000}
+        if d.get("bytes") == 20_000_000 or not again:
+            break
+        # (ours when much more has come in over the SIM than went on to the app; else it never reached the emulator)
+        say("  the download stopped halfway, bytes by interface", used, "; once more")
     check("a download came through the SIM's own interface and not the Wi-Fi's", d.get("bytes") == 20_000_000 and used.get(n.get("CELLULAR"), 0) > 19e6
           and wifi < 1e6, f"networks {n}, bytes by interface {used}, of the new phone's apps over the Wi-Fi {wifi}, {d.get('bytes', 0) * 8 / 1000 / max(1, d.get('ms', 1)):.0f} Mbit/s")
 
@@ -629,7 +664,7 @@ def carrier():
     for _ in range(4):
         nodes = ui()
         n = next((x for x in nodes if x.name == "name" and "Probe VPN" in x["text"]), None)
-        if n:
+        if n and n.xy[1] < 1500:                              # (lower down it may lie behind Android's own buttons)
             break
         sh("input swipe 300 1100 300 500 300")
         time.sleep(0.7)
@@ -813,6 +848,7 @@ def real_vpn():
     before = sh("pm list packages --user 0").split()
     adb("install", "-r", "-g", "--user", "0", args.real_vpn, timeout=300, check=True)
     app = (set(sh("pm list packages --user 0").split()) - set(before)).pop().removeprefix("package:")
+    sh(f"pm install-existing --user {user()} {PROBE}")
     address_screen()
     for _ in range(4):
         if find("vpn_add"):
@@ -839,13 +875,21 @@ def real_vpn():
             time.sleep(5)
             shot("real-connected")
             break
+        if find("Create an account", nodes):
+            check("real VPN app: it opens, and Android locks the internet to it", carried_by() == (app, "1"), carried_by())
+            return say("  it wants an account, and this trial makes none")
         for b in ("Continue as guest", "Continue without account", "Continue without an account", "Use without account", "Allow", "ALLOW", "Got it", "OK", "Get started",
                   "Next", "Finish", "Skip", "Not now", "No thanks", "Close", "Quick connect", "Connect", "Turn on", "TURN ON", "Start"):
             n = find(b, nodes)
             if n is not None and n["enabled"] == "true":
                 sh("input tap %d %d" % n.xy)
                 break
+        else:
+            pictures = [n for n in nodes if n["clickable"] == "true" and not n["text"]]
+            if pictures and find("~button below", nodes):     # a round one, without a word on it
+                sh("input tap %d %d" % max(pictures, key=wide).xy)
         time.sleep(3)
+    say("  ", sh("dumpsys connectivity | grep -o 'ni{VPN[^}]*}' | head -3"))
     check("real VPN app: Android locks the internet to it", carried_by() == (app, "1"), carried_by())
     r = probe(user(), "net")
     check("real VPN app: the new phone is online through it", can(r, "https", "names") and "vpn" in r.get("active", ""), r)
@@ -860,7 +904,7 @@ def real_vpn():
     shot("real-home")
 
 
-everything = [prepare, create, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, arabic, looks, power, reboot, update, delete, elsewhere, real_vpn]
+everything = [prepare, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, arabic, looks, power, reboot, update, delete, elsewhere, real_vpn]
 for step in everything:
     if step.__name__ not in (args.steps or [s.__name__ for s in everything if s is not real_vpn]) or not args.server and step in (server, server_lost, switching):
         continue

@@ -11,11 +11,18 @@ import android.graphics.drawable.Drawable;
 final class PhonePicture extends Drawable {
     private static final int[] APPS = {0xFFE39A64, 0xFF74B7A2, 0xFFF1D7A8, 0xFF7FA8D8, 0xFFD98B8B, 0xFFA9C98B, 0xFFFFFFFF, 0xFFB59AD6};
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final float least;
+
+    /** @param least the height below which it is left out rather than drawn too small to make out */
+    PhonePicture(float least) {
+        this.least = least;
+    }
 
     @Override
     public void draw(Canvas c) {
         float w = getBounds().width(), h = getBounds().height();
         float tall = Math.min(h * 0.86f, w * 1.15f), wide = tall * 0.52f;
+        if (tall < least) return;
         float x = getBounds().left + (w - wide) / 2, y = getBounds().top + (h - tall) / 2;
         float line = Math.max(2, tall * 0.008f);
         // the phone in the hand

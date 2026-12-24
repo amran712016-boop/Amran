@@ -104,23 +104,20 @@ fun CreatePage(desk: Desk, now: Desk.Now, hands: Hands) {
             val folder = now.folder && Space.knox() != true
             if (wireless) {
                 Line("برمز الإقران", "من هاتفك نفسه وبلا كمبيوتر: تشغّل ميزة في الإعدادات، وتكتب رمزًا من 6 أرقام، وننشئ المساحة.", Icons.Rounded.Wifi, onClick = { desk.route = Route.PAIR })
-                Rule()
+                if (folder || now.root || !now.allowed) Rule()
             }
             if (folder) {
                 Line("داخل المجلد الآمن من سامسونج", "تضيف «جهازي الثاني» إلى المجلد، فيعطي كل تطبيقاته عنوانًا مستقلًا.", Icons.Rounded.Folder, onClick = { desk.route = Route.FOLDER })
-                Rule()
+                if (now.root || !now.allowed) Rule()
             }
             if (now.root) {
                 Line("بصلاحية الروت", "على هاتفك روت، فننشئها مباشرة بعد موافقتك.", Icons.Rounded.Bolt, onClick = {
                     PairService.root(c)
                     desk.route = Route.PAIR
                 })
-                Rule()
+                if (!now.allowed) Rule()
             }
-            Line(
-                if (now.allowed) "أعد الطريقة العادية" else "جرّب الطريقة العادية على أي حال", "قد يعرض أندرويد سبب الرفض.", Icons.Rounded.TouchApp,
-                onClick = { hands.create() },
-            )
+            if (!now.allowed) Line("جرّب الطريقة العادية على أي حال", "قد يعرض أندرويد سبب الرفض.", Icons.Rounded.TouchApp, onClick = { hands.create() })
         }
         Section("لا تريد إنشاء مساحة؟")
         Say("أضف «جهاز ويب» من صفحة الأجهزة. يعطيك حسابات منفصلة وعنوانًا مستقلًا فورًا، على أي هاتف.")

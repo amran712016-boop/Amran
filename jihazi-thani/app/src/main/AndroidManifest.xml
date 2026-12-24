@@ -137,9 +137,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- the label is what Android's own VPN question shows; it garbles Arabic there -->
         <service
             android:name=".LinkService"
             android:exported="true"
+            android:label="Jihazi 2"
             android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter>
                 <action android:name="android.net.VpnService" />

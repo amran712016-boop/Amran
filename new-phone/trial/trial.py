@@ -941,8 +941,13 @@ def removed():
     sh(f"am stop-user -w -f {u}", timeout=90)
     wait(lambda: not re.search("RUNNING|STOPPING", state(u)), 100)
     icon()
-    if check("it does not run, and the user is told where it can be removed", wait(lambda: find("~فأزل ملف العمل"), 60), top() + " " + words()):
-        take_away()
+    if not check("it does not run, and the user is told where it can be removed", wait(lambda: find("~فأزل ملف العمل"), 60), top() + " " + words()):
+        return
+    for name in turned_into(SMALL):
+        check(f"{name}: so much to say fits too", wait(lambda: find("~فأزل ملف العمل") and fits("title", "create"), 60), fits.last + " " + words())
+        shot(f"{name}-not-started")
+    wait(lambda: find("~فأزل ملف العمل"), 60)
+    take_away()
 
 
 def cut_at_once():

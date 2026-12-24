@@ -218,6 +218,54 @@ func TestManyConnectionsAtOnce(t *testing.T) {
 	}
 }
 
+// One after the other in a few lanes, and with a new tunnel now and then, as when the user changes the source.
+func TestManyConnectionsInARow(t *testing.T) {
+	l, err := net.Listen("tcp4", hostAddress(t)+":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() { io.Copy(c, c); c.Close() }()
+		}
+	}()
+	var bad atomic.Int32
+	for range 10 {
+		p := newPhone(t, anyNetwork)
+		p.sim.setUplink(7, nil)
+		var wg sync.WaitGroup
+		for range 16 {
+			wg.Go(func() {
+				inside(t, p.ns, func() {
+					for range 100 {
+						c, err := net.DialTimeout("tcp4", l.Addr().String(), 5*time.Second)
+						if err != nil {
+							bad.Add(1)
+							continue
+						}
+						c.SetDeadline(time.Now().Add(5 * time.Second))
+						c.Write([]byte("hello"))
+						c.(*net.TCPConn).CloseWrite()
+						if b, err := io.ReadAll(c); err != nil || string(b) != "hello" {
+							bad.Add(1)
+						}
+						c.Close()
+					}
+				})
+			})
+		}
+		wg.Wait()
+	}
+	if n := bad.Load(); n > 0 {
+		t.Fatalf("%d of 16000 connections failed", n)
+	}
+}
+
 func TestRefusedPortIsRefused(t *testing.T) {
 	p := newPhone(t, anyNetwork)
 	p.sim.setUplink(7, nil)

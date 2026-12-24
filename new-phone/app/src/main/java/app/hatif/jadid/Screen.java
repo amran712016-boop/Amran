@@ -6,6 +6,7 @@ import android.graphics.Insets;
 import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -16,15 +17,17 @@ abstract class Screen extends Activity {
     public void setContentView(int layout) {
         super.setContentView(layout);
         getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        View root = this.<ViewGroup>findViewById(android.R.id.content).getChildAt(0);
-        if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
-        else root.setSystemUiVisibility(root.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-        makeRoom(root, true, true);
+        makeRoom(getWindow(), this.<ViewGroup>findViewById(android.R.id.content).getChildAt(0), true, true);
     }
 
-    /** Pads the views tagged "insets", "top" or "bottom", so that nothing sits under the bars or the keyboard. */
-    static void makeRoom(View v, boolean top, boolean bottom) {
+    /**
+     * Draws behind the bars, and pads the views tagged "insets", "top" or "bottom" so that nothing to read or tap sits
+     * under them or under the keyboard.
+     */
+    static void makeRoom(Window w, View v, boolean top, boolean bottom) {
+        if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
+        else v.setSystemUiVisibility(v.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         View above = v.findViewWithTag("top"), below = v.findViewWithTag("bottom"), both = v.findViewWithTag("insets");
         if (both != null) above = below = both;
         View first = top ? above : null, last = bottom ? below : null;

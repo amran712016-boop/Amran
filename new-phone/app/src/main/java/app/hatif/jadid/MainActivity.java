@@ -289,7 +289,7 @@ public final class MainActivity extends Screen {
         d.setContentView(R.layout.add);
         d.getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         d.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        makeRoom(d.findViewById(R.id.outside), false, true);
+        makeRoom(d.getWindow(), d.findViewById(R.id.outside), false, true);
         d.findViewById(R.id.outside).setOnClickListener(v -> d.dismiss());
         Intent store = getPackageManager().getLaunchIntentForPackage("com.android.vending");
         boolean owner = Phone.owner(this);

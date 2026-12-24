@@ -55,7 +55,7 @@ jobs:
       - name: WireGuard server
         run: |
           sudo apt-get install -y -q wireguard-tools imagemagick > /dev/null 2>&1
-          trial/server.sh up /tmp/server.conf && sudo wg show wg-trial && curl -s -m 5 http://10.66.66.1:8080/
+          trial/server.sh up /tmp/server.conf && sudo wg show wg-trial && curl -sS --retry 20 --retry-connrefused --retry-delay 1 -m 40 http://10.66.66.1:8080/
       - name: Emulator
         env: {IMAGE: 'system-images;android-${{ matrix.android }};google_apis_playstore;x86_64'}
         run: |

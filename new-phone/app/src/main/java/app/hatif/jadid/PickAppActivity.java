@@ -84,7 +84,8 @@ public final class PickAppActivity extends Screen {
     private void load() {
         LauncherApps launcher = getSystemService(LauncherApps.class);
         List<Item> l = new ArrayList<>();
-        Set<String> seen = new HashSet<>(Set.of(getPackageName())), have = new HashSet<>();
+        // (the main phone's settings are the new phone's too: a second copy would have no icon there)
+        Set<String> seen = new HashSet<>(Set.of(getPackageName(), "com.android.settings")), have = new HashSet<>();
         Set<String> carriers = new HashSet<>(), good = new HashSet<>();
         for (ResolveInfo r : Address.apps(this)) {
             carriers.add(r.serviceInfo.packageName);

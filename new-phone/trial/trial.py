@@ -711,7 +711,8 @@ def accounts():
 
 
 def by_switch(why):
-    """The new phone is there, and Android has not started it. The user does what this app says."""
+    """The new phone is there, and Android has not started it. The user does what this app says: at the very last, removes it."""
+    there = lambda: find("dock") or find("هاتفك الجديد ناقص")
     icon()
     if not check(f"{why}: the user is told what to do", wait(lambda: find("~لم يبدأ أندرويد الهاتف الجديد") or find("dock"), 60), top() + " " + words()):
         return
@@ -726,7 +727,13 @@ def by_switch(why):
     shot("not-started-switch")
     check("it can be switched off and on there", off and on, f"{off} {on} {flags():x} {words()}")
     icon()
-    if not check("and then the icon leads into it", wait(lambda: find("dock") or find("هاتفك الجديد ناقص"), 60), top() + " " + words()):
+    if int(sh("getprop ro.build.version.sdk")) == 34 and not wait(there, 30):
+        say(f"  Android 14 only takes the apps away with its switch, and starts nothing; noted {flags():x}")
+        start_again()
+        icon()
+        if not wait(there, 60) and not flags() & 0x10:        # (one that has never been ready is not started again)
+            return remove()
+    if not check("and then the icon leads into it", wait(there, 60), top() + " " + words()):
         for line in sh("logcat -d -v time | grep -E 'UserController|UserManager|ActivityManager.*[Uu]ser|QuietMode|User 1[0-9]' | grep -v 'Start proc' | tail -40 | cut -c1-260").splitlines():
             say("  user:", line)
     check("its internet is locked", wait(lambda: carried_by() == (US, "1"), 15), carried_by())
@@ -736,12 +743,17 @@ def by_removal():
     """What Android has left behind will never start, and no app can see or remove it. The user does what this app says."""
     if not check("the user is told what was left, and where to remove it", find("~وبقي منه ملف ناقص"), words()):
         return
+    remove()
+
+
+def remove():
+    """From the app's button to Android's own page, and there the new phone is taken away."""
     shot("left-behind")
     accounts()
     check("and from there it is not far to its removal", by_accounts("~emove work profile"), top() + " " + words())
     shot("left-behind")
     tap("Delete", "Remove", timeout=10, quiet=True)
-    check("what was left can be removed there", wait(lambda: user() is None, 60, 1), top() + " " + words())
+    check("it can be removed there", wait(lambda: user() is None, 60, 1), top() + " " + words())
     icon()
     check("and the app offers to create one again", wait(lambda: find("أنشئ الهاتف الجديد"), 20), words())
 
@@ -820,6 +832,8 @@ def cut_at_once():
         say("  it has started all the same")
     else:
         by_switch("restarted at once")
+        if user() is None:
+            return
     if find("هاتفك الجديد ناقص"):                              # (Android has not given the apps in it their rights)
         shot("broken")
         tap("create")

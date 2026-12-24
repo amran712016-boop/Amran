@@ -513,6 +513,24 @@ def opened(since):
     return took
 
 
+ONWARD = ("Accept & continue", "Accept and continue", "I agree", "Agree", "Agree and continue", "Continue", "Next", "Set up", "Done", "Got it", "OK")
+
+
+def onward(nodes, before=lambda b: None):
+    """Presses what leads on in Android's own screens, if there is anything."""
+    if words(nodes).startswith("(unreadable") and "managedprovisioning" in top():
+        # On Android 9 a picture there never stands still, and nothing beside it can be read. Its button is here:
+        w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
+        sh(f"input tap {w // 2} {h * 67 // 100}")
+    for b in ONWARD:
+        n = find(b, nodes)
+        if n is not None and n["enabled"] == "true":
+            before(b)
+            sh("input tap %d %d" % n.xy)
+            return True
+    return False
+
+
 def create(briefly=False, hard=False):
     icon()
     n = wait(lambda: find("create"), 30)
@@ -534,7 +552,15 @@ def create(briefly=False, hard=False):
     wait(lambda: find("create"), 30)
     tap("create")
     busy, pressed, then, sdk = None, time.time(), clock(), int(sh("getprop ro.build.version.sdk"))
-    buttons, end, last = ("Accept & continue", "Accept and continue", "I agree", "Agree", "Agree and continue", "Continue", "Next", "Set up", "Done", "Got it", "OK"), time.time() + 360, ""
+    end, last = time.time() + (900 if hard else 360), ""
+
+    def load(b):
+        nonlocal busy
+        if b == "Next" and sdk < 31 and not busy and (hard or not briefly):
+            # A device in its first minutes updates its own apps, and until that is done whoever changes anything about apps has to wait.
+            say("  and now the device is busy with its apps")
+            busy = subprocess.Popen(["adb", "shell", "time cmd package compile -m speed -f com.android.chrome"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            time.sleep(1)
     while time.time() < end:
         nodes = ui()
         if find("dock", nodes):
@@ -552,21 +578,8 @@ def create(briefly=False, hard=False):
                 say("   ", line)
             tap("create")
             pressed, then = time.time(), clock()
-        if now.startswith("(unreadable") and "managedprovisioning" in top():
-            # On Android 9 a picture there never stands still, and nothing beside it can be read. Its button is here:
-            w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
-            sh(f"input tap {w // 2} {h * 67 // 100}")
-        for b in buttons:
-            n = find(b, nodes)
-            if n is not None and n["enabled"] == "true":
-                if b == "Next" and sdk < 31 and not busy and (hard or not briefly):
-                    # A device in its first minutes updates its own apps, and until that is done whoever changes anything about apps has to wait.
-                    say("  and now the device is busy with its apps")
-                    busy = subprocess.Popen(["adb", "shell", "time cmd package compile -m speed -f com.android.chrome"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-                    time.sleep(1)
-                sh("input tap %d %d" % n.xy)
-                pressed, then = time.time(), clock()
-                break
+        if onward(nodes, load):
+            pressed, then = time.time(), clock()
         time.sleep(1)
     took = opened(then) or time.time() - pressed
     say(f"  opened {took:.0f} s after the last button")
@@ -581,6 +594,107 @@ def create(briefly=False, hard=False):
     check("Android locks its internet from the start", carried_by() == (US, "1"), carried_by())
     check("the card names the modem's address, the one to stay away from", wait(lambda: (find("modem") or {}).get("text") == at_first["https"].split()[-1], 30), words())
     shot("new-phone-modem")
+
+
+def close_everything():
+    """What the user does with the list of the last apps, and more: neither this app nor Android's own screens for it go on."""
+    for app in {US, *re.findall(r"^\s*\*?\s*(com\.[\w.]*(?:managedprovisioning|clouddpc))$", sh("pm list packages | sed 's/package://'"), re.M)}:
+        sh(f"am force-stop --user 0 {app}")
+
+
+def cut_short():
+    """
+    In the middle of it the user closes everything; or the device starts again, its battery empty. The new phone is there by
+    then, but Android has told nobody, and shows it to no app. The icon still has to lead into it.
+    """
+    def lives():
+        u = user()
+        return u and "RUNNING_UNLOCKED" in state(u)
+    for how in "closed", "restarted":
+        icon()
+        wait(lambda: find("create"), 30)
+        tap("create")
+        end = time.time() + 300
+        while time.time() < end and not lives():
+            if onward(ui()):
+                wait(lives, 6, .2)
+        done = sh("logcat -d | grep -c 'START u.*PROVISIONING_SUCCESSFUL'")
+        say(f"  {how}: user {user()} {state(user())}, over {top()}, said to be done {done} times")
+        close_everything() if how == "closed" else start_again()
+        icon()
+        shot("cut-short")
+        check(f"{how} in the middle of it, and the icon still leads into the new phone", wait(lambda: find("dock"), 90), top() + " " + words())
+        shot("cut-short")
+        check("its internet is locked", carried_by() == (US, "1"), carried_by())
+        for line in sh("logcat -d -v time | grep -E 'NewPhone|Start proc.*hatif.jadid/u1|User 1[0-9] state|PROVISIONING_SUCCESSFUL|has no Vpn'").splitlines()[-14:]:
+            say("  log:", line[:200])
+        delete()
+
+
+def cut_off():
+    """
+    The device goes down right at the start of it, and what Android had begun with never starts. No app can see or remove
+    that. The user has to be told the truth, and get on by what it says.
+    """
+    sdk = int(sh("getprop ro.build.version.sdk"))
+    icon()
+    wait(lambda: find("create"), 30)
+    tap("create")
+    end = time.time() + 300
+    while time.time() < end and user() is None:
+        if onward(ui()):
+            wait(user, 20, .1)
+    if sdk < 31:
+        close_everything()                                    # (there it is one of Android's apps that does it step by step)
+    else:
+        sh("am restart", timeout=60)
+        time.sleep(15)
+        wait(lambda: "auncher" in top(), 200, 2)
+        sh("input keyevent KEYCODE_WAKEUP")
+        sh("wm dismiss-keyguard")
+    u = user()
+    say("  left behind:", u, state(u) if u else "", sh("dumpsys user | grep -A1 'UserInfo{1'"))
+    icon()
+    time.sleep(6)
+    shot("cut-off")
+    say("  what the user sees:", words())
+    if wait(lambda: find("dock") or find("هاتفك يرفض إنشاء مساحة جديدة") or find("أنشئ الهاتف الجديد"), 100) and find("dock"):
+        say("  it has got ready by itself")
+        check("its internet is locked", carried_by() == (US, "1"), carried_by())
+        return
+    shot("cut-off")
+    if sdk >= 31:
+        check("the user is told what was left, and where to remove it", find("~ملف عمل"), words())
+        sh("am start -a android.settings.SYNC_SETTINGS")
+        time.sleep(4)
+        for language in "ar-EG", "en-US":
+            sh(f"cmd locale set-app-locales com.android.settings --user 0 --locales {language}")
+            time.sleep(4)
+            say(f"  Android's settings, {language}:", words())
+            shot("cut-off-settings")
+        for _ in range(3):                                    # (some have the two phones on two pages)
+            if find("~emove work profile"):
+                break
+            tap("Work", timeout=4, quiet=True) or sh("input swipe 300 1300 300 300 200")
+            time.sleep(2)
+        say("  Android's settings:", words())
+        shot("cut-off-settings")
+        if tap("~emove work profile", timeout=5, quiet=True):
+            tap("Delete", "Remove", timeout=10, quiet=True)
+        check("what was left can be removed there", wait(lambda: user() is None, 60, 1), top() + " " + words())
+        icon()
+        wait(lambda: find("أعد المحاولة"), 20)
+    tap("create")
+    end = time.time() + 300
+    while time.time() < end and not find("dock"):
+        nodes = ui()
+        say("  Android's screen:", top(), words(nodes)[:200])
+        if not onward(nodes):
+            tap("Delete", "Remove", timeout=1, quiet=True)
+        time.sleep(1.5)
+    check("and then a new phone can be created", find("dock"), top() + " " + words())
+    check("its internet is locked", carried_by() == (US, "1"), carried_by())
+    shot("cut-off")
 
 
 def births(rounds=5, hard=False):
@@ -1612,8 +1726,8 @@ def real_vpn():
     shot("real-home")
 
 
-everything = [prepare, by_hand, given_up, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, quiet, update, taken_away, delete, elsewhere]
-only_if_asked = [by_hand_in_arabic, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
+everything = [prepare, by_hand, given_up, cut_short, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, quiet, update, taken_away, delete, elsewhere]
+only_if_asked = [by_hand_in_arabic, cut_off, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
 for step in everything + only_if_asked:
     if step.__name__ not in (args.steps or [s.__name__ for s in everything]) or not args.server and step in (server, server_lost, switching):
         continue

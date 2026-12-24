@@ -1,6 +1,7 @@
 package app.hatif.jadid;
 
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.LauncherActivityInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -20,6 +21,7 @@ public final class SetupActivity extends Screen {
     private int waited;
     private long there;                                          // since when the new phone is there and cannot be opened
     private long knocked;                                        // when it was last tried nevertheless
+    private long hoping;                                         // since when one that was begun is waited for
     private final Runnable watching = this::watch;
 
     @Override
@@ -32,7 +34,7 @@ public final class SetupActivity extends Screen {
         this.<ImageView>findViewById(R.id.picture).setImageDrawable(new PhonePicture(dp(90)));
         tap(R.id.create, this::create);
         tap(R.id.details, this::copyDetails);
-        if (Phone.door(this) == null && !Phone.canCreate(this)) refused();
+        if (Phone.door(this) == null && !Phone.canCreate(this)) hope();
     }
 
     @Override
@@ -62,11 +64,41 @@ public final class SetupActivity extends Screen {
 
     /** The new phone may have been created meanwhile, or by an earlier attempt that this screen gave up too soon. */
     private void watch() {
-        if (!enter()) App.ui.postDelayed(watching, 500);
+        if (enter()) return;
+        if (hoping != 0 && SystemClock.elapsedRealtime() - hoping > 60_000) {
+            hoping = 0;
+            refused();
+        }
+        App.ui.postDelayed(watching, 500);
+    }
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences("setup", MODE_PRIVATE);
+    }
+
+    /** Whether Android has begun with a new phone, and nobody has seen the end of it. */
+    private void begun(boolean yes) {
+        if (prefs().getBoolean("begun", false) != yes) prefs().edit().putBoolean("begun", yes).apply();
+    }
+
+    /**
+     * There is none to open, and Android will not create any. When that is because one was cut short, it gets ready by itself
+     * (see {@link Resident}). Unless the device was cut off right at the start: then it is left with one that never starts.
+     */
+    private void hope() {
+        if (!prefs().getBoolean("begun", false)) {
+            refused();
+            return;
+        }
+        hoping = SystemClock.elapsedRealtime();
+        text(R.id.text, getString(R.string.setup_wait));
+        show(R.id.note, false);
+        show(R.id.create, false);
     }
 
     private void create() {
         try {
+            begun(Phone.canCreate(this));
             creating = true;
             startActivityForResult(Phone.create(this, failed % 2 == 0), CREATE);
         } catch (RuntimeException e) {                           // no such screen on this device, or not for us
@@ -79,6 +111,7 @@ public final class SetupActivity extends Screen {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         if (request != CREATE) return;
+        if (Phone.canCreate(this)) begun(false);
         if (result == RESULT_OK) {
             waited = 0;
             waitForIt();
@@ -87,7 +120,8 @@ public final class SetupActivity extends Screen {
         creating = false;
         failed++;
         if (enter()) return;
-        if (failed > 1 || !Phone.canCreate(this)) refused();     // both ways have failed: there may be another one on this device
+        if (!Phone.canCreate(this)) hope();
+        else if (failed > 1) refused();                          // both ways have failed: there may be another one on this device
         else {
             text(R.id.note, getString(R.string.setup_stopped));
             text(R.id.create, getString(R.string.setup_again));
@@ -112,6 +146,7 @@ public final class SetupActivity extends Screen {
     private boolean enter() {
         LauncherActivityInfo door = Phone.door(this);
         if (door == null) return false;
+        begun(false);
         Phone.Behind behind = Phone.behind(this, door);
         long now = SystemClock.elapsedRealtime();
         if (behind != Phone.Behind.READY) {
@@ -135,17 +170,21 @@ public final class SetupActivity extends Screen {
     }
 
     private void refused() {
+        boolean left = prefs().getBoolean("begun", false) && !Phone.canCreate(this);
         int why = !getPackageManager().hasSystemFeature(PackageManager.FEATURE_MANAGED_USERS) ? R.string.refused_never
-                : getSystemService(UserManager.class).getUserProfiles().size() > 1 ? R.string.refused_other : R.string.refused_unknown;
+                : getSystemService(UserManager.class).getUserProfiles().size() > 1 ? R.string.refused_other
+                : left ? R.string.refused_left : R.string.refused_unknown;
         String maker = Build.MANUFACTURER.toLowerCase(Locale.ROOT);
         int instead = maker.contains("samsung") ? R.string.refused_samsung
                 : maker.contains("xiaomi") ? R.string.refused_xiaomi
                 : Build.VERSION.SDK_INT >= 35 ? R.string.refused_private : 0;
         text(R.id.title, getString(R.string.refused_title));
         text(R.id.text, getString(why));
+        if (why == R.string.refused_left) instead = 0;
         findViewById(R.id.note).setVisibility(instead == 0 ? View.GONE : View.VISIBLE);
         if (instead != 0) text(R.id.note, getString(instead));
         text(R.id.create, getString(R.string.setup_again));
+        show(R.id.create, true);
         show(R.id.details, true);
     }
 }

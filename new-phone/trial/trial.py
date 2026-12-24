@@ -1996,7 +1996,7 @@ def update():
 def taken_away():
     """The app is removed from the main phone alone. The new phone stays as it is, and the same file brings back the door to it."""
     u = user()
-    sh(f"pm uninstall --user 0 {US}")
+    sh(f"pm uninstall --user 0 {US}", timeout=240)           # (Android's installer may be busy with other apps)
     check("the app is gone from the main phone", f"package:{US}" not in sh("pm list packages --user 0").split(), "")
     check("and the new phone goes on without it", wait(lambda: can(probe(u, "net"), "https"), 60, 2), f"user {user()}")
     adb("install", "-r", "-t", "--user", "0", *(["--abi", args.abi] if args.abi else []), args.app, timeout=180, check=True)

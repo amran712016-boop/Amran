@@ -271,7 +271,7 @@ def crashes():
 tight = True                                                  # whether Android may be short of memory of its own: see roomy
 
 
-def roomy():
+def roomy(always=False):
     """
     The emulator tells Android 9 and 10 how much memory an app may use when they have already begun to start. Every app there then
     has to do with 16 MB, and so has Android itself, which goes down in the middle of its work; no phone is like that. When Android
@@ -280,7 +280,7 @@ def roomy():
     global tight
     tight = False
     mb = probe(0, "room").get("mb", 0)
-    if not 0 < mb < 64:
+    if not 0 < mb < 64 and not always:
         return
     crashes()
     was = sh("pidof system_server")
@@ -838,6 +838,15 @@ def by_android():
     check("and it is online by itself", wait(lambda: can(probe(u, "net"), "https"), 60, 2), state(u))
 
 
+def android_again():
+    """What roomy does, asked for: is all of it there afterwards?"""
+    roomy(True)
+    u = user()
+    check("Android starts once more without the device", "RUNNING_UNLOCKED" in state(u), f"{u} {state(u)}")
+    icon()
+    check("the icon leads into the new phone", wait(lambda: find("dock"), 60), top() + " " + words())
+
+
 def removed():
     """The very last thing the app says, when Android will not start the new phone: it is removed in Android's own settings."""
     u = user()
@@ -1381,10 +1390,10 @@ def steady():
     Many connections in a row through the SIM and through the server, each time right after a change of source, while this machine
     makes the same ones itself and writes down which of their packets pass it: when one is lost, who has lost it?
     """
-    places = ["1.1.1.1", "1.0.0.1", "8.8.8.8", "9.9.9.9"]
-    log = open("/tmp/steady.txt", "w")
-    dump = subprocess.Popen(["sudo", "tcpdump", "-i", "any", "-nn", "-tt", "-l", "tcp port 443 and (" + " or ".join(f"host {p}" for p in places)
-                             + ") and tcp[tcpflags] & (tcp-syn|tcp-rst) != 0"], stdout=log, stderr=subprocess.DEVNULL)
+    places = ["1.1.1.1", "1.0.0.1", "1.1.1.2", "1.0.0.2", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112"]
+    seen = "/tmp/steady.txt"
+    dump = subprocess.Popen(["sudo", "tcpdump", "-i", "any", "-nn", "-tt", "-S", "-l", "tcp port 443 and (" + " or ".join(f"host {p}" for p in places)
+                             + ") and tcp[tcpflags] & (tcp-syn|tcp-rst) != 0"], stdout=open(seen, "w"), stderr=subprocess.DEVNULL)
 
     def here(seconds, out):
         """The same from this machine, without any phone."""
@@ -1409,34 +1418,48 @@ def steady():
         for t in all:
             t.join()
 
-    def packets(port, place):
-        log.flush()
-        return [x.strip()[:170] for x in open("/tmp/steady.txt", errors="replace") if re.search(rf"\.{port}\b", x) and place in x]
+    def silent(since):
+        """The first packets of connections which got no answer, on each of this machine's interfaces."""
+        asked, answered = {}, set()
+        for x in open(seen, errors="replace"):
+            m = re.match(r"([\d.]+) (\S+)\s+(?:In|Out|P|B|M)\s+IP (\S+) > (\S+): Flags \[(S\.?)\], (?:seq (\d+))?(?:, ack (\d+))?", x)
+            if not m or float(m[1]) < since:
+                continue
+            if m[5] == "S":
+                asked.setdefault((m[2], m[3], m[4], int(m[6])), []).append(f"{float(m[1]) % 1000:.3f}")
+            elif m[7]:
+                answered.add((m[2], m[4], m[3], int(m[7]) - 1))
+        return [" ".join(map(str, k)) + " at " + " ".join(v) for k, v in asked.items() if k not in answered]
 
+    lost = 0
     try:
-        for k in range(8):
+        for k in range(10):
             for source in "sim", "server":
                 address_screen()
                 tap(source)
                 wait(shown, 40)
-                out = {p: [0] for p in places}
+                out, since = {p: [0] for p in places}, time.time()
                 t = threading.Thread(target=here, args=(20, out))
                 t.start()
                 r = probe(user(), "many", ",".join(p + ":443" for p in places) + ";20;500", timeout=70)
                 t.join()
-                say(f"  {k} {source}: this machine itself", out)
+                time.sleep(1)
+                say(f"  {k} {source}: {sum(v[0] for v in out.values())} made by this machine itself, lost:", {p: v[1:] for p, v in out.items() if v[1:]})
+                for x in silent(since):
+                    say("    no answer:", x)
                 for p in places:
-                    for lost in re.findall(r"([\d:.]+) (\d+) \w+", str(r.get(p + ":443", "")).partition("lost")[2]):
-                        say(f"  lost {source} {p} {lost}:", *packets(lost[1], p) or ["no packet of it was seen here"], sep="\n        ")
-                        if source == "server":
-                            say("        ", sh_here(f"sudo grep -E 'sport={lost[1]} ' /proc/net/nf_conntrack | head -4"))
+                    for at, port in re.findall(r"([\d:.]+) (\d+) \w+", str(r.get(p + ":443", "")).partition("lost")[2]):
+                        lost += 1
+                        say(f"    LOST {source} {p} {at} {port}")
+                        for x in open(seen, errors="replace"):
+                            if f".{port} " in x or f".{port}:" in x:
+                                say("       ", x.strip()[:200])
+                        for x in subprocess.run(f"sudo grep -E 'sport={port} ' /proc/net/nf_conntrack | head -4", shell=True, capture_output=True, text=True).stdout.splitlines():
+                            say("       ", x)
     finally:
         subprocess.run(["sudo", "pkill", "tcpdump"])
         dump.wait(10)
-
-
-def sh_here(command):
-    return subprocess.run(command, shell=True, capture_output=True, text=True).stdout.strip()
+    say(f"  lost in all: {lost}")
 
 
 def carrier():
@@ -2071,7 +2094,7 @@ def real_vpn():
 
 
 everything = [prepare, by_hand, given_up, cut_short, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, by_android, quiet, update, taken_away, delete, elsewhere]
-only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, broken, removed, pages, steady, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
+only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, broken, removed, android_again, pages, steady, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
 known = {s.__name__: s for s in everything + only_if_asked}
 for step in [known[s] for s in args.steps] or everything:
     if not args.server and step in (server, server_lost, switching):

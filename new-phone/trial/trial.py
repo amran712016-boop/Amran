@@ -570,6 +570,27 @@ class Patience:
         return time.time() < self.end
 
 
+class Android:
+    """
+    Before version 12 it goes down itself when converting a single app takes it more than ten minutes, and removes what there
+    was of a new phone. Its user finds the home screen then, and begins once more.
+    """
+    def __init__(self):
+        self.process = sh("pidof system_server")
+
+    def went_down(self):
+        now = sh("pidof system_server")
+        if now == self.process:
+            return False
+        say("  Android itself has gone down in the middle of it, and the user begins once more")
+        wait(lambda: "auncher" in top(), 300, 2)
+        self.process = sh("pidof system_server")
+        icon()
+        if wait(lambda: find("create") or find("dock"), 90) and find("create"):
+            tap("create")
+        return True
+
+
 def create(briefly=False, hard=False):
     icon()
     n = wait(lambda: find("create"), 30)
@@ -591,7 +612,7 @@ def create(briefly=False, hard=False):
     wait(lambda: find("create"), 30)
     tap("create")
     busy, pressed, then, sdk = None, time.time(), clock(), int(sh("getprop ro.build.version.sdk"))
-    more, last = Patience(900 if hard else 360), ""
+    more, last, android = Patience(900 if hard else 360), "", Android()
 
     def load(b):
         nonlocal busy
@@ -604,6 +625,9 @@ def create(briefly=False, hard=False):
         nodes = ui()
         if find("dock", nodes):
             break
+        if android.went_down():
+            more, pressed, then = Patience(360), time.time(), clock()
+            continue
         now = words(nodes)
         if now != last and "managedprovisioning" in top():
             say("  Android's screen:", now[:300])
@@ -670,9 +694,12 @@ def cut_short():
         icon()
         wait(lambda: find("create"), 30)
         tap("create")
-        more = Patience(300)
+        more, android = Patience(300), Android()
         while not lives() and more:
             nodes = ui()                                      # (that takes a while)
+            if android.went_down():
+                more = Patience(300)
+                continue
             if not lives() and onward(nodes):
                 wait(lives, 6, .2)
         done = sh("logcat -d | grep -c 'START u.*PROVISIONING_SUCCESSFUL'")

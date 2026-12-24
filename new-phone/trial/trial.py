@@ -794,6 +794,25 @@ def over_wifi(u):
     return total
 
 
+def private_dns():
+    """
+    The user has set "Private DNS" in the main phone, as many do to see fewer advertisements: Android then asks one server
+    for all names, in the new phone too, and only encrypted.
+    """
+    sh("settings put global private_dns_specifier dns.google; settings put global private_dns_mode hostname")
+    time.sleep(2)
+    r = {}
+    for _ in range(4):
+        r = probe(user(), "net")
+        if can(r, "https", "names"):
+            break
+        time.sleep(4)
+    check("with Private DNS set, the new phone is online too", can(r, "https", "names"), r)
+    check("and still has no way around", around(r) and cannot(r, "six", *around(r)), {k: r[k] for k in around(r) + ["six"]})
+    sh("settings put global private_dns_mode opportunistic; settings delete global private_dns_specifier")
+    time.sleep(2)
+
+
 def sim():
     address_screen()
     shot("address")
@@ -816,6 +835,7 @@ def sim():
         say("  the download stopped halfway, bytes by interface", used, "; once more")
     check("a download came through the SIM's own interface and not the Wi-Fi's", d.get("bytes") == 20_000_000 and used.get(n.get("CELLULAR"), 0) > 19e6
           and wifi < 1e6, f"networks {n}, bytes by interface {used}, of the new phone's apps over the Wi-Fi {wifi}, {d.get('bytes', 0) * 8 / 1000 / max(1, d.get('ms', 1)):.0f} Mbit/s")
+    private_dns()
 
 
 def sim_lost():
@@ -903,6 +923,7 @@ def server():
     check("and there is no way around it", around(r) and cannot(r, *around(r)), {k: r[k] for k in around(r)})
     d = probe(user(), "load", "https://speed.cloudflare.com/__down?bytes=20000000", timeout=90)
     check("a large download arrives whole", d.get("bytes") == 20_000_000, f"{d.get('bytes', 0) * 8 / 1000 / max(1, d.get('ms', 1)):.0f} Mbit/s")
+    private_dns()
 
 
 def server_lost():

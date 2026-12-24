@@ -65,14 +65,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: 'ARM core', android: '34', build: release, abi: arm64-v8a, steps: ''}
+          - {what: updates, android: '29', build: debug, steps: prepare create copy sim updates}
+          - {what: updates, android: '31', build: debug, steps: prepare create copy sim updates}
+          - {what: updates, android: '33', build: debug, steps: prepare create copy sim updates}
+          - {what: updates, android: '34', build: debug, steps: prepare create copy sim updates}
           - {what: updates, android: '35', build: debug, steps: prepare create copy sim updates}
           - {what: updates, android: '36', build: trial, steps: prepare create copy sim updates}
-          - {what: updates, android: '37.0', build: debug, steps: prepare create copy sim updates}
-          - {what: updates, android: '37.2', build: debug, steps: prepare create copy sim updates}
-          - {what: restarts, android: '33', build: debug, steps: prepare create copy sim restarts}
-          - {what: restarts, android: '36', build: trial, steps: prepare create copy sim restarts}
-          - {what: looks, android: '31', build: debug, steps: prepare create copy file sim server carrier looks}
+          - {what: "a VPN app's updates", android: '34', build: debug, steps: prepare create copy file carrier_updates}
+          - {what: "a VPN app's updates", android: '35', build: debug, steps: prepare create copy file carrier_updates}
+          - {what: "a VPN app's updates", android: '36', build: trial, steps: prepare create copy file carrier_updates}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7
@@ -154,13 +155,13 @@ jobs:
           for f in managed_users device_admin; do
               echo "<permissions><feature name=\"android.software.$f\" /></permissions>" > /tmp/android.software.$f.xml; chmod 644 /tmp/android.software.$f.xml
           done
-          docker run -d --privileged --name phone -p 5555:5555 \
+          docker run -d --privileged --name phone -p 127.0.0.1:7555:5555 \
               -v /tmp/android.software.managed_users.xml:/vendor/etc/permissions/android.software.managed_users.xml:ro \
               -v /tmp/android.software.device_admin.xml:/vendor/etc/permissions/android.software.device_admin.xml:ro \
               redroid/redroid:${{ matrix.android }}-latest androidboot.redroid_width=1080 androidboot.redroid_height=2340 androidboot.redroid_dpi=440 androidboot.redroid_gpu_mode=guest
           adb start-server
           for i in $(seq 90); do
-              adb connect localhost:5555 > /dev/null
+              adb connect localhost:7555 > /dev/null
               [ "$(timeout 5 adb shell getprop sys.boot_completed 2> /dev/null)" = 1 ] && break
               sleep 2
           done

@@ -54,13 +54,19 @@ class MainActivity : ComponentActivity(), Hands {
     private var waiting: Triple<WebDevice, String?, Long>? = null
 
     private val askSpace = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        if (r.resultCode == RESULT_OK) {
-            desk.route = Desk.Route.MAIN
-            desk.expect()
-        } else {
-            Crash.note(this, "usual way: result ${r.resultCode}", null)
-            toast("لم يُنشئ أندرويد المساحة. جرّب طريقة أخرى من القائمة.")
+        // Android may report a cancel although the space is there, and may need a moment when it is: look for ourselves.
+        lifecycleScope.launch {
+            val patience = if (r.resultCode == RESULT_OK) 60_000L else 5_000L
+            val there = withTimeoutOrNull(patience) {
+                while (Space.seen(this@MainActivity).isEmpty()) delay(600)
+                true
+            }
             desk.refresh()
+            if (there == true) desk.route = Desk.Route.MAIN
+            else {
+                Crash.note(this@MainActivity, "usual way: result ${r.resultCode}", null)
+                toast("لم يُنشئ أندرويد المساحة. جرّب طريقة أخرى من القائمة.")
+            }
         }
     }
     private val askVpn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->

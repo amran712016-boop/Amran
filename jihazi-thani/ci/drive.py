@@ -10,13 +10,14 @@ only = sys.argv[3].split(",") if len(sys.argv) > 3 else None
 
 
 def start(user="0", extra=""):
-    sh("am start --user %s -n %s/.MainActivity %s" % (user, PKG, extra))
+    sh("am start --user %s -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n %s/.MainActivity %s" % (user, PKG, extra))
     time.sleep(2.5)
 
 
 def fresh(user="0"):
     """Our own screen with its three tabs in sight, wherever the last step left off."""
     start(user)
+    allow_notes()
     for _ in range(5):
         ns = nodes()
         if find("^الفحص$", ns) and find("^العنوان$", ns):
@@ -68,8 +69,14 @@ def network():
 
 def allow_notes():
     if find("(?i)send you notifications"):
-        shot("notes")
+        if not allow_notes.seen:
+            shot("notes")
+        allow_notes.seen = True
         tap("^Allow$", 4, 0)
+        time.sleep(1)
+
+
+allow_notes.seen = False
 
 
 # ---------------------------------------------------------------- the phone's side
@@ -722,7 +729,7 @@ for step in ALL:
 lc = adb("logcat", "-d", timeout=120)
 own = [l for l in lc.split("\n") if re.search(r"AndroidRuntime|jihaz|ManagedProvisioning|WifiNetworkFactory|adbd|DevicePolicy|Vpn", l)]
 open(OUT + "/logcat_own.txt", "w", encoding="utf-8").write("\n".join(own[-6000:]))
-crash = [l for l in lc.split("\n") if re.search(r"FATAL EXCEPTION|ANR in app.jihaz", l)]
+crash = [l for l in lc.split("\n") if re.search(r"AndroidRuntime: Process: app\.jihaz\.thani|ANR in app\.jihaz\.thani|Fatal signal.*jihaz", l)]
 check("no crash and no freeze anywhere", not crash, crash[:5])
 root()
 say("app log, phone:", sh("cat /data/data/%s/files/log.txt" % PKG)[:4000])

@@ -151,16 +151,16 @@ object Space {
             UserManager.DISALLOW_APPS_CONTROL, UserManager.DISALLOW_MODIFY_ACCOUNTS, UserManager.DISALLOW_CONFIG_VPN,
             UserManager.DISALLOW_CONFIG_LOCATION, UserManager.DISALLOW_SHARE_INTO_MANAGED_PROFILE,
         )) step(r) { d.clearUserRestriction(a, r) }
-        val both = DevicePolicyManager.FLAG_PARENT_CAN_ACCESS_MANAGED or DevicePolicyManager.FLAG_MANAGED_CAN_ACCESS_PARENT
+        // Copies travel one way, from the phone inwards; shared files travel both ways.
         step("copy way") {
-            d.addCrossProfileIntentFilter(a, IntentFilter(COPY).apply { addCategory(Intent.CATEGORY_DEFAULT) }, both)
+            d.addCrossProfileIntentFilter(a, IntentFilter(COPY).apply { addCategory(Intent.CATEGORY_DEFAULT) }, DevicePolicyManager.FLAG_MANAGED_CAN_ACCESS_PARENT)
         }
         step("share way") {
             val f = IntentFilter(Intent.ACTION_SEND)
             f.addAction(Intent.ACTION_SEND_MULTIPLE)
             f.addCategory(Intent.CATEGORY_DEFAULT)
             f.addDataType("*/*")
-            d.addCrossProfileIntentFilter(a, f, both)
+            d.addCrossProfileIntentFilter(a, f, DevicePolicyManager.FLAG_PARENT_CAN_ACCESS_MANAGED or DevicePolicyManager.FLAG_MANAGED_CAN_ACCESS_PARENT)
         }
         step("contacts apart") {
             d.setCrossProfileCallerIdDisabled(a, true)

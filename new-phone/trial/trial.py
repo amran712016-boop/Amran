@@ -221,6 +221,68 @@ def prepare():
     check("the main phone is online (before anything)", can(r, "https", "tcp"), r)
 
 
+# Phones differ: name, how to make this one into such a phone, and how to undo it.
+SMALL = "small", ("wm size 720x1280", "wm density 320", "settings put system font_scale 1.3"), ("settings put system font_scale 1.0", "wm density reset", "wm size reset")
+DARK = "dark", ("cmd uimode night yes",), ("cmd uimode night no",)
+SIDEWAYS = "sideways", ("settings put system accelerometer_rotation 0", "settings put system user_rotation 1"), ("settings put system user_rotation 0",)
+
+
+def turned_into(phone):
+    """Runs the body of a "for" once on such a phone, and gives its name."""
+    name, on, off = phone
+    for c in on:
+        sh(c)
+    time.sleep(4)
+    try:
+        yield name
+    finally:
+        for c in off:
+            sh(c)
+        time.sleep(4)
+
+
+def fits(*what):
+    """Whether all of these can be seen and tapped without scrolling."""
+    nodes = ui()
+    found = [find(w, nodes) for w in what]
+    h = max([int(n["bounds"].split(",")[-1].rstrip("]")) for n in nodes] or [0])
+    boxes = [list(map(int, re.findall(r"-?\d+", n["bounds"]))) if n else None for n in found]
+    return all(b and b[3] - b[1] > 20 and b[3] <= h for b in boxes) and boxes
+
+
+def reach(what):
+    """Scrolls down until it is on the screen."""
+    for _ in range(6):
+        if fits(what):
+            return
+        w, h = (max(int(n["bounds"].rstrip("]").split("[")[-1].split(",")[k]) for n in ui()) for k in (0, 1))
+        sh(f"input swipe {w // 2} {h * 3 // 4} {w // 2} {h // 4} 300")
+        time.sleep(1)
+
+
+def looks():
+    for phone in SMALL, DARK, SIDEWAYS:
+        for name in turned_into(phone):
+            home()
+            wait(shown, 30)
+            check(f"{name}: the home screen has room for everything", fits("clock", "address", "apps", "dock"), words())
+            shot(f"{name}-home")
+            tap("أضف تطبيقًا")
+            wait(lambda: find("copy"), 10)
+            check(f"{name}: so has the sheet for adding apps", find("store") and find("copy") and find("file"), words())
+            shot(f"{name}-add")
+            sh("input keyevent KEYCODE_BACK")
+            address_screen()
+            wait(shown, 20)
+            shot(f"{name}-address")
+            settings()
+            reach("delete")
+            tap("delete")
+            check(f"{name}: and the question before deleting", wait(lambda: fits("yes", "no"), 10), words())
+            shot(f"{name}-ask")
+            tap("no")
+
+
 def create():
     icon()
     n = wait(lambda: find("create"), 30)
@@ -228,6 +290,14 @@ def create():
         say("  ", sh("logcat -d -s ActivityTaskManager NewPhone AndroidRuntime:E | tail -40"))
     check("the first screen", n and "أنشئ" in n["text"], words())
     shot("first-screen")
+    if not args.real_vpn:
+        for phone in SMALL, DARK, SIDEWAYS:
+            for name in turned_into(phone):
+                icon()
+                check(f"{name}: the first screen fits", wait(lambda: fits("title", "create"), 15) or name == "sideways" and find("title"), words())
+                shot(f"{name}-first-screen")
+    icon()
+    wait(lambda: find("create"), 30)
     tap("create")
     buttons, end, last = ("Accept & continue", "Accept and continue", "I agree", "Agree", "Agree and continue", "Continue", "Next", "Set up", "Done", "Got it", "OK"), time.time() + 240, ""
     while time.time() < end:
@@ -400,6 +470,18 @@ def shown():
     return n and re.fullmatch(r"[0-9a-f.:]{7,}", n["text"]) and n["text"]
 
 
+def over_wifi(u):
+    """The bytes Android has counted for this phone's apps on the Wi-Fi itself. (The main phone's apps download there whenever they like.)"""
+    total, counts = 0, False
+    for line in sh("dumpsys netstats --poll --uid", timeout=60).splitlines():
+        m = re.search(r"ident=\[(.*)\] uid=(-?\d+) ", line)
+        if m:
+            counts = int(m[2]) // 100_000 == u and re.search(r"\btype=(WIFI|1)\b", m[1])
+        elif counts:
+            total += sum(map(int, re.findall(r"\brb=(\d+)", line)))
+    return total
+
+
 def sim():
     address_screen()
     shot("address")
@@ -411,12 +493,12 @@ def sim():
     check("apps in the new phone are online", can(r, "https", "names", "tcp", "udp") and "vpn" in r.get("active", ""), r)
     check("and have no way around the SIM", around(r) and cannot(r, "six", *around(r)), {k: r[k] for k in around(r) + ["six"]})
     check("the address on the screen is the one sites see", ip and r.get("https", "").endswith(str(ip)), f"{ip} / {r.get('https')}")
-    n, before = networks(), counters()
+    n, before, wifi = networks(), counters(), over_wifi(user())
     d = probe(user(), "load", "https://speed.cloudflare.com/__down?bytes=20000000", timeout=90)
-    after = counters()
+    after, wifi = counters(), over_wifi(user()) - wifi
     used = {i: after.get(i, 0) - before.get(i, 0) for i in after if after.get(i, 0) - before.get(i, 0) > 200_000}
     check("a download came through the SIM's own interface and not the Wi-Fi's", d.get("bytes") == 20_000_000 and used.get(n.get("CELLULAR"), 0) > 19e6
-          and used.get(n.get("WIFI"), 0) < 3e6, f"networks {n}, bytes by interface {used}, {d.get('bytes', 0) * 8 / 1000 / max(1, d.get('ms', 1)):.0f} Mbit/s")
+          and wifi < 1e6, f"networks {n}, bytes by interface {used}, of the new phone's apps over the Wi-Fi {wifi}, {d.get('bytes', 0) * 8 / 1000 / max(1, d.get('ms', 1)):.0f} Mbit/s")
 
 
 def sim_lost():
@@ -439,37 +521,48 @@ def sim_lost():
 
 
 def crash():
-    u = user()
+    """The process that carries the connection ends, as after a mistake in it or when a device saves its battery."""
+    u, last = user(), 0
 
     def pid():
         return (re.search(rf"u{u}_\S+\s+(\d+)\s.*{US}$", sh("ps -A -o USER,PID,NAME"), re.M) or [0, 0])[1]
 
-    def end(signal):
-        before = pid()
-        sh("logcat -c")
-        sh(f"run-as {US} --user {u} kill -{signal} {before} || su 0 kill -{signal} {before}")     # (a debug build; a debug Android)
-        return before and wait(lambda: pid() != before, 10) and before
-
     def online():
         return can(probe(u, "net"), "https")
 
-    for signal, how in ("KILL", "ended to save memory"), ("ABRT", "crashed"):
-        if not end(signal):                                   # (a release build on an Android as it is sold: nobody may do this to it)
-            say("  skipped: the tunnel's process cannot be ended here:", sh(f"run-as {US} --user {u} id 2>&1; su 0 id 2>&1")[:300])
-            return
+    def end():
+        nonlocal last
+        time.sleep(max(0, last + 65 - time.time()))           # (Android gives an app up that crashes twice in a minute)
+        before, last = pid(), time.time()
+        sh(f"run-as {US} --user {u} kill -ABRT {before}")
+        if not before or not wait(lambda: pid() != before, 10):
+            return False
         r = probe(u, "net")
-        check(f"{how}: there is no way around", "error" not in r and cannot(r, "six", *around(r)) and (can(r, "https") == ("vpn" in r["active"])), r)
-        ok = wait(online, 45, 3)
-        say(f"  {how}: Android", "started it again by itself" if ok else "did not start it again by itself")
-        say(sh("logcat -d -v time | grep hatif | grep -vE 'hatif.probe|PROBE|DEBUG|nativeloader|ActivityTaskManager' | head -40"))
-        say(sh(f"dumpsys activity services {US} | grep -E 'ServiceRecord|created=|startRequested|crashCount|estart|onnections' | head -20"))
-        if not ok:
-            sh(f"cmd jobscheduler run -f -u {u} {US} 1")      # (what Android does every quarter of an hour)
-            check(f"{how}: it is started again within a quarter of an hour", wait(online, 40, 3))
-    end("ABRT")
-    time.sleep(5)
-    home()
-    check("opening the new phone connects it", wait(online, 40, 3))
+        check("right after a crash there is no way around", "error" not in r and cannot(r, "six", *around(r)) and (not can(r, "https") or "vpn" in r["active"]), r)
+        return True
+
+    before = pid()
+    sh(f"am force-stop --user {u} {US}")
+    time.sleep(2)
+    say("  stopped by force:", "no, Android protects it" if pid() == before else "yes")
+    if end():
+        time.sleep(20)
+        say("  after a crash Android", "started it again by itself" if online() else "did not start it again by itself")
+        sh(f"cmd jobscheduler run -f -u {u} {US} 1")          # (what Android does every quarter of an hour)
+        check("after a crash it is started again within a quarter of an hour", wait(online, 40, 3))
+        end()
+        home()
+        check("or when the new phone is opened", wait(online, 40, 3))
+    else:                                                     # (a release build on an Android as it is sold)
+        say("  its process cannot be ended here:", sh(f"run-as {US} --user {u} id 2>&1")[:300])
+    address_screen()
+    shot("battery")
+    tap("battery_allow")
+    tap("Allow", "ALLOW")
+    check("Android lets it run in the background", wait(lambda: US in sh("dumpsys deviceidle whitelist"), 10), top() + " " + words())
+    check("and is not asked again", wait(lambda: find("sim_mark"), 10) and not find("battery_allow"), words())
+    if end():
+        check("then Android itself starts it again after a crash", wait(online, 45, 3))
 
 
 def server():
@@ -511,6 +604,23 @@ def server_lost():
     subprocess.run(args.server_on, shell=True, check=True)
     ok = wait(lambda: can(probe(user(), "net"), "https"), 90, 2)
     check("and it is back by itself when the server is", ok)
+
+
+def switching():
+    """The source changed again and again, faster than Android is done with the one before."""
+    address_screen()
+    tap("sim")
+    wait(shown, 40)
+    a, b = find("sim").xy, find("server").xy
+    for pause in 0, 0.4, 1.5:
+        sh("; ".join(f"input tap {x} {y}; sleep {pause}" for _ in range(4) for x, y in (b, a)), timeout=60)
+    address_screen()
+    say("  chosen in the end:", words()[:200])
+    tap("sim")
+    ok = wait(lambda: can(probe(user(), "net"), "https"), 40, 2)
+    check("after many changes in a row everything is online", ok)
+    r = probe(user(), "net")
+    check("through the tunnel", can(r, "https", "names", "tcp", "udp") and "from 172.19.0.1" in r["tcp"] and cannot(r, "six", *around(r)), r)
 
 
 def carrier():
@@ -701,7 +811,7 @@ def elsewhere():
 def real_vpn():
     """A VPN app people use: from the main phone into the new one, and connected there without an account."""
     before = sh("pm list packages --user 0").split()
-    adb("install", "-r", "-g", args.real_vpn, timeout=300, check=True)
+    adb("install", "-r", "-g", "--user", "0", args.real_vpn, timeout=300, check=True)
     app = (set(sh("pm list packages --user 0").split()) - set(before)).pop().removeprefix("package:")
     address_screen()
     for _ in range(4):
@@ -750,9 +860,9 @@ def real_vpn():
     shot("real-home")
 
 
-everything = [prepare, create, copy, locked, file, sim, sim_lost, crash, server, server_lost, carrier, isolation, sharing, arabic, power, reboot, update, delete, elsewhere, real_vpn]
+everything = [prepare, create, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, arabic, looks, power, reboot, update, delete, elsewhere, real_vpn]
 for step in everything:
-    if step.__name__ not in (args.steps or [s.__name__ for s in everything if s is not real_vpn]) or not args.server and step in (server, server_lost):
+    if step.__name__ not in (args.steps or [s.__name__ for s in everything if s is not real_vpn]) or not args.server and step in (server, server_lost, switching):
         continue
     say("==", step.__name__)
     try:

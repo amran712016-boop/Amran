@@ -16,7 +16,8 @@ import android.widget.TextView;
  */
 final class AddressCard {
     private static final int GOOD = 0xFF7BE0AE, BUSY = 0xFFF5C77E, BAD = 0xFFF5A08E;
-    private static final long FRESH = 60_000;
+    /** How long an answer counts. An app may have been told to use another server since. */
+    private static final long FRESH = 60_000, FRESH_OF_AN_APP = 10_000, NO_ANSWER = 5_000;
     // Kept between screens, so that going back and forth asks nothing again.
     private static volatile Lookup.Answer ours, modem;
     private static volatile boolean modemIsSim;
@@ -59,11 +60,13 @@ final class AddressCard {
     }
 
     void pause() {
+        App.ui.removeCallbacks(changed);
         Tunnel.unwatch(changed);
         networks.unregisterNetworkCallback(watching);
+        watching = null;
     }
 
-    private boolean connected() {
+    boolean connected() {
         Address.Source s = Address.source(screen);
         if (s == Address.Source.NONE || Lookup.ofApps(networks) == null) return false;
         return s == Address.Source.APP || Tunnel.state == Tunnel.State.ON;
@@ -73,8 +76,9 @@ final class AddressCard {
         if (screen.isDestroyed()) return;
         Address.Source s = Address.source(screen);
         boolean none = s == Address.Source.NONE, on = connected();
-        String now = s + Address.detail(screen) + Lookup.ofApps(networks) + Lookup.ofModem(networks);
-        if (on && !asking && (!now.equals(askedFor) || SystemClock.elapsedRealtime() - asked > FRESH)) ask(now);
+        String now = s + Address.detail(screen) + Lookup.ofApps(networks) + Lookup.ofModem(networks) + Tunnel.times;
+        long fresh = ours == null ? NO_ANSWER : s == Address.Source.APP ? FRESH_OF_AN_APP : FRESH;
+        if (on && !asking && (!now.equals(askedFor) || SystemClock.elapsedRealtime() - asked > fresh)) ask(now);
         Lookup.Answer a = on && now.equals(askedFor) ? ours : null, m = now.equals(askedFor) ? modem : null;
         boolean same = a != null && m != null && a.ip().equals(m.ip());
 
@@ -138,10 +142,10 @@ final class AddressCard {
                 modem = m;
                 modemIsSim = sim;
                 askedFor = what;
-                // An answer that did not come is asked for again soon, the next time something changes.
-                asked = a == null ? SystemClock.elapsedRealtime() - FRESH + 5_000 : SystemClock.elapsedRealtime();
+                asked = SystemClock.elapsedRealtime();
                 asking = false;
                 show();
+                if (a == null && watching != null) App.ui.postDelayed(changed, NO_ANSWER + 1_000);
             });
         });
     }

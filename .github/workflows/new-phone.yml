@@ -28,7 +28,7 @@ jobs:
       - name: Network core, tested on a real tun interface
         run: set -o pipefail; cd core && go vet . && sudo -E env "PATH=$PATH" go test -count=1 -v . | grep -vE '^=== '
       - name: App, its unit tests and lint
-        run: ./gradlew --console=plain :app:assembleDebug :app:assembleRelease :app:assembleTrial :app:testDebugUnitTest :app:lintDebug :probe:assembleDebug -Pabis=x86_64,arm64-v8a,armeabi-v7a
+        run: ./gradlew --console=plain :app:assembleDebug :app:assembleRelease :app:assembleTrial :app:testDebugUnitTest :app:lintDebug :probe:assembleDebug
       - name: Lint's remarks
         if: always()
         run: sed -n '1,120p' app/build/reports/lint-results-debug.txt || true
@@ -50,6 +50,7 @@ jobs:
           - {android: '29', build: release}
           - {android: '30', build: debug}
           - {android: '34', build: debug}
+          - {android: '35', build: release}
           - {android: '36', build: trial}
           - {android: '37.0', build: debug}
           - {android: '34', build: debug, vpn: ch.protonvpn.android}
@@ -100,7 +101,11 @@ jobs:
       - name: Try it out
         run: |
           sleep 15
-          timeout 2100 python3 -u trial/trial.py --app apks/app/build/outputs/apk/${{ matrix.build }}/app-${{ matrix.build }}.apk \
+          app=apks/app/build/outputs/apk/${{ matrix.build }}/app-${{ matrix.build }}.apk
+          # The very file people are given, not one like it.
+          if [ ${{ matrix.build }} = release ] && [ -f release/new-phone.apk ]; then app=release/new-phone.apk; fi
+          sha256sum $app
+          timeout 2100 python3 -u trial/trial.py --app $app \
               --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
               --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on' \
               ${{ matrix.vpn && '--real-vpn /tmp/vpn.apk prepare create real_vpn' }}

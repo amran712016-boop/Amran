@@ -71,9 +71,9 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
 }
 
-// The network core (../core, in Go). The phones people use are ARM; x86_64 is only for the emulator:
-//   gradle :app:assembleDebug -Pabis=x86_64
-def abis = (project.findProperty('abis') ?: 'arm64-v8a,armeabi-v7a').toString().split(',')
+// The network core (../core, in Go). The phones people use are ARM. The released file has x86_64 too, so that the emulator
+// can try out that very file. For a quick build:  gradle :app:assembleDebug -Pabis=x86_64
+def abis = (project.findProperty('abis') ?: 'arm64-v8a,armeabi-v7a,x86_64').toString().split(',')
 def core = tasks.register('core', Exec) {
     def out = layout.buildDirectory.dir("core/${abis.join('+')}")
     inputs.files(fileTree('../core') { include '*.go', 'go.mod', 'go.sum', 'build.sh' })

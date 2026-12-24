@@ -33,14 +33,20 @@ public final class Tunnel extends VpnService {
     /** WireGuard shakes hands again every two minutes while a connection is alive. */
     private static final int DEAD_AFTER = 200;
 
+    private static final String AGAIN = "again";
+    private static final Object LATER = new Object();   // marks what waits its time, to be able to drop it
+
     static volatile State state = State.OFF;
     /** What the user can do about it, or empty. */
     static volatile String note = "";
+    /** How many times it has connected. Each time may give another address. */
+    static volatile int times;
     private static volatile int core;
     private static final Set<Runnable> watchers = new CopyOnWriteArraySet<>();
 
     private static volatile Tunnel running;
     private final Runnable looking = this::look;
+    private volatile int started;                       // Android's number for the last time it was started
     private HandlerThread thread;
     private Handler work;                               // everything below happens on this one thread
     private ConnectivityManager networks;
@@ -55,8 +61,12 @@ public final class Tunnel extends VpnService {
 
     /** Connects, or connects again after a change of source. Call it from a screen: Android ignores others. */
     static void start(Context c) {
+        start(c, AGAIN);
+    }
+
+    private static void start(Context c, String how) {
         try {
-            c.startService(new Intent(c, Tunnel.class));
+            c.startService(new Intent(c, Tunnel.class).setAction(how));
         } catch (IllegalStateException e) {
             App.note("start the tunnel", e);            // Android starts it itself in the new phone
         }
@@ -65,7 +75,7 @@ public final class Tunnel extends VpnService {
     /** The same, unless it is connected already or on its way. For whoever opens a screen to see why nothing works. */
     static void ensure(Context c) {
         Address.Source s = Address.source(c);
-        if (state == State.OFF && !Phone.off(c) && (s == Address.Source.SIM || s == Address.Source.SERVER)) start(c);
+        if (state == State.OFF && !Phone.off(c) && (s == Address.Source.SIM || s == Address.Source.SERVER)) start(c, null);
     }
 
     static void watch(Runnable r) {
@@ -86,6 +96,7 @@ public final class Tunnel extends VpnService {
 
     private static void set(State s, String why) {
         if (state == s && note.equals(why)) return;
+        if (s == State.ON && state != s) times++;
         state = s;
         note = why;
         for (Runnable r : watchers) App.ui.post(r);
@@ -105,55 +116,77 @@ public final class Tunnel extends VpnService {
 
     @Override
     public int onStartCommand(Intent i, int flags, int id) {
-        work.post(this::connect);
+        boolean again = i != null && AGAIN.equals(i.getAction());
+        started = id;
+        work.post(() -> {
+            // (Android starts it too, and a screen may open at that very moment: once is enough)
+            if (again || core == 0 && held < 0) connect();
+        });
         return START_STICKY;
     }
 
     @Override
     public void onRevoke() {
+        int id = started;
         work.post(() -> {
             end();
             set(State.OFF, "");
-            stopSelf();
+            stopSelf(id);                               // (unless it has been started again since)
         });
     }
 
     @Override
     public void onDestroy() {
         running = null;
-        work.post(this::end);
+        work.post(() -> {
+            end();
+            set(State.OFF, "");
+        });
         thread.quitSafely();
-        set(State.OFF, "");
         super.onDestroy();
     }
 
     private void connect() {
-        end();
+        forget();
+        int id = started, oldCore = core, oldHeld = held;
+        core = 0;
+        held = -1;
         switch (Phone.off(this) ? Address.Source.NONE : Address.source(this)) {
             case SIM -> sim();
             case SERVER -> server();
             default -> {
                 set(State.OFF, "");
-                stopSelf();
+                stopSelf(id);
             }
         }
+        // Not before the new interface is there. The other way round Android may take the new one for the old one, which has
+        // the same name, and leave the apps with a connection that leads nowhere.
+        close(oldCore, oldHeld);
     }
 
     private void end() {
-        work.removeCallbacksAndMessages(null);
+        forget();
+        int oldCore = core, oldHeld = held;
+        core = 0;
+        held = -1;
+        close(oldCore, oldHeld);
+    }
+
+    private void forget() {
+        work.removeCallbacksAndMessages(LATER);
         if (watching != null) networks.unregisterNetworkCallback(watching);
         watching = null;
         through = null;
-        int old = core;
-        core = 0;
         since = 0;                                      // (only a WireGuard server is asked whether it still answers)
-        if (old != 0) Core.stop(old);
+    }
+
+    private static void close(int core, int held) {
+        if (core != 0) Core.stop(core);
         if (held >= 0) try {
             ParcelFileDescriptor.adoptFd(held).close();
         } catch (IOException e) {
             App.note("close the tunnel", e);
         }
-        held = -1;
     }
 
     private Builder builder(int mtu) {
@@ -229,6 +262,7 @@ public final class Tunnel extends VpnService {
         // Before the server is even looked for: Android keeps this service running only while it has an interface.
         held = establish(config);
         if (held < 0) return;
+        setUnderlyingNetworks(null);                    // whatever the main phone uses, and no longer the SIM
         set(State.WAITING, getString(R.string.server_waiting));
         watching = new ConnectivityManager.NetworkCallback() {
             @Override
@@ -270,7 +304,7 @@ public final class Tunnel extends VpnService {
         String ip = resolve(config.peers.get(0).host);
         if (ip == null) {
             set(State.WAITING, getString(R.string.server_unknown, config.peers.get(0).host));
-            work.postDelayed(() -> open(config), 5_000);
+            work.postDelayed(() -> open(config), LATER, 5_000);
             return;
         }
         int fd = held;
@@ -282,7 +316,7 @@ public final class Tunnel extends VpnService {
         }
         since = heardAt = System.currentTimeMillis();
         heard = sentThen = silent = 0;
-        work.postDelayed(looking, LOOK_SOON);
+        work.postDelayed(looking, LATER, LOOK_SOON);
     }
 
     private String resolve(String host) {
@@ -321,6 +355,6 @@ public final class Tunnel extends VpnService {
             return;
         }
         work.removeCallbacks(looking);
-        work.postDelayed(looking, state == State.WAITING && shake == 0 ? LOOK_SOON : watchers.isEmpty() ? LOOK_LATER : LOOK_WATCHED);
+        work.postDelayed(looking, LATER, state == State.WAITING && shake == 0 ? LOOK_SOON : watchers.isEmpty() ? LOOK_LATER : LOOK_WATCHED);
     }
 }

@@ -17,7 +17,7 @@
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/cancel"
+            android:contentDescription="@string/back"
             android:src="@drawable/ic_back"
             android:tint="@color/ink" />
 
@@ -54,6 +54,55 @@
 
                 <include layout="@layout/address_widget" />
             </FrameLayout>
+
+            <LinearLayout
+                android:id="@+id/battery"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/card"
+                android:gravity="center_vertical"
+                android:paddingBottom="14dp"
+                android:paddingEnd="18dp"
+                android:paddingStart="18dp"
+                android:paddingTop="14dp"
+                android:visibility="gone">
+
+                <ImageView
+                    style="@style/RowIcon"
+                    android:src="@drawable/ic_battery"
+                    android:tint="@color/brand" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/Head"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/battery_title" />
+
+                    <TextView
+                        style="@style/Body"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/battery_text"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/battery_allow"
+                    style="@style/Button.Soft"
+                    android:layout_width="wrap_content"
+                    android:layout_marginStart="14dp"
+                    android:minHeight="48dp"
+                    android:minWidth="84dp"
+                    android:text="@string/battery_allow"
+                    android:textSize="15sp" />
+            </LinearLayout>
 
             <TextView
                 style="@style/Head"

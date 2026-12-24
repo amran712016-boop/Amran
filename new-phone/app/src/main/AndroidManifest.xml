@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!-- (for Keeper to go on after a restart) -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- (Android then starts the connection again at once when it has ended it; asked for on the address screen) -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- What this app sends between the two phones, no other app may send. -->
     <permission

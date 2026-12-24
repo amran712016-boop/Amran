@@ -81,6 +81,7 @@
     <string name="open">افتح</string>
     <string name="done">تم</string>
     <string name="cancel">إلغاء</string>
+    <string name="back">رجوع</string>
 
     <!-- The address -->
     <string name="address_title">عنوان الإنترنت</string>
@@ -95,6 +96,10 @@
     <string name="source_server_text">عنوان الخادم الذي تملكه أو تشترك فيه، في أي بلد.</string>
     <string name="source_app">تطبيق VPN</string>
     <string name="source_app_text">مثل Proton VPN المجاني. انسخه من هاتفك إلى هنا ثم اختره.</string>
+    <string name="source_app_sign_in">إذا طلب تسجيل الدخول في المتصفح، فاختر الشريحة حتى تسجّل، ثم عد إلى هنا واختره.</string>
+    <string name="battery_title">ليبقى متصلًا دائمًا</string>
+    <string name="battery_text">اسمح له بالعمل في الخلفية، كي لا يوقفه هاتفك لتوفير البطارية.</string>
+    <string name="battery_allow">اسمح</string>
     <string name="server_add">أضف خادمًا</string>
     <string name="server_remove">إزالة «%s»؟</string>
     <string name="vpn_copy">انسخ تطبيق VPN من هاتفك</string>

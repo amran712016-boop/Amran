@@ -1,11 +1,14 @@
 package app.hatif.jadid;
 
+import android.annotation.SuppressLint;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.net.Uri;
 import android.net.VpnService;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.telephony.TelephonyManager;
 import android.view.View;
@@ -56,6 +59,7 @@ public final class AddressActivity extends Screen {
                 }
             }
         });
+        tap(R.id.battery_allow, this::stayOn);
         // Only the owner of a phone may put another app in charge of its connection. Elsewhere the user does.
         ((View) findViewById(R.id.vpn).getParent()).setVisibility(owner ? View.VISIBLE : View.GONE);
         text(R.id.promise, getString(Address.locked(this) ? R.string.promise : owner ? R.string.promise_unlocked : R.string.promise_not_owner));
@@ -94,9 +98,14 @@ public final class AddressActivity extends Screen {
         findViewById(R.id.sim_mark).setActivated(s == Address.Source.SIM);
         findViewById(R.id.server_mark).setActivated(s == Address.Source.SERVER);
         findViewById(R.id.vpn_mark).setActivated(s == Address.Source.APP);
+        show(R.id.battery, (s == Address.Source.SIM || s == Address.Source.SERVER) && Tunnel.state == Tunnel.State.ON
+                && !getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()));
         show(R.id.sim_settings, s == Address.Source.SIM && Tunnel.state == Tunnel.State.WAITING);
         text(R.id.sim_text, getString(s == Address.Source.SIM && Tunnel.state == Tunnel.State.ON
                 ? R.string.source_sim_another : R.string.source_sim_text));
+        // (the app itself may reach the internet before it is connected, the browser may not)
+        text(R.id.vpn_text, getString(s == Address.Source.APP && Address.locked(this) && !card.connected()
+                ? R.string.source_app_sign_in : R.string.source_app_text));
 
         LinearLayout servers = findViewById(R.id.server_list);
         servers.removeAllViews();
@@ -146,6 +155,21 @@ public final class AddressActivity extends Screen {
             App.note("ask whether the SIM's data is on", e);
         }
         choose(Address.Source.SIM, "");
+    }
+
+    /** Android asks the user, once. An app without this is not started again after it was ended, before Keeper looks. */
+    @SuppressLint("BatteryLife")
+    private void stayOn() {
+        for (Intent i : new Intent[]{
+                new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", getPackageName(), null)),
+                new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)}) {
+            try {
+                startActivity(i);
+                return;
+            } catch (RuntimeException e) {
+                App.note("open " + i.getAction(), e);
+            }
+        }
     }
 
     private void choose(ResolveInfo app) {

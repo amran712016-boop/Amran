@@ -25,7 +25,7 @@ abstract class Screen extends Activity {
 
     /**
      * Draws behind the bars, and pads the views tagged "insets", "top" or "bottom" so that nothing to read or tap sits
-     * under them or under the keyboard.
+     * under them or under the keyboard. On its side, a phone has its buttons or its camera at the left or the right.
      */
     static void makeRoom(Window w, View v, boolean top, boolean bottom) {
         if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
@@ -35,16 +35,22 @@ abstract class Screen extends Activity {
         if (both != null) above = below = both;
         View first = top ? above : null, last = bottom ? below : null;
         int t = first == null ? 0 : first.getPaddingTop(), b = last == null ? 0 : last.getPaddingBottom();
+        int l = v.getPaddingLeft(), r = v.getPaddingRight();
         v.setOnApplyWindowInsetsListener((x, insets) -> {
-            int up, down;
+            int up, down, left, right;
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 up = bars.top;
                 down = bars.bottom;
+                left = bars.left;
+                right = bars.right;
             } else {
                 up = insets.getSystemWindowInsetTop();
                 down = insets.getSystemWindowInsetBottom();
+                left = insets.getSystemWindowInsetLeft();
+                right = insets.getSystemWindowInsetRight();
             }
+            v.setPadding(l + left, v.getPaddingTop(), r + right, v.getPaddingBottom());
             if (first != null) first.setPaddingRelative(first.getPaddingStart(), t + up, first.getPaddingEnd(), first.getPaddingBottom());
             if (last != null) last.setPaddingRelative(last.getPaddingStart(), last.getPaddingTop(), last.getPaddingEnd(), b + down);
             return insets;

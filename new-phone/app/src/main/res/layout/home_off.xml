@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Switched off: nothing else of it shows. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/off"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#F50A141D"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="32dp"
+    android:visibility="gone">
+
+    <TextView
+        android:id="@+id/off_text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="24dp"
+        android:text="@string/power_is_off"
+        android:textColor="#CCFFFFFF"
+        android:textSize="20sp" />
+
+    <TextView
+        android:id="@+id/on"
+        style="@style/Button"
+        android:layout_width="wrap_content"
+        android:background="@drawable/button_light"
+        android:minWidth="180dp"
+        android:text="@string/power_on"
+        android:textColor="#1F4E6B" />
+</LinearLayout>

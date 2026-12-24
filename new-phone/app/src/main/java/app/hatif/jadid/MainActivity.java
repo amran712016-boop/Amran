@@ -14,6 +14,8 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Process;
 import android.os.UserHandle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -24,7 +26,9 @@ import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.TextView;
 import java.text.Collator;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -101,6 +105,19 @@ public final class MainActivity extends Screen {
                 App.ui.post(this::power);
             });
         });
+        this.<TextView>findViewById(R.id.clock).addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int n, int m) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int n, int m) {}
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                date();                                          // every minute, so also at midnight
+            }
+        });
+        date();
         launcher.registerCallback(changes, App.ui);
         load();
     }
@@ -135,6 +152,12 @@ public final class MainActivity extends Screen {
     protected void onDestroy() {
         if (home) launcher.unregisterCallback(changes);
         super.onDestroy();
+    }
+
+    /** In Arabic, like the rest, on a device in any language. An Arabic device keeps its own digits. */
+    private void date() {
+        Locale l = Locale.getDefault().getLanguage().equals("ar") ? Locale.getDefault() : Locale.forLanguageTag("ar-u-nu-latn");
+        text(R.id.date, new SimpleDateFormat("EEEE d MMMM", l).format(new Date()));
     }
 
     private void power() {

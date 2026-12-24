@@ -101,6 +101,8 @@ final class AddressCard {
         if (none) return screen.getString(R.string.address_locked_text);
         if (same && s == Address.Source.SIM) return screen.getString(R.string.address_same_text);
         String via = via(s);
+        // Connected, and yet no answer: with a SIM that is nearly always the balance.
+        if (on && a == null && !asking && s == Address.Source.SIM) return screen.getString(R.string.sim_no_internet);
         if (on) return a == null || a.country().isEmpty() ? via : a.countryName() + " · " + via;
         if (s == Address.Source.APP) return screen.getString(R.string.vpn_open, name(Address.detail(screen)));
         return Tunnel.note.isEmpty() ? via : Tunnel.note;

@@ -25,12 +25,10 @@
         android:textFontWeight="300"
         android:textSize="68sp" />
 
-    <TextClock
+    <TextView
         android:id="@+id/date"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:format12Hour="EEEE d MMMM"
-        android:format24Hour="EEEE d MMMM"
         android:paddingEnd="28dp"
         android:paddingStart="28dp"
         android:textAlignment="viewStart"

@@ -19,6 +19,7 @@ final class Wallpaper extends Drawable {
     private final Paint[] dune = {new Paint(Paint.ANTI_ALIAS_FLAG), new Paint(Paint.ANTI_ALIAS_FLAG), new Paint(Paint.ANTI_ALIAS_FLAG)};
     private final Path[] shape = {new Path(), new Path(), new Path()};
     private final float corner;
+    private boolean wide;
 
     Wallpaper(float corner) {
         this.corner = corner;
@@ -32,7 +33,9 @@ final class Wallpaper extends Drawable {
     protected void onBoundsChange(Rect b) {
         float w = b.width(), h = b.height(), x = b.left, y = b.top;
         sky.setShader(new LinearGradient(0, y, 0, y + h, SKY, SKY_AT, Shader.TileMode.CLAMP));
-        glow.setShader(new RadialGradient(x + w * 0.27f, y + h * 0.83f, Math.max(1, w * 0.75f), 0x66F2B27A, 0x00F2B27A, Shader.TileMode.CLAMP));
+        // On a card, which is wider than high, there is text where the sun would be.
+        wide = w > h;
+        glow.setShader(new RadialGradient(x + w * 0.27f, y + h * 0.83f, Math.max(1, wide ? h * 0.9f : w * 0.75f), 0x66F2B27A, 0x00F2B27A, Shader.TileMode.CLAMP));
         curve(shape[0], b, 0.835f, 0.862f, 0.815f, 0.850f);
         curve(shape[1], b, 0.892f, 0.842f, 0.905f, 0.868f);
         curve(shape[2], b, 0.900f, 0.945f, 0.885f, 0.925f);
@@ -58,7 +61,7 @@ final class Wallpaper extends Drawable {
             c.clipPath(clip);
         }
         c.drawRect(b, sky);
-        c.drawCircle(b.left + b.width() * 0.27f, b.top + b.height() * 0.822f, b.width() * 0.075f, sun);
+        if (!wide) c.drawCircle(b.left + b.width() * 0.27f, b.top + b.height() * 0.822f, b.width() * 0.075f, sun);
         c.drawRect(b, glow);
         for (int i = 0; i < shape.length; i++) c.drawPath(shape[i], dune[i]);
         c.restoreToCount(save);

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <style name="Base" parent="android:Theme.Material.NoActionBar">
         <item name="android:fontFamily">@font/plex</item>
         <item name="android:colorPrimary">@color/brand</item>
@@ -12,6 +12,7 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="29">false</item>
         <item name="android:alertDialogTheme">@style/Alert</item>
     </style>
     <style name="Alert" parent="android:Theme.Material.Dialog.Alert">

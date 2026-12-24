@@ -2,12 +2,10 @@ package app.hatif.jadid;
 
 import android.app.Application;
 import android.content.Context;
-import android.content.res.Configuration;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import java.util.ArrayDeque;
-import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -27,19 +25,7 @@ public final class App extends Application {
                     .putString("last", trace.substring(0, Math.min(trace.length(), 6000))).commit();
             android.uncaughtException(thread, error);
         });
-        arabic();
         if (Phone.owner(this)) io.execute(() -> Phone.prepareOnce(this));
-    }
-
-    @Override
-    public void onConfigurationChanged(Configuration c) {
-        super.onConfigurationChanged(c);
-        arabic();
-    }
-
-    /** The app speaks Arabic on a device in any language, so its dates do too. An Arabic device keeps its own digits. */
-    private static void arabic() {
-        if (!Locale.getDefault().getLanguage().equals("ar")) Locale.setDefault(Locale.forLanguageTag("ar-u-nu-latn"));
     }
 
     /** Something Android refused. Not worth stopping for, but worth knowing when a user asks why. */

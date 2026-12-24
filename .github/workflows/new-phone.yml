@@ -58,14 +58,21 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          export ANDROID_AVD_HOME=/tmp/avd && mkdir -p $ANDROID_AVD_HOME
+          sudo apt-get install -y -q wireguard-tools imagemagick > /dev/null 2>&1 &
           yes | $tools/sdkmanager --install emulator platform-tools "$IMAGE" > /dev/null
           echo no | $tools/avdmanager create avd --force -n trial -k "$IMAGE" -d pixel_5
-          sudo apt-get install -y -q wireguard-tools > /dev/null
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           nohup $ANDROID_HOME/emulator/emulator -avd trial -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim \
               -camera-back none -camera-front none -memory 4096 -cores 3 -partition-size 6000 > /tmp/emulator.log 2>&1 &
-          timeout 400 $ANDROID_HOME/platform-tools/adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done; getprop ro.build.fingerprint' \
-              || { tail -50 /tmp/emulator.log; exit 1; }
+          emulator=$!
+          for i in $(seq 300); do
+              [ "$(timeout 5 $ANDROID_HOME/platform-tools/adb shell getprop sys.boot_completed 2> /dev/null)" = 1 ] && break
+              kill -0 $emulator || { cat /tmp/emulator.log; exit 1; }
+              sleep 1
+          done
+          $ANDROID_HOME/platform-tools/adb shell getprop ro.build.fingerprint || { tail -50 /tmp/emulator.log; exit 1; }
+          wait %1
           trial/server.sh up /tmp/server.conf
       - name: Try it out
         run: |
@@ -76,7 +83,6 @@ jobs:
         if: always()
         run: |
           adb logcat -d > /tmp/shots/log.txt || true
-          sudo apt-get install -y -q imagemagick > /dev/null
           for f in /tmp/shots/*.png; do
               convert "$f" -resize 540x -quality 72 "${f%.png}.jpg" 2> /dev/null && base64 -w 3000 "${f%.png}.jpg" | sed "s|^|SHOT $(basename "$f" .png) |"
           done

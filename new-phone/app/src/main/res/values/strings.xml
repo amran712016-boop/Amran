@@ -103,6 +103,7 @@
     <string name="vpn_settings">افتح إعدادات VPN</string>
     <string name="choice_failed">رفض أندرويد هذا الاختيار. بقي الاختيار السابق كما هو.</string>
     <string name="sim_waiting">ينتظر بيانات الشريحة. تأكد أنها مشغّلة وأن في باقتك رصيدًا.</string>
+    <string name="sim_no_internet">الشريحة متصلة ولا يصل منها إنترنت. تأكد من رصيد باقتك.</string>
     <string name="server_waiting">يتصل بالخادم…</string>
     <string name="server_silent">الخادم لا يجيب. ربما انتهت صلاحية الملف، أو تمنعه شبكتك. جرّب خادمًا آخر.</string>
     <string name="server_unknown">لم نصل إلى الخادم %s. تأكد أن هاتفك متصل بالإنترنت.</string>

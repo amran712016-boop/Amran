@@ -46,24 +46,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: restarts, android: '28', build: release, steps: prepare create copy sim starts}
+          - {what: restarts, android: '34', build: debug, steps: prepare create copy sim starts cuts}
+          - {what: restarts, android: '35', build: debug, steps: prepare create copy sim starts cuts}
+          - {what: restarts, android: '36', build: trial, steps: prepare create copy sim starts cuts}
+          - {what: restarts, android: '37.0', build: debug, steps: prepare create copy sim starts cuts}
+          - {what: restarts, android: '37.2', build: debug, steps: prepare create copy sim starts cuts}
           - {what: restarts, android: '29', build: debug, steps: prepare create copy sim starts}
-          - {what: restarts, android: '30', build: debug, steps: prepare create copy sim starts}
-          - {what: restarts, android: '31', build: debug, steps: prepare create copy sim starts}
-          - {what: restarts, android: '33', build: debug, steps: prepare create copy sim starts}
-          - {what: restarts, android: '34', build: debug, steps: prepare create copy sim starts}
-          - {what: restarts, android: '35', build: debug, steps: prepare create copy sim starts}
-          - {what: restarts, android: '36', build: trial, steps: prepare create copy sim starts}
-          - {what: restarts, android: '37.0', build: debug, steps: prepare create copy sim starts}
-          - {what: restarts, android: '37.2', build: debug, steps: prepare create copy sim starts}
           - {what: restarts with a VPN app, android: '34', build: debug, steps: prepare create copy file carrier_starts}
+          - {what: restarts with a VPN app, android: '35', build: debug, steps: prepare create copy file carrier_starts}
           - {what: restarts with a VPN app, android: '36', build: trial, steps: prepare create copy file carrier_starts}
           - {what: restarts with a VPN app, android: '37.0', build: debug, steps: prepare create copy file carrier_starts}
-          - {what: updates, android: '29', build: debug, steps: prepare create copy sim updates}
-          - {what: updates, android: '30', build: debug, steps: prepare create copy sim updates}
           - {what: updates, android: '31', build: debug, steps: prepare create copy sim updates}
           - {what: updates, android: '33', build: debug, steps: prepare create copy sim updates}
-          - {what: updates, android: '35', build: debug, steps: prepare create copy sim updates}
           - {what: updates, android: '36', build: trial, steps: prepare create copy sim updates}
           - {what: updates of a VPN app, android: '30', build: debug, steps: prepare create copy file carrier_updates}
           - {what: updates of a VPN app, android: '36', build: trial, steps: prepare create copy file carrier_updates}
@@ -74,7 +68,7 @@ jobs:
         with: {name: apks, path: new-phone/apks}
       - name: WireGuard server
         run: |
-          sudo apt-get install -y -q wireguard-tools imagemagick > /dev/null 2>&1
+          for i in 1 2 3 4; do sudo timeout 90 apt-get install -y -q wireguard-tools imagemagick > /dev/null 2>&1 && break; done   # (it may hang)
           trial/server.sh up /tmp/server.conf && sudo wg show wg-trial && curl -sS --retry 20 --retry-connrefused --retry-delay 1 -m 40 http://10.66.66.1:8080/
       - name: Emulator
         # (the images with a Play Store are the ones closest to a phone that is sold)

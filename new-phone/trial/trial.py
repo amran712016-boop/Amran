@@ -554,6 +554,22 @@ def onward(nodes, before=lambda b: None):
     return False
 
 
+class Patience:
+    """
+    True for so many seconds, and for longer while Android is still converting its own apps, as it does for some minutes after a
+    start: whoever wants to add an app then, or a whole phone, has to wait until it is done.
+    """
+    def __init__(self, seconds):
+        self.end = time.time() + seconds
+        self.last = self.end + 900
+
+    def __bool__(self):
+        if self.end < time.time() < self.last and wait(lambda: sh("pidof dex2oat dex2oat32 dex2oat64"), 5, 1):
+            say("  Android is still busy with its own apps")
+            self.end = time.time() + 60
+        return time.time() < self.end
+
+
 def create(briefly=False, hard=False):
     icon()
     n = wait(lambda: find("create"), 30)
@@ -575,7 +591,7 @@ def create(briefly=False, hard=False):
     wait(lambda: find("create"), 30)
     tap("create")
     busy, pressed, then, sdk = None, time.time(), clock(), int(sh("getprop ro.build.version.sdk"))
-    end, last = time.time() + (900 if hard else 360), ""
+    more, last = Patience(900 if hard else 360), ""
 
     def load(b):
         nonlocal busy
@@ -584,7 +600,7 @@ def create(briefly=False, hard=False):
             say("  and now the device is busy with its apps")
             busy = subprocess.Popen(["adb", "shell", "time cmd package compile -m speed -f com.android.chrome"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             time.sleep(1)
-    while time.time() < end:
+    while more:
         nodes = ui()
         if find("dock", nodes):
             break
@@ -610,7 +626,8 @@ def create(briefly=False, hard=False):
         check("it opens soon, however busy the device is", took < 25 and find("dock"), f"{took:.0f} s, done with its apps: {busy.poll() is not None}")
     if not check("the new phone was created and opened", find("dock") and user(), f"user {user()}, {top()} {words()}"):
         for c in (f"settings --user {user()} get secure android_id 2>&1 | head -c 500", "dumpsys user | grep -nE 'UserInfo|no_debugging'",
-                  "dumpsys window | grep -iE 'mCurrentFocus|mFocusedApp'"):
+                  "dumpsys window | grep -iE 'mCurrentFocus|mFocusedApp'",
+                  "logcat -d -v time | grep -iE 'dex2oat|DexOpt|installd|UserManagerService' | tail -30 | cut -c1-240"):
             say("  ", c, "\n", sh(c))
     wait(lambda: find("choose"), 10)
     shot("new-phone")
@@ -653,8 +670,8 @@ def cut_short():
         icon()
         wait(lambda: find("create"), 30)
         tap("create")
-        end = time.time() + 300
-        while time.time() < end and not lives():
+        more = Patience(300)
+        while not lives() and more:
             nodes = ui()                                      # (that takes a while)
             if not lives() and onward(nodes):
                 wait(lives, 6, .2)
@@ -1125,7 +1142,10 @@ def store():
     sh(f"pm uninstall --user {user()} com.android.vending")
     say("  taken away:", wait(lambda: not there(), 15))
     home()
-    check("and gets it back when Android has lost it", wait(there, 30), words())
+    more = Patience(60)
+    while not there() and more:
+        time.sleep(1)
+    check("and gets it back when Android has lost it", there(), words())
 
 
 def look_for(name):

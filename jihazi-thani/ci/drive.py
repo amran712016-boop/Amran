@@ -589,11 +589,17 @@ def wireless():
     if tap("^افتح معلومات الهاتف$", 3, 1):             # the person turns the developer options on by hand
         time.sleep(3)
         shot("about_phone")
-        if tap("^Build number$", 5, 8):
+        for _ in range(3):
+            if not tap("^Build number$", 5, 8):
+                break
+            time.sleep(1)
             n = find("^Build number$")
-            for _ in range(7):
+            for _ in range(8):
                 sh("input tap %d %d" % (n[1], n[2]))
-                time.sleep(.3)
+                time.sleep(.25)
+            time.sleep(1)
+            if sh("settings get global development_settings_enabled") == "1":
+                break
         time.sleep(1)
         start()
         allow_notes()

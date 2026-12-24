@@ -93,7 +93,15 @@ def find(pattern, ns=None, last=False):
 def wait(pattern, seconds=20, last=False):
     end = time.time() + seconds
     while True:
-        n = find(pattern, last=last)
+        ns = nodes()
+        n = find(pattern, ns, last)
+        ask = find("(?i)send you notifications", ns)
+        if ask and not n:                        # Android asks this once for each side; a person says yes
+            b = find("^Allow$", ns)
+            if b:
+                sh("input tap %d %d" % (b[1], b[2]))
+                time.sleep(1.5)
+                continue
         if n or time.time() > end:
             return n
         time.sleep(1)

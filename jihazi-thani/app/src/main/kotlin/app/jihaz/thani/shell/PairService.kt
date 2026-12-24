@@ -161,9 +161,11 @@ class PairService : Service() {
         listen()
         // Allowed once, allowed again: as soon as the feature is switched on, a second try needs no new digits.
         if (Space.prefs(this).getBoolean("paired", false)) job = scope.launch {
-            repeat(5) {
-                linkPort.first { it > 0 }
-                if (link(quick = true)) {
+            repeat(12) {
+                val told = linkPort.value > 0 || withTimeoutOrNull(6000) { linkPort.first { it > 0 } } != null
+                // Not every phone announces the port again, so when the feature is known to be on, look for it.
+                val on = runCatching { Settings.Global.getInt(contentResolver, "adb_wifi_enabled") == 1 }.getOrDefault(false)
+                if ((told || on) && link(quick = true)) {
                     make { it.make() }
                     return@launch
                 }
@@ -219,8 +221,8 @@ class PairService : Service() {
         val a = client()
         if (a.isConnected) return true
         repeat(if (quick) 1 else 4) {
-            val told = linkPort.value.takeIf { it > 0 } ?: withTimeoutOrNull(5000) { linkPort.first { it > 0 } }
-            val ports = if (told != null) listOf(told) else if (quick) emptyList() else Adb.ports().filter { it != pairPort.value }
+            val told = linkPort.value.takeIf { it > 0 } ?: if (quick) null else withTimeoutOrNull(5000) { linkPort.first { it > 0 } }
+            val ports = if (told != null) listOf(told) else Adb.ports().filter { it != pairPort.value }
             for (p in ports) {
                 val ok = withTimeoutOrNull(15000) {
                     runInterruptible(Dispatchers.IO) {
@@ -231,6 +233,7 @@ class PairService : Service() {
                     }
                 }
                 if (ok == true) return true
+                if (p == linkPort.value) linkPort.value = 0        // an old announcement; the next look is a fresh one
             }
             if (!quick) delay(1500)
         }

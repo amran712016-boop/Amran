@@ -27,8 +27,8 @@
     <string name="address_locked">الإنترنت مقفل</string>
     <string name="address_locked_text">لن يتصل هذا الهاتف قبل أن تختار عنوانه، كي لا يظهر بعنوان المودم.</string>
     <string name="address_choose">اختر العنوان</string>
-    <string name="address_connecting">جارٍ الاتصال…</string>
-    <string name="address_checking">جارٍ التحقق من العنوان…</string>
+    <string name="address_connecting">يتصل الآن…</string>
+    <string name="address_checking">يتحقق من العنوان…</string>
     <string name="address_unknown">متصل، ولم نتمكن من معرفة العنوان</string>
     <string name="address_other">مختلفان</string>
     <string name="address_same">العنوان نفسه</string>

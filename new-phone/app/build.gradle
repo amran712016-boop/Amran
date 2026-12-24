@@ -31,9 +31,8 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            if (System.getenv('NEW_PHONE_KEYSTORE')) {
-                signingConfig signingConfigs.release
-            }
+            // Without the key: a build to try out, which Android will not install over the released one.
+            signingConfig System.getenv('NEW_PHONE_KEYSTORE') ? signingConfigs.release : signingConfigs.debug
         }
     }
 

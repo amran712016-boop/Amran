@@ -386,10 +386,12 @@ def sim_lost():
 
 def crash():
     u = user()
-    pid = re.search(rf"u{u}_\S+\s+(\d+)\s.*{US}$", sh("ps -A -o USER,PID,NAME"), re.M)
-    if not check("the tunnel's process is running", pid):
-        return
-    sh(f"run-as {US} --user {u} kill -9 {pid[1]}")
+
+    def pid():
+        return (re.search(rf"u{u}_\S+\s+(\d+)\s.*{US}$", sh("ps -A -o USER,PID,NAME"), re.M) or [0, 0])[1]
+    before = pid()
+    sh(f"am crash --user {u} {US}")
+    check("the tunnel's process crashed", before and wait(lambda: pid() != before, 10), f"{before}, now {pid()}")
     r = probe(u, "net")
     say("  right after the crash:", {k: v for k, v in r.items() if k in ("active", "https", "tcp")})
     check("right after a crash there is no way around", "error" not in r and cannot(r, "six", *around(r)) and (can(r, "https") == ("vpn" in r["active"])), r)
@@ -585,7 +587,8 @@ bad = [r for r in results if not r[1]]
 say(f"{len(results) - len(bad)} of {len(results)} checks passed")
 for n, _, d in bad:
     say("FAIL", n, "|", d[:300])
-if "FATAL EXCEPTION" in (log := sh("logcat -d -b crash")) and US in log:
-    say("CRASHES:\n" + "\n".join(l for l in log.splitlines() if "AndroidRuntime" in l)[-6000:])
+crashes = [c for c in sh("logcat -d -b crash").split("FATAL EXCEPTION")[1:] if f"Process: {US}," in c and "shell-induced" not in c]
+if crashes:
+    say("CRASHES:", *(c[:3000] for c in crashes[:4]))
     bad.append(1)
 sys.exit(1 if bad else 0)

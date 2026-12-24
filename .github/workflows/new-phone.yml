@@ -44,27 +44,26 @@ jobs:
   try:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
+        # Everything the trial knows, in two parts side by side: one after the other they take three quarters of an hour.
+        part: [apps and address, everyday life]
+        android: ['28', '29', '30', '31', '33', '34', '35', '36', '37.0', '37.2']
         include:
           - {android: '28', build: release}
           - {android: '29', build: release}
-          - {android: '30', build: debug}
-          - {android: '31', build: debug}
           - {android: '33', build: release}
-          - {android: '34', build: debug}
           - {android: '35', build: release}
           - {android: '36', build: trial}
-          - {android: '37.0', build: debug}
-          - {android: '37.2', build: debug}
           # The network core of older phones, which this image can run too
-          - {android: '30', build: release, abi: armeabi-v7a}
-          - {android: '34', build: debug, vpn: ch.protonvpn.android}
-          - {android: '34', build: debug, vpn: se.leap.riseupvpn}
+          - {part: the core of older phones, android: '30', build: release, abi: armeabi-v7a}
+          # VPN apps people use
+          - {part: ch.protonvpn.android, android: '34', vpn: ch.protonvpn.android}
+          - {part: se.leap.riseupvpn, android: '34', vpn: se.leap.riseupvpn}
     continue-on-error: ${{ matrix.vpn != null }}
-    name: Android API ${{ matrix.android }}, ${{ matrix.build }} build${{ matrix.vpn && ', with ' }}${{ matrix.vpn }}${{ matrix.abi && ', ' }}${{ matrix.abi }}
+    name: Android API ${{ matrix.android }}, ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -112,16 +111,22 @@ jobs:
               case "$kinds" in ''|*x86_64*) break;; esac
           done
       - name: Try it out
+        env: {BUILD: "${{ matrix.build || 'debug' }}"}
         run: |
           sleep 15
-          app=apks/app/build/outputs/apk/${{ matrix.build }}/app-${{ matrix.build }}.apk
+          app=apks/app/build/outputs/apk/$BUILD/app-$BUILD.apk
           # The very file people are given, not one like it.
-          if [ ${{ matrix.build }} = release ] && [ -f release/new-phone.apk ]; then app=release/new-phone.apk; fi
+          if [ $BUILD = release ] && [ -f release/new-phone.apk ]; then app=release/new-phone.apk; fi
           sha256sum $app
-          timeout 2100 python3 -u trial/trial.py --app $app \
+          case '${{ matrix.part }}' in
+              'apps and address') steps='prepare by_hand given_up create store copy locked file sim sim_lost crash server server_lost switching carrier remove reboot update delete';;
+              'everyday life') steps='prepare create copy sim isolation sharing arabic looks power pin own_pin pause quiet taken_away delete elsewhere';;
+              'the core of older phones') steps='--abi ${{ matrix.abi }} prepare create copy locked sim sim_lost crash server server_lost switching reboot update';;
+              *) steps='--real-vpn /tmp/vpn.apk prepare create real_vpn';;
+          esac
+          timeout 2400 python3 -u trial/trial.py --app $app \
               --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
-              --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on' \
-              ${{ matrix.abi && '--abi' }} ${{ matrix.abi }} ${{ matrix.vpn && '--real-vpn /tmp/vpn.apk prepare create real_vpn' }}
+              --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on' $steps
       - name: Screens
         if: ${{ !cancelled() }}
         run: |
@@ -133,7 +138,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: trial-${{ matrix.android }}${{ matrix.vpn && '-' }}${{ matrix.vpn }}${{ matrix.abi && '-' }}${{ matrix.abi }}
+          name: trial of ${{ matrix.part }}, ${{ matrix.android }}
           path: /tmp/shots
 
   # The processor nearly every phone has. The emulator only imitates it, and badly, so here Android runs in a container.

@@ -289,7 +289,14 @@ def prepare():
     abi = (re.search(r"primaryCpuAbi=(\S+)", sh(f"dumpsys package {US}")) or [0, ""])[1]
     say("device", sh("getprop ro.build.version.release"), sh("getprop ro.product.model"), "| networks", networks(), "| runs", sh("getprop ro.product.cpu.abilist"), "| core", abi)
     check("the network core of the kind asked for is used", not args.abi or abi == args.abi, abi)
-    at_first.update(probe(0, "net"))
+
+    def on_its_modem():
+        at_first.update(probe(0, "net"))
+        return re.search("wifi|cable", at_first.get("active", ""))
+    if not wait(on_its_modem, 40, 2):
+        say("  the emulator has come up without its Wi-Fi; again")
+        start_again()
+        wait(on_its_modem, 90, 2)
     check("the main phone is online (before anything)", can(at_first, "https", "tcp"), at_first)
 
 

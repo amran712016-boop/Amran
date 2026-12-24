@@ -348,6 +348,11 @@ def by_hand(arabic=False):
             sh("input keyevent KEYCODE_BACK")
             time.sleep(2)
             continue
+        if "ConsentDialog" in top():                          # (Android 9: "Turn on Play Protect?". Its buttons cannot be read)
+            w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
+            sh(f"input tap {w * 54 // 100} {h * 597 // 1000}")
+            time.sleep(3)
+            continue
         n = find("~Install without scanning", nodes)
         if n is not None:                                     # the last line of a longer text
             x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", n["bounds"]))
@@ -1131,6 +1136,8 @@ def pause():
 
 def pin():
     """A phone with a PIN, as most are: after a restart the new phone is on, but it stays closed until somebody enters the PIN."""
+    if sh("getprop ro.crypto.type") == "block":
+        return say("  this device asks for its PIN before Android starts at all, and adb cannot type it there")
     u = user()
     say("  a PIN:", sh("locksettings set-pin 1234").strip())
     time.sleep(3)

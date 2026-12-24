@@ -264,6 +264,10 @@ class PairService : Service() {
         delay(50)                                      // let the last step be shown before the result
         when (end) {
             is Maker.End.Made -> {
+                // The door the person opened for this is closed again behind us.
+                if (sh == null) withTimeoutOrNull(3000) {
+                    runInterruptible(Dispatchers.IO) { runCatching { shell.run("settings put global adb_wifi_enabled 0") } }
+                }
                 set(Pairing.Done(end.id))
                 over()
             }
@@ -324,7 +328,7 @@ class PairService : Service() {
 
 /** The same state in words, for the notification and for the screen. */
 fun say(p: Pairing): String = when (p) {
-    Pairing.Idle, Pairing.Seek -> "في «التصحيح اللاسلكي» اضغط «إقران الجهاز باستخدام رمز الإقران»، ثم اكتب الرمز هنا."
+    Pairing.Idle, Pairing.Seek -> "افتح «تصحيح الأخطاء اللاسلكي»، واضغط «إقران الجهاز باستخدام رمز الإقران»، ثم اكتب الرمز هنا."
     Pairing.Digits -> "اضغط «اكتب الرمز» وأدخل الأرقام الظاهرة في النافذة."
     is Pairing.Work -> when (p.stage) {
         Pairing.Stage.PAIR -> "نتحقق من الرمز…"
@@ -338,7 +342,7 @@ fun say(p: Pairing): String = when (p) {
     is Pairing.Failed -> when (p.why) {
         Pairing.Why.SHORT -> "الرمز ستة أرقام. أعد كتابته."
         Pairing.Why.CODE -> "لم يقبل هاتفك الرمز. أغلق نافذة الرمز، وافتحها من جديد، واكتب الرمز الجديد."
-        Pairing.Why.LINK -> "قُبل الرمز، لكن الاتصال لم يُفتح. أطفئ «التصحيح اللاسلكي» وشغّله، ثم حاول مرة أخرى."
+        Pairing.Why.LINK -> "قُبل الرمز، لكن الاتصال لم يُفتح. أطفئ «تصحيح الأخطاء اللاسلكي» وشغّله، ثم حاول مرة أخرى."
         Pairing.Why.REFUSED -> "رفض هاتفك إنشاء المساحة. افتح «الفحص» وأرسل التقرير لنعرف السبب."
     }
     is Pairing.Done -> "افتح «جهازي الثاني» وادخل إليه."

@@ -84,8 +84,8 @@ object WebStore {
 
     fun icons(c: Context, slot: Int) = File(c.filesDir, "icons$slot")
 
+    fun intent(c: Context, slot: Int) = Intent(c, SCREENS[slot - 1]).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
     /** Opens a web device, at its home or straight at a page such as a network's sign-in. */
-    fun open(c: Context, d: WebDevice, go: String? = null) = c.startActivity(
-        Intent(c, SCREENS[d.slot - 1]).putExtra("device", d.json()).putExtra("go", go).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-    )
+    fun open(c: Context, d: WebDevice, go: String? = null) = c.startActivity(intent(c, d.slot).putExtra("device", d.json()).putExtra("go", go))
 }

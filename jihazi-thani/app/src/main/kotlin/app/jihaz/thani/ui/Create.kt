@@ -103,7 +103,7 @@ fun CreatePage(desk: Desk, now: Desk.Now, hands: Hands) {
             // A phone whose Knox is broken cannot open its secure folder either, so do not send anyone there.
             val folder = now.folder && Space.knox() != true
             if (wireless) {
-                Line("بالتصحيح اللاسلكي", "من الهاتف نفسه وبلا كمبيوتر. ننشئ المساحة مباشرة بعد أن تكتب رمزًا من 6 أرقام.", Icons.Rounded.Wifi, onClick = { desk.route = Route.PAIR })
+                Line("برمز الإقران", "من هاتفك نفسه وبلا كمبيوتر: تشغّل ميزة في الإعدادات، وتكتب رمزًا من 6 أرقام، وننشئ المساحة.", Icons.Rounded.Wifi, onClick = { desk.route = Route.PAIR })
                 Rule()
             }
             if (folder) {
@@ -142,12 +142,12 @@ fun PairPage(desk: Desk, now: Desk.Now, p: Pairing, hands: Hands) {
         PairService.stop(c)
         desk.route = Route.CREATE
     }
-    Paper("بالتصحيح اللاسلكي", { leave() }) {
+    Paper("برمز الإقران", { leave() }) {
         when (p) {
             is Pairing.Done -> {
                 Plate(2, "الجهاز الثاني", "جاهز", Tone.LIT)
                 Spacer(Modifier.height(16.dp))
-                Say("أُنشئ جهازك الثاني. يمكنك الآن إطفاء «التصحيح اللاسلكي»، فلن تحتاجه بعد اليوم.", 1)
+                Say("أُنشئ جهازك الثاني، وأطفأنا «تصحيح الأخطاء اللاسلكي» بعد الانتهاء.", 1)
                 Spacer(Modifier.height(8.dp))
                 Note("لتظهر تطبيقاته في قائمة تطبيقات هاتفك أيضًا، أعد تشغيل الهاتف مرة واحدة.")
                 Spacer(Modifier.height(16.dp))
@@ -210,8 +210,8 @@ fun PairPage(desk: Desk, now: Desk.Now, p: Pairing, hands: Hands) {
                 hands.go(PairService.page())
             }
         }
-        Stage(3, "شغّل «التصحيح اللاسلكي»", "في صفحة خيارات المطوّر. يجب أن يكون هاتفك على واي فاي.", wireless, on)
-        Stage(4, "اضغط «إقران الجهاز باستخدام رمز الإقران»", "تظهر نافذة فيها 6 أرقام. اتركها مفتوحة.", p == Pairing.Digits, on)
+        Stage(3, "شغّل «تصحيح الأخطاء اللاسلكي»", "في خيارات المطوّر، واسمه بالإنجليزية Wireless debugging. يحتاج أن يكون هاتفك على واي فاي.", wireless, on)
+        Stage(4, "افتحه واضغط «إقران الجهاز باستخدام رمز الإقران»", "Pair device with pairing code. تظهر نافذة فيها 6 أرقام، فاتركها مفتوحة.", p == Pairing.Digits, on)
         Stage(5, "انزل شريط الإشعارات واكتب الأرقام", "ثم نكمل وحدنا وترى «جهازك الثاني جاهز».", false, on)
         if (on) {
             Spacer(Modifier.height(12.dp))

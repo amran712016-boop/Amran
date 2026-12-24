@@ -7,15 +7,13 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: write
-env:
-  ONLY_COMPILE: ${{ contains(github.event.head_commit.message, '[compile]') }}
+defaults:
+  run:
+    working-directory: jihazi-thani
 jobs:
-  build-and-try:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
-    defaults:
-      run:
-        working-directory: jihazi-thani
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -28,27 +26,57 @@ jobs:
           cache-read-only: false
       - name: Fonts
         run: |
-          mkdir -p ci/out
-          bash ci/fonts.sh | tee ci/out/fonts.txt
+          mkdir -p ci/out/build
+          bash ci/fonts.sh
       - name: Compile
         run: |
           set -o pipefail
-          gradle :app:compileTrialKotlin 2>&1 | tee ci/out/build.txt | grep -vE "^> Task|^$" | tail -80
+          gradle :app:compileTrialKotlin 2>&1 | tee ci/out/build/build.txt | grep -vE "^> Task|^$" | tail -80
       - name: Build
-        if: env.ONLY_COMPILE == 'false'
+        if: "!contains(github.event.head_commit.message, '[compile]')"
         run: |
           set -o pipefail
-          gradle :probe:assembleDebug :app:assembleTrial :app:assembleRelease 2>&1 | tee -a ci/out/build.txt | grep -vE "^> Task|^$" | tail -60
-          find app/build/outputs/apk -name '*.apk' -exec ls -la {} \;
-          cp app/build/outputs/apk/release/app-release-unsigned.apk ci/out/release.apk
+          gradle :probe:assembleDebug :app:assembleTrial :app:assembleRelease 2>&1 | tee -a ci/out/build/build.txt | grep -vE "^> Task|^$" | tail -60
+          cp app/build/outputs/apk/release/app-release-unsigned.apk ci/out/build/release.apk
+          cp app/build/outputs/apk/trial/app-trial.apk ci/out/build/trial.apk
+          cp probe/build/outputs/apk/debug/probe-debug.apk ci/out/build/probe.apk
+          ls -la ci/out/build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build
+          path: jihazi-thani/ci/out/build
+          retention-days: 3
+
+  try:
+    needs: build
+    if: "!contains(github.event.head_commit.message, '[compile]')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: phone
+            steps: first,web,wifi,picks,night
+          - part: space
+            steps: create,copy,lock,freeze,insidewifi,wipe
+          - part: wireless
+            steps: wireless,taken
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: build
+          path: jihazi-thani/apks
+      - name: Tools
+        run: pip install --quiet uiautomator2 || true
       - name: Allow hardware acceleration
-        if: env.ONLY_COMPILE == 'false'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Use the app on Android 14
-        if: env.ONLY_COMPILE == 'false'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -58,11 +86,30 @@ jobs:
           ram-size: 4096M
           disable-animations: true
           working-directory: jihazi-thani
-          script: python3 ci/drive.py app/build/outputs/apk/trial/app-trial.apk probe/build/outputs/apk/debug/probe-debug.apk
-      - name: Publish pictures and logs
+          script: timeout 2000 python3 ci/drive.py apks/trial.apk apks/probe.apk ${{ matrix.steps }}
+      - uses: actions/upload-artifact@v4
         if: always()
+        with:
+          name: seen-${{ matrix.part }}
+          path: jihazi-thani/ci/out
+          retention-days: 3
+
+  publish:
+    needs: [build, try]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: seen
+      - name: Publish pictures and logs
         run: |
-          cd ci/out
+          cd seen
+          rm -f build/trial.apk build/probe.apk
           git init -q -b results
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "run ${{ github.run_number }}"

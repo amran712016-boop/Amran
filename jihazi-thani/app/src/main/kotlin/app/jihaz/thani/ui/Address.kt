@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -181,6 +182,18 @@ fun AddressTab(desk: Desk, now: Desk.Now, link: Link.State, hands: Hands, pad: P
                             }, enabled = !(on && link.mode == Link.SAME),
                             colors = SwitchDefaults.colors(checkedTrackColor = paint.enamel, checkedThumbColor = Color.White),
                         )
+                    },
+                )
+            }
+        }
+
+        if (!now.awake) {
+            Section("استمرار الاتصال")
+            Board {
+                Line(
+                    "أبقه متصلًا والشاشة مطفأة", "قد يوقف توفير الطاقة هذا الاتصال. اسمح له بالعمل في الخلفية.", Icons.Rounded.BatteryChargingFull,
+                    onClick = {
+                        if (!Apps.show(c, Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, c.packageName)) Apps.show(c, Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                     },
                 )
             }

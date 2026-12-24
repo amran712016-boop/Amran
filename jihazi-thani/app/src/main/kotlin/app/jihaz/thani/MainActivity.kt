@@ -114,6 +114,7 @@ class MainActivity : ComponentActivity(), Hands {
             desk.route = Desk.Route.MAIN
             desk.tab = 1
         }
+        if (i.getBooleanExtra("enter", false)) Space.seen(this).firstOrNull()?.let { enter(it) }
     }
 
     override fun create() {

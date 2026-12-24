@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -32,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.jihaz.thani.Desk
 import app.jihaz.thani.Desk.Route
+import app.jihaz.thani.Doors
 import app.jihaz.thani.Hands
 import app.jihaz.thani.Link
 import app.jihaz.thani.Report
@@ -70,6 +72,7 @@ fun HomeTab(desk: Desk, now: Desk.Now, link: Link.State, hands: Hands, pad: Padd
                 Spacer(Modifier.height(10.dp))
                 Quiet("انسخ إليه تطبيقات من هاتفك") { desk.route = Route.COPY }
             }
+            Tap("ضع أيقونته على شاشة هاتفك") { if (!Doors.pin(c, null)) hands.toast("شاشة هاتفك الرئيسية لا تقبل إضافة أيقونات.") }
         }
 
         val full = now.web.size >= WebStore.MAX
@@ -112,6 +115,10 @@ fun HomeTab(desk: Desk, now: Desk.Now, link: Link.State, hands: Hands, pad: Padd
     menu?.let { d ->
         Sheet({ menu = null }) {
             Title(d.name)
+            Line("ضع أيقونته على شاشة هاتفك", "تفتحه مباشرة، ورقمه عليها.", Icons.Rounded.AddToHomeScreen, onClick = {
+                menu = null
+                if (!Doors.pin(c, d)) hands.toast("شاشة هاتفك الرئيسية لا تقبل إضافة أيقونات.")
+            })
             Line("غيّر اسمه", icon = Icons.Rounded.Edit, onClick = {
                 menu = null
                 naming = d

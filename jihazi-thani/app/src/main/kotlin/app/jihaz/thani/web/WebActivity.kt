@@ -78,7 +78,7 @@ class Wish(val host: String, val camera: Boolean, val sound: Boolean, val reques
  * A web device: a small browser with accounts of its own, in a process of its own.
  * Every connection this process opens is tied to the second address, and nothing loads without it.
  */
-open class WebActivity : ComponentActivity() {
+open class WebActivity(private val slot: Int) : ComponentActivity() {
     var device by mutableStateOf<WebDevice?>(null)
         private set
     var feed by mutableStateOf(Feed())
@@ -106,13 +106,15 @@ open class WebActivity : ComponentActivity() {
     private val rights = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { settle() }
 
     private val ear = Messenger(Handler(Looper.getMainLooper()) { m ->
+        val d = m.data.getString("device")
+        if (d != null) meet(WebDevice.of(d))
         hear(Feed.unpack(m.data))
         true
     })
     private val line = object : ServiceConnection {
         override fun onServiceConnected(n: ComponentName, b: IBinder) {
             hub = Messenger(b)
-            send(FeedService.HELLO, Bundle())
+            send(FeedService.HELLO, Bundle().apply { putInt("slot", slot) })
         }
 
         override fun onServiceDisconnected(n: ComponentName) {
@@ -124,22 +126,27 @@ open class WebActivity : ComponentActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         enableEdgeToEdge()
-        val d = WebDevice.of(intent.getStringExtra("device") ?: "")
+        WebDevice.of(intent.getStringExtra("device") ?: "")?.let { meet(it) }
+        bindService(Intent(this, FeedService::class.java), line, Context.BIND_AUTO_CREATE)
+        setContent { Look { WebScreen(this) } }
+    }
+
+    /** Learns which device this is. A home-screen icon may outlive the device it opened. */
+    private fun meet(d: WebDevice?) {
         if (d == null) {
-            finish()
+            say("حُذف هذا الجهاز.")
+            finishAndRemoveTask()
             return
         }
         device = d
         @Suppress("DEPRECATION")
         setTaskDescription(android.app.ActivityManager.TaskDescription(d.name))
-        bindService(Intent(this, FeedService::class.java), line, Context.BIND_AUTO_CREATE)
-        setContent { Look { WebScreen(this) } }
     }
 
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
         setIntent(i)
-        WebDevice.of(i.getStringExtra("device") ?: "")?.let { device = it }
+        WebDevice.of(i.getStringExtra("device") ?: "")?.let { meet(it) }
         if (hub != null) hear(feed)
     }
 
@@ -200,7 +207,7 @@ open class WebActivity : ComponentActivity() {
         send(FeedService.KEEP, Bundle().apply { putString("device", d.json()) })
     }
 
-    fun iconOf(s: Site): File = File(WebStore.icons(this, device?.slot ?: 0), s.key)
+    fun iconOf(s: Site): File = File(WebStore.icons(this, slot), s.key)
 
     fun open(s: Site) {
         if (!live) return
@@ -471,9 +478,9 @@ open class WebActivity : ComponentActivity() {
     }
 }
 
-class Web1 : WebActivity()
-class Web2 : WebActivity()
-class Web3 : WebActivity()
-class Web4 : WebActivity()
-class Web5 : WebActivity()
-class Web6 : WebActivity()
+class Web1 : WebActivity(1)
+class Web2 : WebActivity(2)
+class Web3 : WebActivity(3)
+class Web4 : WebActivity(4)
+class Web5 : WebActivity(5)
+class Web6 : WebActivity(6)

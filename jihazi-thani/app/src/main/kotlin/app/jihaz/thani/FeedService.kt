@@ -42,11 +42,14 @@ class FeedService : Service() {
 
     private val scope = MainScope()
     private val clients = LinkedHashMap<IBinder, Messenger>()
+
+    /** What this device is called and holds; empty when it has been deleted meanwhile. */
+    private fun device(slot: Int) = WebStore.all(this).firstOrNull { it.slot == slot }?.json() ?: ""
     private val inbox = Messenger(Handler(Looper.getMainLooper()) { m ->
         when (m.what) {
             HELLO -> m.replyTo?.let {
                 clients[it.binder] = it
-                tell(it, Link.state.value)
+                tell(it, Link.state.value, device(m.data.getInt("slot")))
             }
             KEEP -> m.data.getString("device")?.let { WebStore.keep(this, it) }
         }
@@ -66,9 +69,9 @@ class FeedService : Service() {
         super.onDestroy()
     }
 
-    private fun tell(to: Messenger, s: Link.State) {
+    private fun tell(to: Messenger, s: Link.State, device: String? = null) {
         val m = Message.obtain()
-        m.data = Feed(s.phase, s.mode, s.side.ip, s.network).pack()
+        m.data = Feed(s.phase, s.mode, s.side.ip, s.network).pack().apply { if (device != null) putString("device", device) }
         try {
             to.send(m)
         } catch (e: RemoteException) {

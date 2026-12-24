@@ -8,3 +8,4 @@ local.properties
 ci/out/
 __pycache__/
 app/src/main/res/font/
+apks/

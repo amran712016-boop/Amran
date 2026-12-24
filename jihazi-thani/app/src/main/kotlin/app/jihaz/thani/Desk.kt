@@ -8,6 +8,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.UserHandle
 import android.provider.Settings
 import androidx.compose.runtime.getValue
@@ -55,6 +56,7 @@ class Desk(private val app: Application) : AndroidViewModel(app) {
         val notes: Boolean = true,
         val folder: Boolean = false,
         val root: Boolean = false,
+        val awake: Boolean = true,
     )
 
     /** How both sides look from the internet. Null texts mean the question is still out. */
@@ -106,7 +108,7 @@ class Desk(private val app: Application) : AndroidViewModel(app) {
         reading = viewModelScope.launch {
             do {
                 again = false
-                val n = withContext(Dispatchers.Default) { read() }
+                val n = withContext(Dispatchers.Default) { read().also { Doors.sync(app, it) } }
                 flow.value = n
                 delay(120)
             } while (again)
@@ -127,6 +129,7 @@ class Desk(private val app: Application) : AndroidViewModel(app) {
             web = if (inside) emptyList() else WebStore.all(app), picks = Space.picks(app), apps = Apps.list(app), hidden = Apps.hidden(app),
             developer = Space.developer(app), wireless = wireless(), notes = Notes.allowed(app),
             folder = Space.hasFolder(app), root = Root.present(),
+            awake = app.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(app.packageName),
         )
     }
 

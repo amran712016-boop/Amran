@@ -171,6 +171,17 @@ def web():
     time.sleep(5)
     h = server.hits("/alpha")
     check("the first one still knows its visitor", names and h[-1][2] == names[0], [(x[2], x[3]) for x in h])
+    fresh()
+    tab("الأجهزة")
+    tap("^خيارات Work$", 8, 2)
+    time.sleep(1)
+    shot("web_menu")
+    tap("^ضع أيقونته على شاشة هاتفك$", 5, 2)
+    time.sleep(2)
+    shot("pin")
+    tap("(?i)add to home screen|add automatically", 5, 0, last=True)
+    time.sleep(2)
+    check("its icon goes on the home screen", "web1" in sh("dumpsys shortcut | grep -A3 -i pinned | head -40") or "web1" in sh("cmd shortcut get-shortcuts --flags 2 " + PKG), "")
     # the address goes away: nothing may load
     fresh()
     tab("العنوان")
@@ -430,6 +441,49 @@ def freeze():
     check("and comes back", "hidden=false" in sh("dumpsys package %s | grep 'User %s:'" % (PROBE, u)))
 
 
+def insidewifi():
+    say("== the space on a Wi-Fi link of its own")
+    u = (spaces() or [""])[0]
+    if not check("there is a space to try", u):
+        return
+    fresh(u)
+    tab("العنوان")
+    top()
+    tap("^واي فاي بعنوان مستقل$", 8, 3)
+    time.sleep(2)
+    if find("^اسمح$"):
+        tap("^اسمح$")
+        time.sleep(1.5)
+        tap("(?i)While using the app", 8, 0)
+        time.sleep(4)
+    ok = wait("AndroidWifi", 15)
+    shot("inside_networks")
+    tap("AndroidWifi")
+    time.sleep(1)
+    tap("^اتصل$", 5, 2)
+    time.sleep(5)
+    shot("inside_wifi_system")
+    say("  system:", on_screen())
+    tap("^Connect$", 8, 0)
+    ok = wait("^أوقف الاتصال المستقل$", 40)
+    shot("inside_wifi")
+    check("the space joins over Wi-Fi by itself", ok, on_screen(700))
+    network()
+    t = time.time()
+    if PROBE in sh("pm list packages --user %s" % u):
+        sh("am force-stop --user %s %s" % (u, PROBE))
+        sh("am start --user %s -n %s/.Probe" % (u, PROBE))
+        wait(r"^uid ", 40)
+        shot("probe_wifi")
+        seen = on_screen(600)
+        check("its apps use that link", "tun" in seen and "Hello" in seen and server.hits("/probe", t), seen)
+    fresh(u)
+    tab("العنوان")
+    top()
+    tap("^أوقف الاتصال المستقل$", 8, 2)
+    time.sleep(3)
+
+
 def wipe():
     say("== deleting the space")
     u = (spaces() or [""])[0]
@@ -456,7 +510,7 @@ def wireless():
     shot("home_again")
     tap("^أنشئ الجهاز الثاني$", 8, 2)
     time.sleep(1)
-    tap("^بالتصحيح اللاسلكي$", 8, 3)
+    tap("^برمز الإقران$", 8, 3)
     time.sleep(1)
     shot("pair_steps")
     tap("^ابدأ وافتح الإعدادات$", 8, 3)
@@ -530,6 +584,9 @@ def taken():
         sh("pm remove-user " + u)
         time.sleep(4)
     say(sh("pm create-user --profileOf 0 --managed Other"), sh("pm list users"))
+    say("  the door was closed behind us:", sh("settings get global adb_wifi_enabled"))
+    check("wireless debugging was switched off afterwards", sh("settings get global adb_wifi_enabled") == "0")
+    sh("settings put global adb_wifi_enabled 1")
     sh("am force-stop --user 0 " + PKG)
     fresh()
     tab("الأجهزة")
@@ -538,7 +595,7 @@ def taken():
     time.sleep(1)
     shot("refused")
     check("the refusal is explained", find("ملف عمل آخر"), on_screen(700))
-    tap("^بالتصحيح اللاسلكي$", 8, 3)
+    tap("^برمز الإقران$", 8, 3)
     time.sleep(1)
     if find("^ابدأ وافتح الإعدادات$"):
         tap("^ابدأ وافتح الإعدادات$", 5, 3)
@@ -600,17 +657,27 @@ def arabic():
         say("  wireless:", on_screen(1500))
 
 
-ALL = [first, web, wifi, picks, create, copy, lock, freeze, wipe, wireless, taken, night, arabic]
+ALL = [first, web, wifi, picks, create, copy, lock, freeze, insidewifi, wipe, wireless, taken, night, arabic]
 adb("wait-for-device")
 sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; svc power stayon true; input keyevent 82")
 sh("settings put secure show_ime_with_hard_keyboard 0; settings put system screen_off_timeout 1800000")
+# the test phone's own apps may stumble while it is still starting; their dialogs must not cover ours
+sh("settings put global hide_error_dialogs 1; settings put secure anr_show_background 0")
+time.sleep(20)
+for _ in range(10):
+    n = find("^Wait$") or find("^Close app$")
+    if not n:
+        break
+    say("  a system dialog was in the way:", " | ".join(texts())[:120])
+    sh("input tap %d %d" % (n[1], n[2]))
+    time.sleep(5)
 say("android", sh("getprop ro.build.version.release"), sh("getprop ro.product.model"))
 server.start()
 say(adb("install", "--user", "0", "-r", apk, timeout=180))
 adb("logcat", "-G", "16M")
 adb("logcat", "-c")
 for step in ALL:
-    if only and step.__name__ not in only:
+    if step.__name__ not in (only or [f.__name__ for f in ALL if f is not arabic]):
         continue
     t = time.time()
     try:

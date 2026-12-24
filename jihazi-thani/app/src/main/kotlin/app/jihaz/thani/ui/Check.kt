@@ -1,7 +1,9 @@
 package app.jihaz.thani.ui
 
+import android.app.admin.DevicePolicyManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -18,6 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -79,6 +83,12 @@ fun CheckTab(now: Desk.Now, link: Link.State, hands: Hands, pad: PaddingValues) 
         }
 
         if (now.owner) {
+            Section("قفل خاص به")
+            Board {
+                Line("رمز للجهاز الثاني غير رمز هاتفك", "يطلبه أندرويد قبل فتح أي تطبيق فيه.", Icons.Rounded.Password, onClick = {
+                    if (!hands.go(Intent(DevicePolicyManager.ACTION_SET_NEW_PASSWORD))) hands.toast("ضع القفل من إعدادات هاتفك: الأمان، ثم قفل ملف العمل.")
+                })
+            }
             Section("حذف الجهاز الثاني")
             Say("يحذف المساحة كلها: تطبيقاتها وحساباتها وملفاتها. لا يمس هاتفك.")
             Spacer(Modifier.height(12.dp))

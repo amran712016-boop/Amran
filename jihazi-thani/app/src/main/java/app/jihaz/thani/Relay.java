@@ -25,10 +25,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class Relay {
 
-    /** The tun interface. read() may wait a short while; 0 means nothing came, -1 means closed. */
+    /** The tun interface. read() waits for a packet; 0 means nothing came after all, -1 means closed. */
     public interface Tun {
         int read(byte[] buf) throws IOException;
         void write(byte[] buf, int len) throws IOException;
+        /** Ends a waiting read at once, so that nothing has to wake up just to look around. */
+        void wake();
         void close();
     }
 
@@ -127,6 +129,7 @@ public final class Relay {
         run = false;
         Selector s = sel;
         if (s != null) s.wakeup();
+        tun.wake();
     }
 
     /** Drops every open connection, for example after the network changed. */
@@ -204,7 +207,7 @@ public final class Relay {
                 asleep.set(true);
                 int ready;
                 if (!inbox.isEmpty()) ready = sel.selectNow();
-                else ready = sel.select(timers ? 100L : 1000L);
+                else ready = sel.select(timers ? 100L : tcps.isEmpty() && udps.isEmpty() ? 20000L : 1000L);
                 asleep.set(false);
                 if (ready == 0) continue;
                 now = System.nanoTime() / 1000000L;
@@ -228,6 +231,7 @@ public final class Relay {
             fault = String.valueOf(e.getMessage());
         } finally {
             run = false;
+            tun.wake();
             dropAll();
             try {
                 sel.close();

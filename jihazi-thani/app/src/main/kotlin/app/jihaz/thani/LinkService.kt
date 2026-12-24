@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.MacAddress
@@ -24,6 +25,7 @@ import android.system.OsConstants
 import android.system.StructPollfd
 import androidx.annotation.RequiresApi
 import app.jihaz.thani.Link.Phase
+import java.io.FileDescriptor
 import java.io.IOException
 import java.nio.channels.DatagramChannel
 import java.nio.channels.SocketChannel
@@ -69,6 +71,7 @@ class LinkService : VpnService() {
                 ask()
             }
             STOP -> {
+                Space.prefs(this).edit().putBoolean("wanted", Link.mode(this) == Link.SAME && Link.wanted(this)).apply()
                 quit(Phase.OFF)
                 return START_NOT_STICKY
             }
@@ -320,6 +323,14 @@ class LinkService : VpnService() {
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setContentIntent(open())
+        .addAction(
+            Notification.Action.Builder(
+                Icon.createWithResource(this, R.drawable.stat), "أوقفه",
+                PendingIntent.getForegroundService(
+                    this, 2, Intent(this, LinkService::class.java).setAction(STOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                ),
+            ).build(),
+        )
         .build()
 
     private fun dns(p: LinkProperties): Int {
@@ -336,19 +347,29 @@ class LinkService : VpnService() {
         @Volatile
         var relay: Relay? = null
         private val fd = d.fileDescriptor
-        private val wait = arrayOf(StructPollfd().also {
-            it.fd = fd
-            it.events = OsConstants.POLLIN.toShort()
-        })
+        private val bell = Os.pipe()
+        private val doors = arrayOf(door(fd), door(bell[0]))
 
+        private fun door(f: FileDescriptor) = StructPollfd().apply {
+            fd = f
+            events = OsConstants.POLLIN.toShort()
+        }
+
+        /** Sleeps until an app sends something, or until it is called off: an idle link costs no battery. */
         override fun read(b: ByteArray): Int = try {
+            Os.poll(doors, -1)
             when {
-                Os.poll(wait, 800) <= 0 -> 0
-                wait[0].revents.toInt() and OsConstants.POLLIN == 0 -> -1
-                else -> Os.read(fd, b, 0, b.size)
+                doors[1].revents.toInt() != 0 -> -1
+                doors[0].revents.toInt() and OsConstants.POLLIN != 0 -> Os.read(fd, b, 0, b.size)
+                doors[0].revents.toInt() != 0 -> -1
+                else -> 0
             }
         } catch (e: ErrnoException) {
             if (e.errno == OsConstants.EAGAIN || e.errno == OsConstants.EINTR) 0 else throw IOException("read ${e.errno}")
+        }
+
+        override fun wake() {
+            runCatching { Os.write(bell[1], byteArrayOf(1), 0, 1) }
         }
 
         override fun write(b: ByteArray, n: Int) {
@@ -369,6 +390,7 @@ class LinkService : VpnService() {
                 }
             }
             runCatching { d.close() }
+            bell.forEach { runCatching { Os.close(it) } }
         }
     }
 

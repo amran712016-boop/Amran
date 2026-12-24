@@ -31,17 +31,41 @@ def shot(name):
     say("  [shot]", f)
 
 
-def nodes():
-    """Everything readable on the screen: (text, x, y, clickable, package)."""
+_eye = [None]
+
+
+def look():
+    """The screen as a tree. The quick way first; Android's own slow command when that is not there."""
+    try:
+        import uiautomator2
+        for _ in range(3):
+            try:
+                if _eye[0] is None:
+                    _eye[0] = uiautomator2.connect()
+                x = _eye[0].dump_hierarchy()
+                if "<node" in x:
+                    return x
+            except Exception as e:
+                say("  looking again:", str(e)[:120])
+                _eye[0] = None
+                time.sleep(2)
+    except ImportError:
+        pass
     for _ in range(4):
         sh("rm -f /sdcard/w.xml; uiautomator dump /sdcard/w.xml >/dev/null 2>&1", timeout=40)
         x = adb("exec-out", "cat", "/sdcard/w.xml", raw=True).decode("utf-8", "replace")
         if "<hierarchy" in x:
-            break
+            return x
         time.sleep(1)
-    else:
-        return []
+    return ""
+
+
+def nodes():
+    """Everything readable on the screen: (text, x, y, clickable, package)."""
+    x = look()
     out = []
+    if "<hierarchy" not in x:
+        return out
     try:
         root = ET.fromstring(x[x.index("<hierarchy"):])
     except Exception as e:
@@ -50,7 +74,7 @@ def nodes():
     for n in root.iter("node"):
         t = n.get("text") or n.get("content-desc") or ""
         m = re.findall(r"-?\d+", n.get("bounds", ""))
-        if len(m) == 4:
+        if len(m) == 4 and n.get("package") != "com.android.systemui.navigation":
             l, tp, r, b = map(int, m)
             if r > l and b > tp:
                 out.append((t.strip(), (l + r) // 2, (tp + b) // 2, n.get("clickable") == "true", n.get("package"), n.get("resource-id") or ""))
@@ -94,7 +118,16 @@ def size():
 
 def tap(pattern, seconds=15, scroll=4, last=False):
     """Taps the first thing whose text matches; scrolls down to look for it."""
-    n = find(pattern, last=last) or wait(pattern, 2 if scroll else seconds, last)
+    n = find(pattern, last=last)
+    if not n:
+        w = find("isn't responding")
+        if w:                                    # an app of the test phone itself, not ours
+            say("  a system dialog was in the way:", w[0])
+            b = find("^Wait$")
+            if b:
+                sh("input tap %d %d" % (b[1], b[2]))
+                time.sleep(2)
+        n = wait(pattern, 3 if scroll else seconds, last)
     k = 0
     while not n and k < scroll:
         swipe_up()

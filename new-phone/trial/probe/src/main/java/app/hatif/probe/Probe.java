@@ -10,6 +10,7 @@ import android.net.NetworkCapabilities;
 import android.net.VpnService;
 import android.os.Bundle;
 import android.os.Process;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.widget.TextView;
@@ -26,8 +27,10 @@ import java.net.Socket;
 import java.net.URL;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -74,6 +77,8 @@ public final class Probe extends Activity {
                 case "work" -> Dawn.Work.begin(this);
                 case "open" -> open(r, with);
                 case "carry" -> carry(r);
+                case "room" -> r.put("mb", Runtime.getRuntime().maxMemory() >> 20);
+                case "many" -> many(r, with);
                 default -> r.put("error", "what?");
             }
             String json = new JSONObject(r).toString();
@@ -190,6 +195,52 @@ public final class Probe extends Activity {
                 }
             }
             return "no: no answer";
+        }
+    }
+
+    /** Connects to each of "address:port,address:port;seconds;pause" again and again, and says which of these connections were lost. */
+    private static void many(Map<String, Object> r, String with) {
+        String[] p = with.split(";");
+        List<Thread> all = new ArrayList<>();
+        Map<String, List<String>> lost = new LinkedHashMap<>();
+        Map<String, int[]> made = new LinkedHashMap<>();
+        for (String to : p[0].split(",")) {
+            lost.put(to, new ArrayList<>());
+            made.put(to, new int[1]);
+        }
+        for (long end = SystemClock.elapsedRealtime() + Long.parseLong(p[1]) * 1000; SystemClock.elapsedRealtime() < end; SystemClock.sleep(Long.parseLong(p[2]))) {
+            for (String to : lost.keySet()) {
+                Thread t = new Thread(() -> {
+                    String[] a = to.split(":");
+                    String at = java.time.LocalTime.now().toString();
+                    try (Socket s = new Socket()) {
+                        s.bind(new InetSocketAddress(0));
+                        int port = s.getLocalPort();
+                        try {
+                            s.connect(new InetSocketAddress(InetAddress.getByName(a[0]), Integer.parseInt(a[1])), 7000);
+                            synchronized (made) {
+                                made.get(to)[0]++;
+                            }
+                        } catch (IOException e) {
+                            synchronized (made) {
+                                lost.get(to).add(at + " " + port + " " + e.getClass().getSimpleName());
+                            }
+                        }
+                    } catch (IOException e) {
+                        Log.i("PROBE", "many: " + e);
+                    }
+                });
+                t.start();
+                all.add(t);
+            }
+        }
+        for (Thread t : all) try {
+            t.join();
+        } catch (InterruptedException e) {
+            break;
+        }
+        synchronized (made) {
+            for (String to : lost.keySet()) r.put(to, made.get(to)[0] + " made, " + lost.get(to).size() + " lost " + lost.get(to).subList(0, Math.min(8, lost.get(to).size())));
         }
     }
 

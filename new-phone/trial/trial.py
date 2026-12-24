@@ -6,7 +6,7 @@ what it can reach from there, and the same is asked of it in the main phone.
 
     trial.py --app app-debug.apk --probe probe-plain-debug.apk --vpn probe-vpn-debug.apk --out <folder> [--server <conf>] [step ...]
 """
-import argparse, functools, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback
+import argparse, functools, http.server, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, traceback
 import xml.etree.ElementTree as ET
 
 US, PROBE, VPN = "app.hatif.jadid", "app.hatif.probe", "app.hatif.probe.vpn"
@@ -268,7 +268,36 @@ def crashes():
     return crashed
 
 
+tight = True                                                  # whether Android may be short of memory of its own: see roomy
+
+
+def roomy():
+    """
+    The emulator tells Android 9 and 10 how much memory an app may use when they have already begun to start. Every app there then
+    has to do with 16 MB, and so has Android itself, which goes down in the middle of its work; no phone is like that. When Android
+    starts once more, without the device, it knows better.
+    """
+    global tight
+    tight = False
+    mb = probe(0, "room").get("mb", 0)
+    if not 0 < mb < 64:
+        return
+    crashes()
+    was = sh("pidof system_server")
+    sh("am restart", timeout=60)
+    wait(lambda: sh("pidof system_server") not in ("", was), 60, 1)
+    wait(lambda: "auncher" in top(), 240, 2)
+    sh("logcat -b crash -c")                                  # (every app has "crashed" when Android went)
+    sh("input keyevent KEYCODE_WAKEUP")
+    sh("wm dismiss-keyguard")
+    wait(lambda: not user() or "RUNNING_UNLOCKED" in state(user()), 90, 1)
+    time.sleep(5)
+    say(f"  an app could use {mb} MB, Android itself too; now", probe(0, "room").get("mb"))
+
+
 def start_again():
+    global tight
+    tight = True
     crashes()
     adb("reboot")
     time.sleep(8)
@@ -296,6 +325,7 @@ def prepare():
         say("  Probe is", sh(f"pm path {PROBE}").split(), sh(f"dumpsys package {PROBE} | grep -iE 'installerPackageName|updateOwner'").split())
     else:
         adb("install", "-r", "-t", args.probe, timeout=180, check=True)
+    roomy()
     abi = (re.search(r"primaryCpuAbi=(\S+)", sh(f"dumpsys package {US}")) or [0, ""])[1]
     say("device", sh("getprop ro.build.version.release"), sh("getprop ro.product.model"), "| networks", networks(), "| runs", sh("getprop ro.product.cpu.abilist"), "| core", abi)
     check("the network core of the kind asked for is used", not args.abi or abi == args.abi, abi)
@@ -835,17 +865,47 @@ def cut_at_once():
         if user() is None:
             return
     if find("هاتفك الجديد ناقص"):                              # (Android has not given the apps in it their rights)
-        shot("broken")
-        tap("create")
-        time.sleep(1)
-        shot("broken")
-        tap("yes")
-        check("it can be deleted there", wait(lambda: user() is None, 60, 1), top() + " " + words())
-        icon()
-        check("and the app offers to create one again", wait(lambda: find("أنشئ الهاتف الجديد"), 20), words())
-        check("nothing of it has crashed", not crashes(), "")
+        delete_broken()
     else:
         delete()
+
+
+def broken():
+    """
+    Android has left the new phone without the rights every app has: seen once, on Android 13, after a restart in the second of its
+    birth. Here they are taken away on purpose, which only an image that lets adb be root allows.
+    """
+    u = user()
+    say("  ", adb("root").strip())
+    time.sleep(5)
+    adb("wait-for-device")
+    f = f"/data/misc_de/{u}/apexdata/com.android.permission/runtime-permissions.xml"
+    say("  ", sh(f"ls -lZ {f}; head -c 600 {f}"))
+    sh("stop")
+    time.sleep(3)
+    text = adb("exec-out", f"cat {f}")
+    text = re.sub(r"<(package|shared-user) [^>]*/>|<(package|shared-user) .*?</\2>", "", text, flags=re.S)
+    subprocess.run(["adb", "shell", f"cat > {f}"], input=text.encode(), timeout=60)      # (it stays the file it was, with its owner)
+    say("  ", sh(f"ls -lZ {f}; head -c 600 {f}"))
+    start_again()
+    wait(lambda: "RUNNING_UNLOCKED" in state(u), 90, 1)
+    say("  its rights:", sh(f"dumpsys package {US} | sed -n '/User {u}:/,/^$/p' | head -30").replace("\n", " / ")[:900])
+    icon()
+    if not check("the user is told that it is not whole", wait(lambda: find("هاتفك الجديد ناقص"), 60), top() + " " + words()):
+        return
+    delete_broken()
+
+
+def delete_broken():
+    shot("broken")
+    tap("create")
+    time.sleep(1)
+    shot("broken")
+    tap("yes")
+    check("it can be deleted there", wait(lambda: user() is None, 60, 1), top() + " " + words())
+    icon()
+    check("and the app offers to create one again", wait(lambda: find("أنشئ الهاتف الجديد"), 20), words())
+    check("nothing of it has crashed", not crashes(), "")
 
 
 def cut_off():
@@ -1306,6 +1366,69 @@ def switching():
     check("through the tunnel", can(r, "https", "names", "tcp", "udp") and "from 172.19.0.1" in r["tcp"] and cannot(r, "six", *around(r)), r)
 
 
+def steady():
+    """
+    Many connections in a row through the SIM and through the server, each time right after a change of source, while this machine
+    makes the same ones itself and writes down which of their packets pass it: when one is lost, who has lost it?
+    """
+    places = ["1.1.1.1", "1.0.0.1", "8.8.8.8", "9.9.9.9"]
+    log = open("/tmp/steady.txt", "w")
+    dump = subprocess.Popen(["sudo", "tcpdump", "-i", "any", "-nn", "-tt", "-l", "tcp port 443 and (" + " or ".join(f"host {p}" for p in places)
+                             + ") and tcp[tcpflags] & (tcp-syn|tcp-rst) != 0"], stdout=log, stderr=subprocess.DEVNULL)
+
+    def here(seconds, out):
+        """The same from this machine, without any phone."""
+        def one(p):
+            s, at = socket.socket(), time.time()
+            s.settimeout(7)
+            try:
+                s.bind(("", 0))
+                port = s.getsockname()[1]
+                s.connect((p, 443))
+                out[p][0] += 1
+            except OSError as e:
+                out[p].append(f"{at:.3f} {port} {e}")
+            finally:
+                s.close()
+        end, all = time.time() + seconds, []
+        while time.time() < end:
+            for p in places:
+                all.append(threading.Thread(target=one, args=(p,)))
+                all[-1].start()
+            time.sleep(0.5)
+        for t in all:
+            t.join()
+
+    def packets(port, place):
+        log.flush()
+        return [x.strip()[:170] for x in open("/tmp/steady.txt", errors="replace") if re.search(rf"\.{port}\b", x) and place in x]
+
+    try:
+        for k in range(8):
+            for source in "sim", "server":
+                address_screen()
+                tap(source)
+                wait(shown, 40)
+                out = {p: [0] for p in places}
+                t = threading.Thread(target=here, args=(20, out))
+                t.start()
+                r = probe(user(), "many", ",".join(p + ":443" for p in places) + ";20;500", timeout=70)
+                t.join()
+                say(f"  {k} {source}: this machine itself", out)
+                for p in places:
+                    for lost in re.findall(r"([\d:.]+) (\d+) \w+", str(r.get(p + ":443", "")).partition("lost")[2]):
+                        say(f"  lost {source} {p} {lost}:", *packets(lost[1], p) or ["no packet of it was seen here"], sep="\n        ")
+                        if source == "server":
+                            say("        ", sh_here(f"sudo grep -E 'sport={lost[1]} ' /proc/net/nf_conntrack | head -4"))
+    finally:
+        subprocess.run(["sudo", "pkill", "tcpdump"])
+        dump.wait(10)
+
+
+def sh_here(command):
+    return subprocess.run(command, shell=True, capture_output=True, text=True).stdout.strip()
+
+
 def carrier():
     address_screen()
     n = None
@@ -1383,9 +1506,12 @@ def main_vpn():
     """The main phone has a VPN of its own, as many have. It has no part in the new phone, not even when it leads nowhere."""
     u = user()
     adb("install", "-r", "-t", "--user", "0", args.vpn, timeout=180, check=True)
-    sh(f"appops set --user 0 {VPN} ACTIVATE_VPN allow")
-    sh(f"am start --user 0 -n {VPN}/{PROBE}.Probe --es id main_vpn --es do carry")
-    wait(lambda: "interface true" in sh("logcat -d -s PROBE:I | grep 'carrier started' | tail -1"), 20)
+    for _ in range(3):                                        # (on a busy device Android may not know yet that it was allowed)
+        sh(f"appops set --user 0 {VPN} ACTIVATE_VPN allow")
+        sh(f"am start --user 0 -n {VPN}/{PROBE}.Probe --es id main_vpn --es do carry")
+        if wait(lambda: "interface true" in sh("logcat -d -s PROBE:I | grep 'carrier started' | tail -1"), 15):
+            break
+        sh(f"am force-stop --user 0 {VPN}")
     time.sleep(3)
     r = probe(0, "net")
     check("a VPN in the main phone carries that one's apps", "vpn" in r.get("active", "") and cannot(r, "https", "tcp", "udp"), r)
@@ -1935,13 +2061,15 @@ def real_vpn():
 
 
 everything = [prepare, by_hand, given_up, cut_short, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, by_android, quiet, update, taken_away, delete, elsewhere]
-only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, pages, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
+only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, broken, pages, steady, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
 known = {s.__name__: s for s in everything + only_if_asked}
 for step in [known[s] for s in args.steps] or everything:
     if not args.server and step in (server, server_lost, switching):
         continue
     say("==", step.__name__)
     try:
+        if tight and step is not prepare:
+            roomy()
         step()
     except Exception as e:
         check(f"{step.__name__} ran to its end", False, f"{type(e).__name__}: {e}")

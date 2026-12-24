@@ -10,6 +10,7 @@
     <string name="setup_button">أنشئ الهاتف الجديد</string>
     <string name="setup_again">أعد المحاولة</string>
     <string name="setup_wait">يُجهَّز هاتفك الجديد…</string>
+    <string name="stopped_text">لم يبدأ أندرويد الهاتف الجديد. أعد تشغيل هاتفك. وإذا بقي هكذا، فأطفئ «ملف العمل» من إعدادات هاتفك ثم شغّله.</string>
     <string name="setup_stopped">لم يكتمل الإنشاء، ولم يتغير شيء في هاتفك. أعد المحاولة، وسيجرّب التطبيق طريقة أخرى.</string>
     <string name="refused_title">هاتفك يرفض إنشاء مساحة جديدة</string>
     <string name="refused_never">هذا الهاتف لا يدعم المساحات المعزولة، وغالبًا لأنه يعمل بنسخة أندرويد المخففة (Go).</string>
@@ -110,7 +111,7 @@
     <string name="vpn_open">افتح «%s» واتصل منه. الإنترنت مقفل هنا حتى يتصل.</string>
     <string name="vpn_open_button">افتح %s</string>
     <string name="vpn_unsupported">«%s» لا يدعم الاتصال الدائم، فلا يمكن ضمان العنوان به. جرّب تطبيقًا آخر.</string>
-    <string name="promise">إذا انقطع هذا المصدر توقف الإنترنت داخل الهاتف الجديد. لن يعود أبدًا إلى عنوان المودم.</string>
+    <string name="promise">إذا انقطع هذا المصدر توقف الإنترنت داخل الهاتف الجديد، ولا يعود إلى عنوان المودم.</string>
     <string name="promise_unlocked">يرفض هاتفك قفل الإنترنت، فإذا انقطع هذا المصدر ظهرت التطبيقات هنا بعنوان المودم.</string>
     <string name="promise_not_owner">فعّل «تشغيل دائم» و«حظر الاتصال بلا VPN» لتطبيق «هاتف جديد»، كي لا يعود الإنترنت إلى عنوان المودم إذا انقطع المصدر.</string>
     <string name="vpn_settings">افتح إعدادات VPN</string>

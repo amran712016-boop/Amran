@@ -22,7 +22,8 @@ public final class SettingsActivity extends Screen {
             toggle(R.id.place, R.id.place_switch, () -> Phone.locationOff(this), on -> Phone.setLocationOff(this, on));
             tap(R.id.power, this::off);
             tap(R.id.lock, () -> startActivity(new Intent(DevicePolicyManager.ACTION_SET_NEW_PASSWORD)));
-            tap(R.id.delete, () -> ask(getString(R.string.delete_ask), getString(R.string.delete_ask_text), R.string.delete_button, () -> Phone.delete(this)));
+            tap(R.id.delete, () -> ask(getString(R.string.delete_ask), getString(R.string.delete_ask_text), R.string.delete_button,
+                    () -> tell(() -> Phone.delete(this), () -> {})));
         }
         tap(R.id.details, this::copyDetails);
         text(R.id.details_text, getString(R.string.version, BuildConfig.VERSION_NAME));
@@ -55,13 +56,26 @@ public final class SettingsActivity extends Screen {
         Switch s = findViewById(id);
         s.setChecked(is.get());
         tap(row, () -> {
+            boolean on = !s.isChecked();
+            s.setChecked(on);
+            findViewById(row).setEnabled(false);
+            tell(() -> set.accept(on), () -> {
+                s.setChecked(is.get());                          // as it really is now
+                findViewById(row).setEnabled(true);
+            });
+        });
+    }
+
+    /** Tells Android what the user wants. It may refuse, and on a busy device it may take its time. */
+    private void tell(Runnable wish, Runnable then) {
+        App.io.execute(() -> {
             try {
-                set.accept(!s.isChecked());
+                wish.run();
             } catch (RuntimeException e) {
                 App.note("setting", e);
-                say(R.string.choice_failed);
+                App.ui.post(() -> say(R.string.choice_failed));
             }
-            s.setChecked(is.get());
+            App.ui.post(then);
         });
     }
 }

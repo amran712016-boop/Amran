@@ -37,10 +37,12 @@ final class Phone {
         return new ComponentName(c, AdminReceiver.class);
     }
 
+    private static volatile boolean owner;                       // (it stays so for as long as this process lives)
+
     /** True in the new phone that this app created. */
     static boolean owner(Context c) {
         try {
-            return policy(c).isProfileOwnerApp(c.getPackageName());
+            return owner || (owner = policy(c).isProfileOwnerApp(c.getPackageName()));
         } catch (RuntimeException e) {
             return false;
         }
@@ -72,6 +74,15 @@ final class Phone {
             }
         }
         return null;
+    }
+
+    /**
+     * Whether nothing in there can open now: Android starts it a little later than the device, and after a failure of its own
+     * perhaps not at all. (Paused by Android's own switch is something else. Android itself then offers to go on.)
+     */
+    static boolean stopped(Context c, LauncherActivityInfo door) {
+        UserManager m = c.getSystemService(UserManager.class);
+        return !m.isUserRunning(door.getUser()) && !m.isQuietModeEnabled(door.getUser());
     }
 
     static void open(Context c, LauncherActivityInfo door) {
@@ -150,7 +161,8 @@ final class Phone {
      * What a phone has when it comes out of its box: Android leaves most of it out of a new profile. Asked for again each
      * time the home screen opens, because Android forgets who has an app if it is just then updating it, and a new phone
      * without its store would be of little use. Changes nothing for an app that is there. One the user has removed is only
-     * hidden, and stays so. This may take minutes, while Android is updating other apps: nothing may wait for it.
+     * hidden, and stays so. This may take minutes, while Android is updating other apps, and until then Android 9 and 10
+     * answer nobody who asks about this phone's owner or its lock: nothing on the screen may wait for that.
      */
     static void systemApps(Context c) {
         if (!fetching.compareAndSet(false, true)) return;

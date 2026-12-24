@@ -30,7 +30,6 @@ public final class App extends Application {
             Phone.settle(this);
             Phone.attempt("lock the internet", () -> Address.enforce(this));
             Keeper.hire(this);
-            Phone.systemApps(this);
         });
     }
 

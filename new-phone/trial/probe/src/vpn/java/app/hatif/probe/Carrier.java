@@ -13,7 +13,7 @@ import java.net.InetAddress;
 public final class Carrier extends VpnService {
     // A question for the address of example.com
     private static final byte[] ASK = {7, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1};
-    private ParcelFileDescriptor tunnel;
+    private volatile ParcelFileDescriptor tunnel;
 
     @Override
     public int onStartCommand(Intent i, int flags, int id) {
@@ -25,7 +25,10 @@ public final class Carrier extends VpnService {
         } catch (IOException e) {
             Log.w("PROBE", e);
         }
-        if (tunnel != null) new Thread(this::listen).start();
+        ParcelFileDescriptor now = tunnel;
+        if (now != null) new Thread(() -> {
+            for (int k = 0; k < 9 && tunnel == now && !listen(); k++) continue;       // (it tries again, as every VPN app does)
+        }).start();
         return START_STICKY;
     }
 
@@ -41,7 +44,7 @@ public final class Carrier extends VpnService {
         stopSelf();
     }
 
-    private void listen() {
+    private boolean listen() {
         int answers = 0;
         for (int k = 0; k < 6; k++) {
             try (DatagramSocket s = new DatagramSocket()) {
@@ -57,5 +60,6 @@ public final class Carrier extends VpnService {
         }
         // (the first ones may still come through before Android tells its firewall)
         Log.i("PROBE", answers > 1 ? "carrier hears" : "carrier is deaf");
+        return answers > 1;
     }
 }

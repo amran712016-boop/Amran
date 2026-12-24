@@ -5,6 +5,7 @@ import android.content.pm.LauncherActivityInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.os.UserManager;
 import android.view.View;
 import android.widget.ImageView;
@@ -17,6 +18,7 @@ public final class SetupActivity extends Screen {
     /** Which of Android's two ways to try. The other one is next when this one does not get there. */
     private boolean alone = true;
     private int waited;
+    private long stopped;                                        // since when the new phone is there and does not start
     private final Runnable watching = this::watch;
 
     @Override
@@ -29,7 +31,7 @@ public final class SetupActivity extends Screen {
         this.<ImageView>findViewById(R.id.picture).setImageDrawable(new PhonePicture(dp(90)));
         tap(R.id.create, this::create);
         tap(R.id.details, this::copyDetails);
-        if (!Phone.canCreate(this)) refused();
+        if (Phone.door(this) == null && !Phone.canCreate(this)) refused();
     }
 
     @Override
@@ -103,6 +105,14 @@ public final class SetupActivity extends Screen {
     private boolean enter() {
         LauncherActivityInfo door = Phone.door(this);
         if (door == null) return false;
+        if (Phone.stopped(this, door)) {
+            long now = SystemClock.elapsedRealtime();
+            if (stopped == 0) stopped = now;
+            text(R.id.text, getString(now - stopped < 20_000 ? R.string.opening : R.string.stopped_text));
+            show(R.id.note, false);
+            show(R.id.create, false);
+            return false;
+        }
         try {
             Phone.open(this, door);
         } catch (RuntimeException e) {

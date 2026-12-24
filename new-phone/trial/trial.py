@@ -6,7 +6,7 @@ what it can reach from there, and the same is asked of it in the main phone.
 
     trial.py --app app-debug.apk --probe probe-plain-debug.apk --vpn probe-vpn-debug.apk --out <folder> [--server <conf>] [step ...]
 """
-import argparse, json, os, re, subprocess, sys, time, traceback
+import argparse, functools, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback
 import xml.etree.ElementTree as ET
 
 US, PROBE, VPN = "app.hatif.jadid", "app.hatif.probe", "app.hatif.probe.vpn"
@@ -74,9 +74,16 @@ def evidence(lines=40):
     say("  bytes in:", counters())
     say("  its processes:", " ".join(sh(f"ps -A -o USER,PID,ETIME,NAME | grep {US}").split()))
     firewall(US)
-    for line in sh("logcat -d -v time | grep -E '/(NewPhone|PROBE|Vpn|VpnManagerService|AndroidRuntime) *\\(|ActivityManager.*(Start proc|Killing|died|crash).*hatif'"
-                   f" | grep -vE 'I/AndroidRuntime|D/AndroidRuntime' | tail -{lines}").splitlines():
+    log = sh("logcat -d -v time | grep -E '/(NewPhone|PROBE|Vpn|VpnManagerService|AndroidRuntime) *\\(|ActivityManager.*(Start proc|Killing|died|crash).*hatif'"
+             " | grep -vE 'I/AndroidRuntime|D/AndroidRuntime'").splitlines()
+    ours = re.compile(r"AndroidRuntime\( *(\d+)\)")          # (uiautomator, which reads the screens, crashes on a busy device)
+    noise = {m[1] for line in log if (m := ours.search(line)) and "uiautomator" in line}
+    for line in [x for x in log if not ((m := ours.search(x)) and m[1] in noise)][-lines:]:
         say("  log:", line[:260])
+    # Whether Android itself has gone down meanwhile, and who waited for whom.
+    for line in sh("for t in watchdog crash; do dumpsys dropbox --print system_server_$t; done 2>/dev/null | grep -aE '^Subject|waiting to lock|"
+                   "devicepolicy|installExisting|^[a-z.]+Exception|^[a-z.]+Error' | head -50").splitlines():
+        say("  Android went down:", line.strip()[:260])
 
 
 def firewall(app):
@@ -287,51 +294,62 @@ def prepare():
 
 
 def by_hand():
-    """Installs the app the way its user does: from the phone's own list of downloads, through all of Android's questions."""
-    def asks():
-        return re.search("packageinstaller|settings|finsky", top().lower())
+    """
+    Installs the app the way its user does: somebody has sent the file, a touch opens it, and then there are all of
+    Android's questions, and Google's.
+    """
+    folder = tempfile.mkdtemp()
+    shutil.copy(args.app, os.path.join(folder, "new-phone.apk"))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=folder))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    def once_more():                                          # (some versions' list does not open such a file for adb)
-        n = re.search(r"_id=(\d+)", sh("content query --uri content://media/external/downloads --projection _id --where \"_display_name='new-phone.apk'\""))
-        say("  the file once more:", n and sh(f"am start -a android.intent.action.VIEW -d content://media/external/downloads/{n[1]} -t application/vnd.android.package-archive -f 1").strip())
-        return wait(asks, 10)
+    def asks():
+        return re.search("packageinstaller|settings|finsky|vending", top().lower())
+
+    def touch():
+        probe(0, "open", f"http://10.0.2.2:{server.server_port}/new-phone.apk")
+        return wait(asks, 20)
     adb("uninstall", US)
-    put(args.app, "new-phone.apk")
-    sh("am start -a android.intent.action.VIEW_DOWNLOADS")
-    wait(lambda: "documentsui" in top(), 15)
-    choose_file("new-phone")
-    reached = wait(asks, 6) or once_more()
-    if reached:
-        end, seen = time.time() + 150, ""
-        while time.time() < end:
-            nodes = ui()
-            now = words(nodes)
-            if now != seen:
-                say("  Android's window:", now[:300])
-                shot("by-hand")
-            seen = now
-            if any(find(x, nodes) for x in ("Open", "OPEN")):
+    touch()
+    end, seen, touched = time.time() + 300, "", 1
+    while time.time() < end:
+        nodes = ui()
+        now = words(nodes)
+        if now != seen:
+            say("  Android's window:", now[:400])
+            shot("by-hand")
+        seen = now
+        if any(find(x, nodes) for x in ("Open", "OPEN")):
+            break
+        if not asks():                                        # some versions end the app that has just been allowed to
+            if touched == 4:
                 break
-            if "documentsui" in top():                        # Android has let this source install apps, and is back at the list
-                once_more()
-                continue
-            if find("~Allow from this source", nodes) or find("switch_widget", nodes):
-                tap("~Allow from this source", "switch_widget")
-                time.sleep(1)
-                sh("input keyevent KEYCODE_BACK")
-                time.sleep(1)
-                continue
-            for b in ("Settings", "SETTINGS", "Continue", "CONTINUE", "More details", "Install anyway", "Install without scanning", "Install", "INSTALL",
-                      "Don’t send", "Don't send"):
-                n = find(b, nodes)
-                if n is not None and n["enabled"] == "true":
-                    sh("input tap %d %d" % n.xy)
-                    break
-            time.sleep(1.5)
-        tap("Open", "OPEN", timeout=5, quiet=True)
-    else:
-        say("  Android's installer cannot be reached by adb here:", top(), words())
-    if not reached or not check("the downloaded file can be installed by hand, and opened", wait(lambda: US in top() and find("create"), 30), top() + " " + words()):
+            touched += 1
+            touch()
+            continue
+        if find("~Allow from this source", nodes) or find("switch_widget", nodes):
+            tap("~Allow from this source", "switch_widget")
+            time.sleep(1)
+            sh("input keyevent KEYCODE_BACK")
+            time.sleep(2)
+            continue
+        n = find("~Install without scanning", nodes)
+        if n is not None:                                     # the last line of a longer text
+            x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", n["bounds"]))
+            sh(f"input tap {(x1 + x2) // 2} {y2 - 30 if y2 - y1 > 200 else (y1 + y2) // 2}")
+            time.sleep(3)
+            continue
+        for b in ("Settings", "SETTINGS", "Continue", "CONTINUE", "More details", "Install anyway", "Install", "INSTALL", "Don’t send", "Don't send"):
+            n = find(b, nodes)
+            if n is not None and n["enabled"] == "true":
+                sh("input tap %d %d" % n.xy)
+                break
+        time.sleep(1.5)
+    tap("Open", "OPEN", timeout=5, quiet=True)
+    server.shutdown()
+    if not check("the file can be installed by hand, and opened", wait(lambda: US in top() and find("create"), 30), top() + " " + words()):
+        for line in sh("logcat -d | grep -iE 'PackageInstaller|InstallSta|InstallStart|Verif' | tail -30").splitlines():
+            say("  installer:", line[:240])
         install()
 
 
@@ -410,7 +428,19 @@ def looks():
             tap("no")
 
 
-def create(briefly=False):
+def clock():
+    """What the device's own clock says."""
+    return float(sh("date +%s") or 0)
+
+
+def opened(activity, since):
+    """How long after that Android has drawn a screen for the first time."""
+    for line in sh(f"logcat -d -v epoch | grep 'Displayed {activity}'").splitlines():
+        if float(line.split()[0]) >= since:
+            return float(line.split()[0]) - since
+
+
+def create(briefly=False, hard=False):
     icon()
     n = wait(lambda: find("create"), 30)
     if not n:
@@ -430,7 +460,7 @@ def create(briefly=False):
     icon()
     wait(lambda: find("create"), 30)
     tap("create")
-    busy, pressed, sdk = None, time.time(), int(sh("getprop ro.build.version.sdk"))
+    busy, pressed, then, sdk = None, time.time(), clock(), int(sh("getprop ro.build.version.sdk"))
     buttons, end, last = ("Accept & continue", "Accept and continue", "I agree", "Agree", "Agree and continue", "Continue", "Next", "Set up", "Done", "Got it", "OK"), time.time() + 360, ""
     while time.time() < end:
         nodes = ui()
@@ -450,19 +480,19 @@ def create(briefly=False):
         for b in buttons:
             n = find(b, nodes)
             if n is not None and n["enabled"] == "true":
-                if b == "Next" and sdk < 31 and not busy:
+                if b == "Next" and sdk < 31 and not busy and (hard or not briefly):
                     # A device in its first minutes updates its own apps, and until that is done whoever changes anything about apps has to wait.
                     say("  and now the device is busy with its apps")
                     busy = subprocess.Popen(["adb", "shell", "time cmd package compile -m speed -f com.android.chrome"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                     time.sleep(1)
                 sh("input tap %d %d" % n.xy)
-                pressed = time.time()
+                pressed, then = time.time(), clock()
                 break
         time.sleep(1)
-    took = time.time() - pressed
+    took = opened(f"{US}/.MainActivity", then) or time.time() - pressed       # (reading the screen of a busy device takes long)
     say(f"  opened {took:.0f} s after the last button")
     if busy:
-        check("it opens soon, however busy the device is", (busy.poll() is None or took < 45) and find("dock"), f"{took:.0f} s, done with its apps: {busy.poll() is not None}")
+        check("it opens soon, however busy the device is", took < 25 and find("dock"), f"{took:.0f} s, done with its apps: {busy.poll() is not None}")
     if not check("the new phone was created and opened", find("dock") and user(), f"user {user()}, {top()} {words()}"):
         for c in (f"settings --user {user()} get secure android_id 2>&1 | head -c 500", "dumpsys user | grep -nE 'UserInfo|no_debugging'",
                   "dumpsys window | grep -iE 'mCurrentFocus|mFocusedApp'"):
@@ -474,17 +504,25 @@ def create(briefly=False):
     shot("new-phone-modem")
 
 
-def births():
+def births(rounds=5, hard=False):
     """Created again and again while the device is busy with something else. It must never open before its internet is locked."""
-    for _ in range(5):
+    for _ in range(rounds):
         delete()
-        load = subprocess.Popen(["adb", "shell", "for i in 1 2 3 4 5 6 7 8; do timeout 300 sh -c 'while :; do :; done' & done; wait"],
+        load = subprocess.Popen(["adb", "shell", f"for i in $(seq {8 if hard else 5}); do timeout 300 sh -c 'while :; do :; done' & done; wait"],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        create(briefly=True)
+        create(briefly=True, hard=hard)
         sh("pkill -f 'while :'")
         load.kill()
         for line in sh("logcat -d -v time | grep -E 'NewPhone.*locked after|has no Vpn configuration|User 10 state|User 1[0-9] state'").splitlines()[-8:]:
             say("  lock:", line[:200])
+
+
+def overload():
+    """The same beyond what a device bears, its installer busy for minutes. This app must not be what brings Android down."""
+    for _ in range(3):
+        before = sh("pidof system_server")
+        births(1, hard=True)
+        check("Android itself stays up", sh("pidof system_server") == before, "")
 
 
 def carried_by():
@@ -510,8 +548,7 @@ def copy():
         return
     time.sleep(1.5)
     shot("pick")
-    tap("search")
-    sh("input text Probe")
+    look_for("Probe")
     wait(lambda: len([n for n in ui() if n["text"] == "انسخ"]) == 1, 15)
     tap("انسخ")
     android_installs()
@@ -541,17 +578,22 @@ def store():
     check("and gets it back when Android has lost it", wait(there, 30), words())
 
 
+def look_for(name):
+    """Types a name into the search field over the list."""
+    tap("search")
+    for _ in range(4):
+        sh(f"input text {name}")
+        if wait(lambda: any(n["text"] == name for n in ui()), 8):
+            return
+        sh("input keyevent KEYCODE_MOVE_END" + " KEYCODE_DEL" * 30)        # (a slow emulator may type a letter twice)
+
+
 def pick(name):
     """Chooses an app in the list of the main phone's apps."""
     add_sheet()
     tap("copy")
     wait(lambda: find("list"), 25)
-    tap("search")
-    for _ in range(4):
-        sh(f"input text {name}")
-        if wait(lambda: any(n["text"] == name for n in ui()), 8):
-            break
-        sh("input keyevent KEYCODE_MOVE_END" + " KEYCODE_DEL" * 30)        # (a slow emulator may type a letter twice)
+    look_for(name)
     wait(lambda: len([n for n in ui() if n["text"] in ("انسخ", "موجود")]) == 1, 15)
     tap("انسخ")
 
@@ -1026,7 +1068,8 @@ def dawn(leads=True, must=True):
         said += "PROBE" in line and " over" not in line
         if (US in line or PROBE in line or apps < 5) if "Start proc" in line else said < 60 or "PROBE" not in line or " over" in line:
             say("  start:", line)
-    out = [x for x in (r[1].split(", ") if r else []) if x and x not in ("172.19.0.1", "10.66.66.2", "10.9.9.2")]
+    out = {x for line in lines if " dawn " in line for x in re.findall(r"(?:ANSWERED|sent) from ([0-9.]+)", line)} | set(r[1].split(", ") if r else ())
+    out = sorted(out - {"", "172.19.0.1", "10.66.66.2", "10.9.9.2"})
     if not must:
         return say("  the ordinary app", "got out from " + str(out) if out else "did not get out" if r else "has not tried")
     check("while the device starts nothing gets out but through the tunnel", r and not out, r and r[0])
@@ -1042,15 +1085,28 @@ def starts():
 
 
 def pause():
-    """The new phone goes off and on alone, as with Android's own switch for it."""
-    u = user()
-    for _ in range(3):
+    """The new phone goes off and on alone: after a failure of Android's, or by Android's own switch for it."""
+    u, sdk = user(), int(sh("getprop ro.build.version.sdk"))
+    for k in range(3 if args.steps else 1):
         sh(f"am stop-user -w -f {u}", timeout=90)
         wait(lambda: "RUNNING" not in state(u), 60)
+        if k == 0:
+            icon()
+            check("a new phone that does not run is not opened into nothing", wait(lambda: find("يُفتح الهاتف الجديد…"), 15), top() + " " + words())
+            check("and the user is told what to do", wait(lambda: find("~لم يبدأ أندرويد الهاتف الجديد"), 40), words())
+            shot("stopped")
         time.sleep(5)
         sh("logcat -b main -b system -c")
+        rules = subprocess.Popen(["adb", "shell", "p=; for i in $(seq 150); do n=$(ip rule | grep prohibit | tr '\\n' ';'); "
+                                  "[ \"$n\" != \"$p\" ] && echo \"$(date +%T.%N) $n\"; p=$n; sleep 0.03; done"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) if sdk < 30 else None
+        time.sleep(0.5)
         sh(f"am start-user -w {u}", timeout=90)
-        dawn(must=False)
+        if k == 0:
+            check("and once it runs it opens by itself", wait(lambda: find("dock"), 40), top() + " " + words())
+        dawn(must=30 <= sdk < 34)                              # (as after a restart: Android 14 and newer learn of the lock late)
+        if rules:
+            for line in rules.communicate(timeout=60)[0].splitlines()[:12]:
+                say("  rules:", line[:300])
         check("when it goes off and on alone it is online again by itself", wait(lambda: can(probe(u, "net"), "https"), 60, 2), state(u))
 
 
@@ -1291,8 +1347,8 @@ def real_vpn():
     shot("real-home")
 
 
-everything = [prepare, by_hand, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, pin, update, delete, elsewhere]
-only_if_asked = [real_vpn, births, updates, carrier_updates, restarts, starts, pause, carrier_starts]
+everything = [prepare, by_hand, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, pin, pause, update, delete, elsewhere]
+only_if_asked = [real_vpn, births, overload, updates, carrier_updates, restarts, starts, carrier_starts]
 for step in everything + only_if_asked:
     if step.__name__ not in (args.steps or [s.__name__ for s in everything]) or not args.server and step in (server, server_lost, switching):
         continue

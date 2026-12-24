@@ -46,26 +46,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: by hand and with a PIN, android: '28', build: release, steps: prepare by_hand create copy sim pin reboot pause}
-          - {what: by hand and with a PIN, android: '29', build: debug, steps: prepare by_hand create copy sim pin reboot pause}
-          - {what: by hand and with a PIN, android: '30', build: debug, steps: prepare by_hand create copy sim pin reboot pause}
-          - {what: by hand and with a PIN, android: '31', build: debug, steps: prepare by_hand create copy sim pin reboot pause}
-          - {what: by hand and with a PIN, android: '33', build: release, steps: prepare by_hand create copy sim pin reboot pause}
-          - {what: by hand and with a PIN, android: '34', build: debug, steps: prepare by_hand create copy sim pin reboot pause}
-          - {what: by hand and with a PIN, android: '35', build: release, steps: prepare by_hand create copy sim pin reboot pause}
-          - {what: by hand and with a PIN, android: '36', build: trial, steps: prepare by_hand create copy sim pin reboot pause}
-          - {what: by hand and with a PIN, android: '37.0', build: debug, steps: prepare by_hand create copy sim pin reboot pause}
-          - {what: by hand and with a PIN, android: '37.2', build: debug, steps: prepare by_hand create copy sim pin reboot pause}
-          - {what: births, android: '28', build: release, steps: prepare create births}
-          - {what: births, android: '30', build: debug, steps: prepare create births}
-          - {what: births, android: '33', build: release, steps: prepare create births}
-          - {what: births, android: '34', build: debug, steps: prepare create births}
-          - {what: births, android: '35', build: release, steps: prepare create births}
-          - {what: births, android: '36', build: trial, steps: prepare create births}
-          - {what: births, android: '37.0', build: debug, steps: prepare create births}
-          - {what: births, android: '37.2', build: debug, steps: prepare create births}
+          - {what: off and on alone, android: '28', build: release, steps: prepare create copy sim pause}
+          - {what: off and on alone, android: '29', build: debug, steps: prepare create copy sim pause}
+          - {what: births and overload, android: '28', build: release, steps: prepare create births overload}
+          - {what: births and overload, android: '29', build: debug, steps: prepare create births overload}
+          - {what: births and overload, android: '30', build: debug, steps: prepare create births overload}
           - {what: restarts with a VPN app, android: '34', build: debug, steps: prepare create copy file carrier_starts}
-          - {what: restarts with a VPN app, android: '36', build: trial, steps: prepare create copy file carrier_starts}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7

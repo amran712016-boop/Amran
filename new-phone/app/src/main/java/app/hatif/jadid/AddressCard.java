@@ -69,8 +69,8 @@ final class AddressCard {
     boolean connected() {
         return switch (Address.source(screen)) {
             case NONE -> false;
-            case SIM, SERVER -> Tunnel.state == Tunnel.State.ON;
-            case APP -> !Address.curing() && Lookup.ofApps(networks) != null;
+            case SIM, SERVER -> !Address.changing() && Tunnel.state == Tunnel.State.ON;
+            case APP -> !Address.changing() && Lookup.ofApps(networks) != null;
         };
     }
 
@@ -119,7 +119,7 @@ final class AddressCard {
         // Connected, and yet no answer: with a SIM that is nearly always the balance.
         if (on && a == null && !asking && s == Address.Source.SIM) return screen.getString(R.string.sim_no_internet);
         if (on) return a == null || a.country().isEmpty() ? via : a.countryName() + " · " + via;
-        if (s == Address.Source.APP && !Address.curing()) return screen.getString(R.string.vpn_open, name(Address.detail(screen)));
+        if (s == Address.Source.APP && !Address.changing()) return screen.getString(R.string.vpn_open, name(Address.detail(screen)));
         return Tunnel.note.isEmpty() ? via : Tunnel.note;
     }
 

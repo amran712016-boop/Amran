@@ -71,6 +71,7 @@ public final class Probe extends Activity {
                 case "copy" -> getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", with));
                 case "write" -> write(r, with);
                 case "work" -> Dawn.Work.begin(this);
+                case "open" -> open(r, with);
                 default -> r.put("error", "what?");
             }
             String json = new JSONObject(r).toString();
@@ -200,6 +201,21 @@ public final class Probe extends Activity {
         }
         r.put("bytes", n);
         r.put("ms", (System.nanoTime() - at) / 1_000_000);
+    }
+
+    /** Fetches a file somebody has sent, and has Android open it, as every messenger and browser does. */
+    private void open(Map<String, Object> r, String url) {
+        String name = url.substring(url.lastIndexOf('/') + 1);
+        try (InputStream in = new URL(url).openStream(); FileOutputStream out = new FileOutputStream(new File(getCacheDir(), name))) {
+            byte[] b = new byte[1 << 16];
+            for (int k; (k = in.read(b)) > 0; ) out.write(b, 0, k);
+        } catch (IOException e) {
+            r.put("error", e.toString());
+            return;
+        }
+        r.put("bytes", new File(getCacheDir(), name).length());
+        startActivity(new Intent(Intent.ACTION_VIEW).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .setDataAndType(android.net.Uri.parse("content://" + getPackageName() + ".files/" + name), "application/vnd.android.package-archive"));
     }
 
     // ---------------------------------------------------------------- what is of the other phone

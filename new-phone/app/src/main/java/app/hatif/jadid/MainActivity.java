@@ -130,15 +130,16 @@ public final class MainActivity extends Screen {
             Tunnel.ensure(this);
             card.resume();
             power();
+            boolean drawn = docked != null;                      // (before that, nothing may keep it waiting)
             if (Phone.owner(this)) App.io.execute(() -> {
-                if (!Address.locked(this)) Phone.attempt("lock the internet", () -> Address.enforce(this));
-                Phone.systemApps(this);
+                if (!Address.lockedNow(this)) Phone.attempt("lock the internet", () -> Address.enforce(this));
+                if (drawn) Phone.systemApps(this);
             });
             return;
         }
         LauncherActivityInfo door = Phone.door(this);
         try {
-            if (door != null) Phone.open(this, door);
+            if (door != null && !Phone.stopped(this, door)) Phone.open(this, door);
             else startActivity(new Intent(this, SetupActivity.class));
         } catch (RuntimeException e) {
             App.note("open the new phone", e);
@@ -211,6 +212,7 @@ public final class MainActivity extends Screen {
             else if (web == null && a.system && (a.pkg().equals(browser) || browser.equals("android") && a.pkg().equals("com.android.chrome"))) web = a;
             else apps.add(a);
         }
+        if (docked == null && Phone.owner(this)) App.io.execute(() -> Phone.systemApps(this));
         String now = (store == null ? "" : store.pkg()) + " " + (web == null ? "" : web.pkg());
         if (!now.equals(docked)) {                               // (otherwise left alone: a finger may be on it)
             docked = now;

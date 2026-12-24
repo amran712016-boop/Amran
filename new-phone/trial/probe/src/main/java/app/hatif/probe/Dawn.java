@@ -96,7 +96,7 @@ public final class Dawn extends BroadcastReceiver {
             }
             if (!s.toString().equals(last)) Log.i("PROBE", where + at + " " + s);
             last = s.toString();
-            SystemClock.sleep(40);
+            SystemClock.sleep(end - at > 30_000 ? 40 : 300);         // (the first seconds count, and nobody likes being asked that often)
         }
     }
 

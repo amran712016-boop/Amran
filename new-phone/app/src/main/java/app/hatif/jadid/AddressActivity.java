@@ -62,7 +62,6 @@ public final class AddressActivity extends Screen {
         tap(R.id.battery_allow, this::stayOn);
         // Only the owner of a phone may put another app in charge of its connection. Elsewhere the user does.
         ((View) findViewById(R.id.vpn).getParent()).setVisibility(owner ? View.VISIBLE : View.GONE);
-        text(R.id.promise, getString(Address.locked(this) ? R.string.promise : owner ? R.string.promise_unlocked : R.string.promise_not_owner));
         show(R.id.vpn_settings, !owner);
         tap(R.id.vpn_settings, () -> startActivity(new Intent(Settings.ACTION_VPN_SETTINGS)));
         if (b == null) take(getIntent());
@@ -101,6 +100,8 @@ public final class AddressActivity extends Screen {
         show(R.id.battery, (s == Address.Source.SIM || s == Address.Source.SERVER) && Tunnel.state == Tunnel.State.ON
                 && !getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()));
         show(R.id.sim_settings, s == Address.Source.SIM && Tunnel.state == Tunnel.State.WAITING);
+        text(R.id.promise, getString(Address.locked(this) ? R.string.promise
+                : Phone.owner(this) ? R.string.promise_unlocked : R.string.promise_not_owner));
         text(R.id.sim_text, getString(s == Address.Source.SIM && Tunnel.state == Tunnel.State.ON
                 ? R.string.source_sim_another : R.string.source_sim_text));
         // (the app itself may reach the internet before it is connected, the browser may not)
@@ -178,8 +179,10 @@ public final class AddressActivity extends Screen {
             say(getString(R.string.vpn_unsupported, name));
             return;
         }
-        choose(Address.Source.APP, app.serviceInfo.packageName);
-        if (Address.source(this) == Address.Source.APP) openApp(app.serviceInfo.packageName);
+        String p = app.serviceInfo.packageName;
+        choose(Address.Source.APP, p, () -> {
+            if (Address.source(this) == Address.Source.APP && Address.detail(this).equals(p)) openApp(p);
+        });
     }
 
     private void openApp(String p) {
@@ -188,6 +191,10 @@ public final class AddressActivity extends Screen {
     }
 
     private void choose(Address.Source s, String detail) {
+        choose(s, detail, () -> {});
+    }
+
+    private void choose(Address.Source s, String detail, Runnable then) {
         // In a phone we do not own, Android asks the user once whether this app may carry the traffic.
         Intent consent = s == Address.Source.NONE || Phone.owner(this) ? null : VpnService.prepare(this);
         if (consent != null) {
@@ -196,13 +203,17 @@ public final class AddressActivity extends Screen {
             startActivityForResult(consent, CONSENT);
             return;
         }
-        try {
-            Address.choose(this, s, detail);
-        } catch (Exception e) {
-            App.note("choose " + s + " " + detail, e);
-            say(R.string.choice_failed);
-        }
-        show();
+        App.io.execute(() -> {
+            try {
+                Address.choose(this, s, detail);
+            } catch (Exception e) {
+                App.note("choose " + s + " " + detail, e);
+                App.ui.post(() -> say(R.string.choice_failed));
+            }
+            App.ui.post(() -> {
+                if (!isDestroyed()) then.run();
+            });
+        });
     }
 
     @Override

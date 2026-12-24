@@ -52,16 +52,22 @@ final class Address {
         prefs(c).edit().putString("source", s.name()).putString("detail", detail).remove("worked").commit();
     }
 
-    static void choose(Context c, Source s, String detail) throws Exception {
+    /** Not for the main thread. */
+    static synchronized void choose(Context c, Source s, String detail) throws Exception {
         Source before = source(c);
         String old = detail(c);
+        choosing = true;
         keep(c, s, detail);
+        Tunnel.tell();
         try {
             enforce(c);
         } catch (Exception e) {
             keep(c, before, old);
             enforce(c);
             throw e;
+        } finally {
+            choosing = false;
+            Tunnel.tell();
         }
         if (s != Source.APP) Tunnel.start(c);
     }
@@ -76,7 +82,7 @@ final class Address {
         String us = c.getPackageName(), carrier = source(c) == Source.APP && !Phone.off(c) ? detail(c) : us;
         for (long since = SystemClock.elapsedRealtime(); ; SystemClock.sleep(200)) {
             String before = Phone.policy(c).getAlwaysOnVpnPackage(Phone.admin(c));
-            if (carrier.equals(before) && Build.VERSION.SDK_INT >= 29 && locked(c)) return;
+            if (carrier.equals(before) && Build.VERSION.SDK_INT >= 29 && lockedNow(c)) return;
             try {
                 // Android lifts the block when the carrier is removed, so it cannot be removed while it is the carrier.
                 if (!carrier.equals(us)) removable(c, carrier, false);
@@ -84,7 +90,7 @@ final class Address {
                 if (before != null && !before.equals(carrier) && !before.equals(us)) removable(c, before, true);
                 long waited = SystemClock.elapsedRealtime() - since;
                 if (waited > 1000) Log.i("NewPhone", "locked after " + waited + " ms");
-                Tunnel.tell();
+                lockedNow(c);
                 return;
             } catch (PackageManager.NameNotFoundException | RuntimeException e) {
                 // On a busy device Android's service for VPNs learns some seconds late of a new phone, and of one that has just
@@ -95,6 +101,7 @@ final class Address {
                     lock(c, us);
                     removable(c, carrier, true);
                 }
+                lockedNow(c);
                 throw e;
             }
         }
@@ -108,12 +115,24 @@ final class Address {
         Phone.policy(c).setUninstallBlocked(Phone.admin(c), app, !yes);
     }
 
-    /** Whether Android really blocks everything that does not go through the carrier. */
+    private static volatile Boolean locked;                      // what Android said last
+
+    /** Whether Android really blocks everything that does not go through the carrier. For the screens: they never wait for it. */
     static boolean locked(Context c) {
+        Boolean known = locked;
+        return known == null ? lockedNow(c) : known;
+    }
+
+    /** The same, asked at this moment. Not for the main thread: see {@link Phone#systemApps}. */
+    static boolean lockedNow(Context c) {
         if (!Phone.owner(c)) return false;
         DevicePolicyManager d = Phone.policy(c);
         ComponentName a = Phone.admin(c);
-        return d.getAlwaysOnVpnPackage(a) != null && (Build.VERSION.SDK_INT < 29 || d.isAlwaysOnVpnLockdownEnabled(a));
+        boolean now = d.getAlwaysOnVpnPackage(a) != null && (Build.VERSION.SDK_INT < 29 || d.isAlwaysOnVpnLockdownEnabled(a));
+        boolean news = locked == null || locked != now;
+        locked = now;
+        if (news) Tunnel.tell();
+        return now;
     }
 
     /**
@@ -146,9 +165,11 @@ final class Address {
     }
 
     private static final AtomicBoolean curing = new AtomicBoolean();
+    private static volatile boolean choosing;
 
-    static boolean curing() {
-        return curing.get();
+    /** Whether the carrier is just being changed. What is connected is then not what the user has chosen. */
+    static boolean changing() {
+        return choosing || curing.get();
     }
 
     /**

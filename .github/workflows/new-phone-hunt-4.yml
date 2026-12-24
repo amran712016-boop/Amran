@@ -46,16 +46,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: started alone and a PIN of its own, android: '28', build: release, steps: prepare create copy sim pause own_pin}
-          - {what: started alone and a PIN of its own, android: '29', build: release, steps: prepare create copy sim pause own_pin}
-          - {what: started alone and a PIN of its own, android: '30', build: debug, steps: prepare create copy sim pause own_pin}
-          - {what: started alone and a PIN of its own, android: '31', build: debug, steps: prepare create copy sim pause own_pin}
-          - {what: started alone and a PIN of its own, android: '33', build: release, steps: prepare create copy sim pause own_pin}
-          - {what: started alone and a PIN of its own, android: '34', build: debug, steps: prepare create copy sim pause own_pin}
-          - {what: started alone and a PIN of its own, android: '35', build: release, steps: prepare create copy sim pause own_pin}
-          - {what: started alone and a PIN of its own, android: '36', build: trial, steps: prepare create copy sim pause own_pin}
-          - {what: started alone and a PIN of its own, android: '37.0', build: debug, steps: prepare create copy sim pause own_pin}
-          - {what: started alone and a PIN of its own, android: '37.2', build: debug, steps: prepare create copy sim pause own_pin}
+          - {what: started alone and a PIN of its own, android: '28', build: release, steps: prepare given_up create copy sim pause own_pin}
+          - {what: started alone and a PIN of its own, android: '29', build: release, steps: prepare given_up create copy sim pause own_pin}
+          - {what: started alone and a PIN of its own, android: '30', build: debug, steps: prepare given_up create copy sim pause own_pin}
+          - {what: started alone and a PIN of its own, android: '31', build: debug, steps: prepare given_up create copy sim pause own_pin}
+          - {what: started alone and a PIN of its own, android: '33', build: release, steps: prepare given_up create copy sim pause own_pin}
+          - {what: started alone and a PIN of its own, android: '34', build: debug, steps: prepare given_up create copy sim pause own_pin}
+          - {what: started alone and a PIN of its own, android: '35', build: release, steps: prepare given_up create copy sim pause own_pin}
+          - {what: started alone and a PIN of its own, android: '36', build: trial, steps: prepare given_up create copy sim pause own_pin}
+          - {what: started alone and a PIN of its own, android: '37.0', build: debug, steps: prepare given_up create copy sim pause own_pin}
+          - {what: started alone and a PIN of its own, android: '37.2', build: debug, steps: prepare given_up create copy sim pause own_pin}
+          - {what: by hand in Arabic, android: '34', build: debug, steps: prepare by_hand_in_arabic}
+          - {what: by hand in Arabic, android: '36', build: trial, steps: prepare by_hand_in_arabic}
+          - {what: by hand in Arabic, android: '37.2', build: debug, steps: prepare by_hand_in_arabic}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7

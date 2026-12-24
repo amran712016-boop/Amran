@@ -84,6 +84,7 @@
     <string name="source_title">من أين يأخذ هذا الهاتف عنوانه؟</string>
     <string name="source_sim">الشريحة</string>
     <string name="source_sim_text">عنوان من شركة الاتصالات، ويبقى هاتفك على الواي فاي. يعمل فورًا، ويُحسب من باقة بياناتك.</string>
+    <string name="source_sim_another">تريد عنوانًا آخر؟ شغّل وضع الطيران ثواني ثم أطفئه، وغالبًا يتغير.</string>
     <string name="source_sim_missing">لا توجد شريحة في هاتفك.</string>
     <string name="source_sim_off">بيانات الشريحة مطفأة. شغّلها ليتصل الهاتف الجديد.</string>
     <string name="source_sim_settings">افتح إعدادات بيانات الشريحة</string>

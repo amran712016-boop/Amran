@@ -82,15 +82,15 @@ jobs:
               --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
               --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on'
       - name: Screens
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
-          mkdir -p /tmp/shots; adb logcat -d > /tmp/shots/log.txt || true
+          mkdir -p /tmp/shots; timeout 30 adb logcat -d > /tmp/shots/log.txt || true
           for f in /tmp/shots/*.png; do
               convert "$f" -resize 540x -quality 72 "${f%.png}.jpg" 2> /dev/null && base64 -w 3000 "${f%.png}.jpg" | sed "s|^|SHOT $(basename "$f" .png) |"
           done
           grep -E "app.hatif|NewPhone|ActivityManager: (Killing|Process).*hatif|Vpn( |:)|AndroidRuntime" /tmp/shots/log.txt | tail -n 400 | cut -c1-260
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ !cancelled() }}
         with:
           name: trial-${{ matrix.android }}
           path: /tmp/shots

@@ -94,6 +94,8 @@ public final class AddressActivity extends Screen {
         findViewById(R.id.server_mark).setActivated(s == Address.Source.SERVER);
         findViewById(R.id.vpn_mark).setActivated(s == Address.Source.APP);
         show(R.id.sim_settings, s == Address.Source.SIM && Tunnel.state == Tunnel.State.WAITING);
+        text(R.id.sim_text, getString(s == Address.Source.SIM && Tunnel.state == Tunnel.State.ON
+                ? R.string.source_sim_another : R.string.source_sim_text));
 
         LinearLayout servers = findViewById(R.id.server_list);
         servers.removeAllViews();

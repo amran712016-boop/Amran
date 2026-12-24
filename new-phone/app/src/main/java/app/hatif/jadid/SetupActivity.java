@@ -11,14 +11,15 @@ import android.view.View;
 import android.widget.ImageView;
 import java.util.Locale;
 
-/** In the main phone, while there is no new phone: creates it, or says why this device will not. */
+/** In the main phone, while there is no new phone to open: creates it, waits for it, or says why this device will not. */
 public final class SetupActivity extends Screen {
     private static final int CREATE = 1;
     private boolean creating;
     /** How often it has not got there. Android has two ways to do it, and they take turns. */
     private int failed;
     private int waited;
-    private long stopped;                                        // since when the new phone is there and does not start
+    private long there;                                          // since when the new phone is there and cannot be opened
+    private long knocked;                                        // when it was last tried nevertheless
     private final Runnable watching = this::watch;
 
     @Override
@@ -53,9 +54,15 @@ public final class SetupActivity extends Screen {
         super.onPause();
     }
 
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (knocked != 0) finish();                              // Android asks for its PIN over this, and opens it then
+    }
+
     /** The new phone may have been created meanwhile, or by an earlier attempt that this screen gave up too soon. */
     private void watch() {
-        if (!enter()) App.ui.postDelayed(watching, 1000);
+        if (!enter()) App.ui.postDelayed(watching, 500);
     }
 
     private void create() {
@@ -105,13 +112,16 @@ public final class SetupActivity extends Screen {
     private boolean enter() {
         LauncherActivityInfo door = Phone.door(this);
         if (door == null) return false;
-        if (Phone.stopped(this, door)) {
-            long now = SystemClock.elapsedRealtime();
-            if (stopped == 0) stopped = now;
-            text(R.id.text, getString(now - stopped < 20_000 ? R.string.opening : R.string.stopped_text));
+        Phone.Behind behind = Phone.behind(this, door);
+        long now = SystemClock.elapsedRealtime();
+        if (behind != Phone.Behind.READY) {
+            if (there == 0) there = now;
+            text(R.id.text, getString(now - there < 20_000 ? R.string.opening : R.string.stopped_text));
             show(R.id.note, false);
             show(R.id.create, false);
-            return false;
+            // What opens while Android is still starting it can get lost. When that takes long, it is a PIN that Android waits for.
+            if (behind == Phone.Behind.STOPPED || now - Math.max(there, knocked) < 2_500) return false;
+            knocked = now;
         }
         try {
             Phone.open(this, door);
@@ -119,6 +129,7 @@ public final class SetupActivity extends Screen {
             App.note("open the new phone", e);
             return false;
         }
+        if (behind != Phone.Behind.READY) return false;
         finish();
         return true;
     }

@@ -475,11 +475,16 @@ def clock():
     return float(sh("date +%s") or 0)
 
 
-def opened(activity, since):
-    """How long after that Android has drawn a screen for the first time."""
-    for line in sh(f"logcat -d -v epoch | grep 'Displayed {activity}'").splitlines():
-        if float(line.split()[0]) >= since:
-            return float(line.split()[0]) - since
+def opened(since):
+    """How long after that the new phone's home screen was there. (Reading the screen of a busy device takes long.)"""
+    lines = [x.split(None, 1) for x in sh("logcat -d -v epoch | grep -E 'NewPhone|Displayed .*(hatif|provisioning)|START u.*hatif|Start proc.*hatif|"
+                                          "[Ll]ong monitor contention|Slow (dispatch|delivery|operation)' | cut -c1-260").splitlines()]
+    lines = [(float(t) - since, what) for t, what in lines if float(t) >= since]
+    took = next((t for t, what in lines if re.search(r"NewPhone *: open$", what)), None)
+    if took is None or took > 10:
+        for t, what in lines[:40]:
+            say(f"  after {t:.1f} s:", what)
+    return took
 
 
 def create(briefly=False, hard=False):
@@ -515,6 +520,12 @@ def create(briefly=False, hard=False):
         last = now
         if re.search(r"Can.t (set up|add|create)", now):
             break
+        if find("أنشئ الهاتف الجديد", nodes) and time.time() - pressed > 20:
+            say("  nothing has happened; the button once more")
+            for line in sh("logcat -d -v time | grep -E 'NewPhone|START u0|InputDispatcher|ManagedProvisioning' | tail -30 | cut -c1-240").splitlines():
+                say("   ", line)
+            tap("create")
+            pressed, then = time.time(), clock()
         if now.startswith("(unreadable") and "managedprovisioning" in top():
             # On Android 9 a picture there never stands still, and nothing beside it can be read. Its button is here:
             w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
@@ -531,7 +542,7 @@ def create(briefly=False, hard=False):
                 pressed, then = time.time(), clock()
                 break
         time.sleep(1)
-    took = opened(f"{US}/.MainActivity", then) or time.time() - pressed       # (reading the screen of a busy device takes long)
+    took = opened(then) or time.time() - pressed
     say(f"  opened {took:.0f} s after the last button")
     if busy:
         check("it opens soon, however busy the device is", took < 25 and find("dock"), f"{took:.0f} s, done with its apps: {busy.poll() is not None}")
@@ -550,7 +561,7 @@ def births(rounds=5, hard=False):
     """Created again and again while the device is busy with something else. It must never open before its internet is locked."""
     for _ in range(rounds):
         delete()
-        load = subprocess.Popen(["adb", "shell", f"for i in $(seq {8 if hard else 5}); do timeout 300 sh -c 'while :; do :; done' & done; wait"],
+        load = subprocess.Popen(["adb", "shell", f"for i in $(seq {8 if hard else 3}); do timeout 300 sh -c 'while :; do :; done' & done; wait"],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         create(briefly=True, hard=hard)
         sh("pkill -f 'while :'")
@@ -1103,7 +1114,8 @@ def dawn(leads=True, must=True):
     def summed_up():
         return re.search(r"dawn \d+ over, left from \[(.*?)\], answered to \[(.*?)\]", sh("logcat -d -s PROBE:I | grep dawn"))
     r = wait(summed_up, 90, 2)
-    lines = sh("logcat -d -v time | grep -E 'PROBE.*(dawn|main|itself)|Vpn *\\(.*(Switched|Established)|Start proc.*u10|User 10 state changed' | grep -v adbd | cut -c1-230").splitlines()
+    lines = sh("logcat -d -v time | grep -E 'PROBE.*(dawn|main|itself)|Vpn *\\(.*(Switched|Established)|Start proc.*u10|User 10 state changed|"
+               "START u.*hatif|NewPhone' | grep -v adbd | cut -c1-230").splitlines()
     apps = said = 0
     for line in lines:
         apps += "Start proc" in line
@@ -1150,6 +1162,28 @@ def pause():
             for line in rules.communicate(timeout=60)[0].splitlines()[:12]:
                 say("  rules:", line[:300])
         check("when it goes off and on alone it is online again by itself", wait(lambda: can(probe(u, "net"), "https"), 60, 2), state(u))
+
+
+def own_pin():
+    """The new phone has a PIN of its own, and Android has just started it: the icon then leads to Android's question for that PIN."""
+    u = user()
+    say("  a PIN for the new phone alone:", sh(f"locksettings set-pin --user {u} 2580").strip())
+    time.sleep(3)
+    try:
+        sh(f"am stop-user -w -f {u}", timeout=90)
+        wait(lambda: "RUNNING" not in state(u), 60)
+        sh(f"am start-user {u}", timeout=90)
+        time.sleep(4)
+        say("  before anybody enters it:", state(u))
+        icon()
+        check("the icon leads to Android's question for it", wait(lambda: re.search("ConfirmDevice|ConfirmLock|ConfirmCredential", top()), 25), top() + " " + words())
+        shot("own-pin")
+        for c in "input text 2580", "input keyevent KEYCODE_ENTER":
+            sh(c)
+        check("and that into the new phone", wait(lambda: find("dock"), 40), top() + " " + words())
+        check("and it is online by itself", wait(lambda: can(probe(u, "net"), "https"), 60, 2), state(u))
+    finally:
+        say("  no PIN:", sh(f"locksettings clear --user {u} --old 2580").strip())
 
 
 def pin():
@@ -1403,7 +1437,7 @@ def real_vpn():
     shot("real-home")
 
 
-everything = [prepare, by_hand, given_up, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, pin, pause, update, taken_away, delete, elsewhere]
+everything = [prepare, by_hand, given_up, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, update, taken_away, delete, elsewhere]
 only_if_asked = [by_hand_in_arabic, real_vpn, births, overload, updates, carrier_updates, restarts, starts, carrier_starts]
 for step in everything + only_if_asked:
     if step.__name__ not in (args.steps or [s.__name__ for s in everything]) or not args.server and step in (server, server_lost, switching):

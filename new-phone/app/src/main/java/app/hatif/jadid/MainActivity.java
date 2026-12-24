@@ -16,6 +16,7 @@ import android.os.Process;
 import android.os.UserHandle;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -137,16 +138,20 @@ public final class MainActivity extends Screen {
             });
             return;
         }
+        if (isTaskRoot()) enter();                               // (otherwise the setup is open under this, perhaps with Android's screens for it)
+        finish();
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+    }
+
+    private void enter() {
         LauncherActivityInfo door = Phone.door(this);
         try {
-            if (door != null && !Phone.stopped(this, door)) Phone.open(this, door);
+            if (door != null && Phone.behind(this, door) == Phone.Behind.READY) Phone.open(this, door);
             else startActivity(new Intent(this, SetupActivity.class));
         } catch (RuntimeException e) {
             App.note("open the new phone", e);
             startActivity(new Intent(this, SetupActivity.class));
         }
-        finish();
-        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
     }
 
     @Override
@@ -212,7 +217,10 @@ public final class MainActivity extends Screen {
             else if (web == null && a.system && (a.pkg().equals(browser) || browser.equals("android") && a.pkg().equals("com.android.chrome"))) web = a;
             else apps.add(a);
         }
-        if (docked == null && Phone.owner(this)) App.io.execute(() -> Phone.systemApps(this));
+        if (docked == null) {
+            Log.i("NewPhone", "open");
+            if (Phone.owner(this)) App.io.execute(() -> Phone.systemApps(this));
+        }
         String now = (store == null ? "" : store.pkg()) + " " + (web == null ? "" : web.pkg());
         if (!now.equals(docked)) {                               // (otherwise left alone: a finger may be on it)
             docked = now;

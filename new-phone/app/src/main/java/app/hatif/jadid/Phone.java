@@ -76,13 +76,19 @@ final class Phone {
         return null;
     }
 
-    /**
-     * Whether nothing in there can open now: Android starts it a little later than the device, and after a failure of its own
-     * perhaps not at all. (Paused by Android's own switch is something else. Android itself then offers to go on.)
-     */
-    static boolean stopped(Context c, LauncherActivityInfo door) {
+    enum Behind {
+        /** Something can open there. (When it is paused by Android's own switch, Android itself then offers to go on.) */
+        READY,
+        /** Android is still starting it, or it has a PIN of its own, which Android asks for when something is to open there. */
+        LOCKED,
+        /** Android starts it a little later than the device, and after a failure of its own perhaps not at all. */
+        STOPPED
+    }
+
+    static Behind behind(Context c, LauncherActivityInfo door) {
         UserManager m = c.getSystemService(UserManager.class);
-        return !m.isUserRunning(door.getUser()) && !m.isQuietModeEnabled(door.getUser());
+        if (m.isUserUnlocked(door.getUser()) || m.isQuietModeEnabled(door.getUser())) return Behind.READY;
+        return m.isUserRunning(door.getUser()) ? Behind.LOCKED : Behind.STOPPED;
     }
 
     static void open(Context c, LauncherActivityInfo door) {

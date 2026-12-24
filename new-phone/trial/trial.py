@@ -283,16 +283,20 @@ def roomy(always=False):
     if not 0 < mb < 64 and not always:
         return
     crashes()
-    was = sh("pidof system_server")
+    began, was = time.time(), sh("pidof system_server")
     sh("am restart", timeout=60)
-    wait(lambda: sh("pidof system_server") not in ("", was), 60, 1)
-    wait(lambda: "auncher" in top(), 240, 2)
+    new = wait(lambda: sh("pidof system_server") not in ("", was) and sh("pidof system_server"), 60, 1)
+
+    def awake():
+        for c in "input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard":
+            sh(c)
+        return "auncher" in top()
+    up = wait(awake, 240, 2)
     sh("logcat -b crash -c")                                  # (every app has "crashed" when Android went)
-    sh("input keyevent KEYCODE_WAKEUP")
-    sh("wm dismiss-keyguard")
     wait(lambda: not user() or "RUNNING_UNLOCKED" in state(user()), 90, 1)
     time.sleep(5)
-    say(f"  an app could use {mb} MB, Android itself too; now", probe(0, "room").get("mb"))
+    say(f"  an app could use {mb} MB, Android itself too; now", probe(0, "room").get("mb"),
+        f"({was} -> {new}, {time.time() - began:.0f} s{'' if up else ', no launcher: ' + top()})")
 
 
 def start_again():
@@ -1534,7 +1538,9 @@ def steady():
     finally:
         subprocess.run(["sudo", "pkill", "tcpdump"])
         dump.wait(10)
-    say(f"  lost in all: {lost}")
+    ports = {int(p) for p in re.findall(r"wg-trial In +IP 10\.66\.66\.2\.(\d+) > \S+: Flags \[S\]", open(seen, errors="replace").read())}
+    say(f"  lost in all: {lost}; through the server came the apps' connections from {len([p for p in ports if p >= 32768])} ports, this app's own from",
+        sorted(p for p in ports if p < 32768))
 
 
 def carrier():

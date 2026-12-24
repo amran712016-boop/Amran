@@ -100,7 +100,7 @@ func TestWireGuard(t *testing.T) {
 	ask := func() {
 		start := time.Now()
 		got, err := through(t, w, "http://which.example/", "which.example:80")
-		if err != nil || !strings.HasPrefix(got, "172.19.0.1:") {
+		if from, e := netip.ParseAddrPort(got); err != nil || e != nil || from.Addr().String() != "172.19.0.1" || from.Port() >= appPorts {
 			t.Errorf("through the door: %q, %v", got, err)
 		}
 		if d := time.Since(start); d > 2*time.Second {

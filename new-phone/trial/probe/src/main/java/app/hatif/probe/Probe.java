@@ -18,6 +18,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
@@ -34,6 +35,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 import org.json.JSONObject;
 
 /** Does what it is told ("do") and answers with one line of JSON in the log, marked with the caller's number ("id"). */
@@ -112,7 +115,7 @@ public final class Probe extends Activity {
         Network active = m.getActiveNetwork();
         r.put("active", String.valueOf(active) + " " + transports(m, active));
         CompletableFuture<Void> all = CompletableFuture.allOf(
-                put(r, "https", () -> address(read(new URL("https://1.1.1.1/cdn-cgi/trace").openConnection()))),
+                put(r, "https", () -> address(either("1.1.1.1", "1.0.0.1"))),
                 // (any name under github.io exists, and Android has not kept the answer for one it was never asked)
                 put(r, "names", () -> InetAddress.getByName("n" + System.nanoTime() + ".github.io").getHostAddress()),
                 put(r, "tcp", () -> {
@@ -137,6 +140,33 @@ public final class Probe extends Activity {
             String t = transports(m, n);
             r.put("around " + t, attempt(() -> address(read(n.openConnection(new URL("https://1.1.1.1/cdn-cgi/trace"))))));
             r.put("around " + t + " udp", attempt(() -> udp(n)));
+        }
+    }
+
+    /**
+     * What the first of two places says, each asked at the same time: one of them alone does not answer once in some thousand times,
+     * when this machine has only just used the same port for it.
+     */
+    private static String either(String... places) throws Exception {
+        CompletableFuture<String> first = new CompletableFuture<>();
+        List<CompletableFuture<Void>> all = new ArrayList<>();
+        for (String p : places) {
+            all.add(CompletableFuture.runAsync(() -> {
+                try {
+                    first.complete(read(new URL("https://" + p + "/cdn-cgi/trace").openConnection()));
+                } catch (IOException e) {
+                    Log.i("PROBE", p + ": " + e);
+                    throw new UncheckedIOException(e);
+                }
+            }, x -> new Thread(x).start()));
+        }
+        CompletableFuture.allOf(all.toArray(new CompletableFuture[0])).whenComplete((x, e) -> {
+            if (e != null) first.completeExceptionally(e instanceof CompletionException && e.getCause() instanceof UncheckedIOException u ? u.getCause() : e);
+        });
+        try {
+            return first.get();
+        } catch (ExecutionException e) {
+            throw e.getCause() instanceof Exception x ? x : e;
         }
     }
 

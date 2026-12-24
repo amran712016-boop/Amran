@@ -24,6 +24,9 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 )
 
+// appPorts is the first of the ports that an app's connection may come from.
+const appPorts = 32768
+
 // shared is the interface of the apps with a second user: this app itself, which asks through the same tunnel now and
 // then. Its packets go among theirs, and the answers to them are told from theirs by the connection they belong to.
 type shared struct {
@@ -189,6 +192,12 @@ func (s *shared) reach(ctx context.Context, addresses []netip.Addr, dns []netip.
 			link.Close()
 			st.Close()
 		})
+	}
+	// Android gives the apps ports from 32768 on, and knows nothing of ours. A connection of theirs that differed from one of
+	// ours in nothing would be taken for it, here and by the place it leads to.
+	if e := st.SetPortRange(16000, appPorts-1); e != nil {
+		end()
+		return nil, errors.New(e.String())
 	}
 	if e := st.CreateNIC(nic, link); e != nil {
 		end()

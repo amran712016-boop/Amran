@@ -345,6 +345,9 @@ def by_hand(arabic=False):
         if find("~Allow from this source", nodes) or find("switch_widget", nodes):
             tap("~Allow from this source", "switch_widget")
             time.sleep(1)
+            say("   ", sh(f"appops get {PROBE} REQUEST_INSTALL_PACKAGES").strip())
+            if arabic:                                        # (only the windows matter then, and changing languages may undo it)
+                sh(f"appops set {PROBE} REQUEST_INSTALL_PACKAGES allow")
             sh("input keyevent KEYCODE_BACK")
             time.sleep(2)
             continue
@@ -1156,7 +1159,7 @@ def pause():
         rules = subprocess.Popen(["adb", "shell", "p=; for i in $(seq 150); do n=$(ip rule | grep prohibit | tr '\\n' ';'); "
                                   "[ \"$n\" != \"$p\" ] && echo \"$(date +%T.%N) $n\"; p=$n; sleep 0.03; done"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) if sdk < 30 else None
         time.sleep(0.5)
-        sh(f"am start-user -w {u}", timeout=90)
+        sh(f"am start-user {'-w ' if sdk > 28 else ''}{u}", timeout=90)     # (Android 9 does not know "-w")
         if k == 0:
             check("and once it runs it opens by itself", wait(lambda: find("dock"), 40), top() + " " + words())
         dawn(must=30 <= sdk < 34)                              # (as after a restart: Android 14 and newer learn of the lock late)

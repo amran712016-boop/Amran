@@ -68,7 +68,7 @@ final class AddressCard {
 
     boolean connected() {
         Address.Source s = Address.source(screen);
-        if (s == Address.Source.NONE || Lookup.ofApps(networks) == null) return false;
+        if (s == Address.Source.NONE || Address.curing() || Lookup.ofApps(networks) == null) return false;
         return s == Address.Source.APP || Tunnel.state == Tunnel.State.ON;
     }
 
@@ -114,12 +114,10 @@ final class AddressCard {
         // (some VPN apps only block advertisements, and a server may be behind that very modem)
         if (same) return screen.getString(R.string.address_same_source, s == Address.Source.APP ? name(Address.detail(screen)) : Address.detail(screen));
         String via = via(s);
-        boolean silent = on ? a == null && !asking : s == Address.Source.APP || !Tunnel.note.isEmpty();
-        if (silent && Address.stuck(screen)) return screen.getString(R.string.restart_needed);
         // Connected, and yet no answer: with a SIM that is nearly always the balance.
-        if (on && silent && s == Address.Source.SIM) return screen.getString(R.string.sim_no_internet);
+        if (on && a == null && !asking && s == Address.Source.SIM) return screen.getString(R.string.sim_no_internet);
         if (on) return a == null || a.country().isEmpty() ? via : a.countryName() + " · " + via;
-        if (s == Address.Source.APP) return screen.getString(R.string.vpn_open, name(Address.detail(screen)));
+        if (s == Address.Source.APP && !Address.curing()) return screen.getString(R.string.vpn_open, name(Address.detail(screen)));
         return Tunnel.note.isEmpty() ? via : Tunnel.note;
     }
 
@@ -151,6 +149,10 @@ final class AddressCard {
                 asked = SystemClock.elapsedRealtime();
                 asking = false;
                 show();
+                if (s == Address.Source.APP && a == null) App.io.execute(() -> {
+                    Address.cure(screen);
+                    App.ui.post(changed);
+                });
                 if ((none ? m : a) == null && watching != null) App.ui.postDelayed(changed, NO_ANSWER + 1_000);
             });
         });

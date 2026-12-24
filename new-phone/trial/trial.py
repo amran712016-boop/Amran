@@ -72,11 +72,22 @@ def evidence(lines=40):
         if t and i and c:
             say("  network:", t[1], i[1], "works" if "VALIDATED" in c[1] else "does not work, says Android")
     say("  bytes in:", counters())
-    app = (re.search(r"(?:userId|appId)=(\d+)", sh(f"dumpsys package {US}")) or [0, "-"])[1]
     say("  its processes:", " ".join(sh(f"ps -A -o USER,PID,ETIME,NAME | grep {US}").split()))
-    say("  rules for it:", " ".join(sh(f"dumpsys connectivity trafficcontroller | grep -E '^ *[0-9]*{app} '").split()))
-    for line in sh(f"logcat -d -v time | grep -E 'NewPhone|Vpn |{US}|package.*suspend' | grep -vE 'BroadcastQueue|InputDispatcher|SurfaceFlinger|WindowManager' | tail -{lines}").splitlines():
+    firewall(US)
+    for line in sh("logcat -d -v time | grep -E '/(NewPhone|PROBE|Vpn|VpnManagerService|AndroidRuntime) *\\(|ActivityManager.*(Start proc|Killing|died|crash).*hatif'"
+                   f" | tail -{lines}").splitlines():
         say("  log:", line[:260])
+
+
+def firewall(app):
+    """What Android's firewall holds against an app of the new phone. IIF_MATCH on a VPN app: it hears nothing but its own tunnel."""
+    kind = (re.search(r"(?:userId|appId)=(\d+)", sh(f"dumpsys package {app}")) or [0, "-"])[1]
+    uid = f"{user()}{int(kind):05d}" if kind != "-" and user() else kind
+    rules = " ".join(sh(f"dumpsys connectivity trafficcontroller | grep -E '^ *{uid} '; dumpsys netd trafficcontroller 2>/dev/null | grep -E '^ *{uid} '").split())
+    say(f"  firewall, {app} ({uid}):", rules or "nothing")
+    for line in sh(f"dumpsys connectivity | grep -iE '(package|uid).*{uid}' | grep -iE 'add|remov|replac' | tail -8").splitlines():
+        say("    ", line.strip()[:200])
+    return "IIF_MATCH" in rules
 
 
 def shot(name):
@@ -537,7 +548,8 @@ def locked():
 def address_screen():
     home()
     tap("address")
-    if not wait(lambda: find("sim_mark"), 20):
+    # (Android 12's tool sees only the upper part of a screen)
+    if not wait(lambda: find("sim_mark") or find("عنوان الإنترنت") and "AddressActivity" in top(), 20):
         raise RuntimeError("the address screen did not open: " + words())
 
 
@@ -892,29 +904,52 @@ def reboot():
 
 def update():
     install()
-    if wait(lambda: can(probe(user(), "net"), "https"), 90, 2):
-        return check("after an update of the app it is online by itself", True)
-    if int(sh("getprop ro.build.version.sdk")) < 36:
-        return check("after an update of the app it is online by itself", False)
-    # Android 16 sometimes lets nothing reach a VPN app any more once it was updated, whichever it is, until the device restarts.
-    say("  cut off by Android")
-    evidence()
-    home()
-    check("cut off by Android after an update, it says what helps", wait(lambda: find("~أعد تشغيل هاتفك"), 60), words())
-    shot("restart-needed")
-    reboot()
+    t = time.time()
+    ok = wait(lambda: can(probe(user(), "net"), "https"), 90, 2)
+    check("after an update of the app it is online by itself", ok, f"after {time.time() - t:.0f} s")
+    return ok
 
 
 def updates():
-    """To look for that fault: many updates in a row."""
-    for k in range(10):
-        say("  update", k + 1)
-        install()
-        t = time.time()
-        ok = wait(lambda: can(probe(user(), "net"), "https"), 60, 2)
-        say(f"  update {k + 1}:", "online" if ok else "NOT online", f"after {time.time() - t:.0f} s")
+    """Android may let nothing reach a VPN app any more once it was updated. A matter of moments: so many times in a row."""
+    for _ in range(12):
+        ok = update()
+        firewall(US)
         if not ok:
-            return update()
+            evidence()
+            break
+
+
+def carrier_updates():
+    """The same with a VPN app from which the new phone has its address. This app gets it out of that."""
+    u = user()
+
+    def heard():
+        return [line for line in sh("logcat -d -s PROBE").splitlines() if "carrier hears" in line or "carrier is deaf" in line]
+    address_screen()
+    reach("Probe VPN")
+    tap("Probe VPN")
+    if not check("the VPN app carries the new phone's internet", wait(lambda: carried_by() == (VPN, "1") and heard(), 60), carried_by()):
+        return
+    for k in range(12):
+        n = len(heard())
+        adb("install", "-r", "-t", args.vpn, timeout=180, check=True)
+        wait(lambda: len(heard()) > n, 60)
+        say(f"  update {k + 1}:", (heard() or ["nothing"])[-1][-20:], "after", len(heard()) - n)
+        firewall(VPN)
+        if len(heard()) > n and "deaf" in heard()[-1]:
+            break
+    else:
+        return say("  Android never cut it off here")
+    time.sleep(62)
+    say("  this app looks after it")
+    n = len(heard())
+    sh(f"cmd jobscheduler run -f -u {u} {US} 1")
+    wait(lambda: len(heard()) > n and "hears" in heard()[-1], 150, 3)
+    check("a VPN app that Android had cut off hears again", len(heard()) > n and "hears" in heard()[-1], heard()[n - 1:])
+    check("and still carries the new phone's internet", carried_by() == (VPN, "1"), carried_by())
+    firewall(VPN)
+    evidence()
 
 
 def restarts():
@@ -1036,7 +1071,7 @@ def real_vpn():
 
 
 everything = [prepare, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, update, delete, elsewhere]
-only_if_asked = [real_vpn, updates, restarts]
+only_if_asked = [real_vpn, updates, carrier_updates, restarts]
 for step in everything + only_if_asked:
     if step.__name__ not in (args.steps or [s.__name__ for s in everything]) or not args.server and step in (server, server_lost, switching):
         continue

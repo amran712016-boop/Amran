@@ -76,17 +76,28 @@ final class Lookup {
         return c != null && c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ? n : null;
     }
 
-    /** The main phone's own connection: the modem's Wi-Fi when there is one. */
+    /** The main phone's own connection, by Android's own rule: one that leads to the internet, and rather the modem's Wi-Fi than the SIM. */
     static Network ofModem(ConnectivityManager m) {
-        Network sim = null;
+        Network best = null;
+        int most = -1;
         for (Network n : m.getAllNetworks()) {
             NetworkCapabilities c = m.getNetworkCapabilities(n);
             if (c == null || c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                     || !c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue;
-            if (!c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return n;
-            sim = n;
+            int worth = (c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ? 2 : 0)
+                    + (c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? 0 : 1);
+            if (worth <= most) continue;
+            best = n;
+            most = worth;
         }
-        return sim;
+        return best;
+    }
+
+    /** Whether the main phone is on the internet, as far as Android knows. */
+    static boolean works(ConnectivityManager m) {
+        Network n = ofModem(m);
+        NetworkCapabilities c = n == null ? null : m.getNetworkCapabilities(n);
+        return c != null && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
     }
 
     static boolean isSim(ConnectivityManager m, Network n) {

@@ -231,7 +231,7 @@ final class Phone {
                     PackageManager.DONT_KILL_APP | PackageManager.SYNCHRONOUS);
         });
         Address.enforce(c);
-        Tunnel.start(c);
+        if (Address.source(c) != Address.Source.APP) Tunnel.start(c);
     }
 
     /**

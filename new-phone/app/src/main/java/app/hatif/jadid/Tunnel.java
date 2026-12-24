@@ -148,13 +148,24 @@ public final class Tunnel extends VpnService {
 
     private void connect() {
         forget();
+        long wait = Deaf.wait(this);
+        if (wait > 0) {
+            set(State.WAITING, "");
+            work.postDelayed(this::connect, LATER, Math.min(wait, 1_000));
+            return;
+        }
         int id = started, oldCore = core, oldHeld = held;
         core = 0;
         held = -1;
         switch (Phone.off(this) ? Address.Source.NONE : Address.source(this)) {
             case SIM -> sim();
             case SERVER -> server();
-            default -> {
+            case APP -> {                               // for a moment, in that app's place: see Deaf
+                held = establish(plain());
+                set(State.OFF, "");
+                if (held < 0) stopSelf(id);
+            }
+            case NONE -> {
                 set(State.OFF, "");
                 stopSelf(id);
             }
@@ -198,6 +209,12 @@ public final class Tunnel extends VpnService {
         return b;
     }
 
+    /** One that takes everything, and has no way out yet. */
+    private Builder plain() {
+        return builder(1500).addAddress("172.19.0.1", 30).addRoute("0.0.0.0", 0).addDnsServer("172.19.0.2")
+                .setUnderlyingNetworks(new Network[0]);
+    }
+
     /** The interface, or -1 when Android refuses: another VPN app is in charge here. */
     private int establish(Builder b) {
         try {
@@ -213,8 +230,7 @@ public final class Tunnel extends VpnService {
     // ---------------------------------------------------------------- the SIM
 
     private void sim() {
-        int fd = establish(builder(1500).addAddress("172.19.0.1", 30).addRoute("0.0.0.0", 0)
-                .addDnsServer("172.19.0.2").setUnderlyingNetworks(new Network[0]));
+        int fd = establish(plain());
         if (fd < 0) return;
         core = Core.startSim(fd, 1500);
         if (core == 0) {

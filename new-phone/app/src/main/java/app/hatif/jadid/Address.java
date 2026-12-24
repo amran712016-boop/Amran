@@ -5,15 +5,15 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.VpnService;
 import android.os.Build;
-import android.os.SystemClock;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Where the new phone's internet address comes from. Until the user has chosen, it has no internet at all. */
 final class Address {
@@ -117,8 +117,10 @@ final class Address {
             enforce(c);
             if (Phone.off(c) || s == Source.NONE) return;
             if (s != Source.APP && Tunnel.state != Tunnel.State.OFF) return;        // (it waits for the SIM or the server)
-            if (Lookup.ofApps(c.getSystemService(ConnectivityManager.class)) != null) {
+            Network n = Lookup.ofApps(c.getSystemService(ConnectivityManager.class));
+            if (n != null) {
                 prefs(c).edit().putBoolean("worked", true).apply();
+                if (s == Source.APP && Deaf.possible(c, detail(c)) && Lookup.ask(n) == null) cure(c);
                 return;
             }
             // (an app nobody has signed in to yet would only ask for that, four times an hour)
@@ -130,19 +132,29 @@ final class Address {
         }
     }
 
+    private static final AtomicBoolean curing = new AtomicBoolean();
+
+    static boolean curing() {
+        return curing.get();
+    }
+
     /**
-     * Whether only a restart of the device may help. Since version 16 Android sometimes lets nothing reach a VPN app any
-     * more once that app has been updated, whichever it is, until the device starts again. A fault of its own, which no
-     * app can repair.
+     * For a VPN app that is connected and hears nothing, see {@link Deaf}: this app takes its place for a moment, with a
+     * tunnel that leads nowhere, so nothing gets out meanwhile. Not for the main thread.
      */
-    static boolean stuck(Context c) {
-        if (Build.VERSION.SDK_INT < 36 || source(c) == Source.NONE) return false;
+    static void cure(Context c) {
+        String app = detail(c);
+        if (source(c) != Source.APP || Phone.off(c) || !Deaf.possible(c, app) || !curing.compareAndSet(false, true)) return;
         try {
-            PackageInfo p = c.getPackageManager().getPackageInfo(source(c) == Source.APP ? detail(c) : c.getPackageName(), 0);
-            return p.lastUpdateTime > p.firstInstallTime && p.lastUpdateTime > System.currentTimeMillis() - SystemClock.elapsedRealtime();
-        } catch (PackageManager.NameNotFoundException e) {
-            return false;
+            Network its = Lookup.ofApps(c.getSystemService(ConnectivityManager.class));
+            lock(c, c.getPackageName());
+            Deaf.waitForOurs(c, its, app);
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            App.note("cure " + app, e);
         }
+        curing.set(false);
+        Phone.attempt("lock the internet", () -> enforce(c));        // to it again, or to what the user has chosen since
+        if (source(c) != Source.APP || !app.equals(detail(c))) removable(c, app, true);
     }
 
     private static boolean installed(Context c, String app) {

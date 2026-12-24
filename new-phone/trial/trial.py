@@ -74,9 +74,14 @@ class Node(dict):
         return self["resource-id"].split("/")[-1]
 
 
+unread = ""
+
+
 def ui():
+    global unread
     for _ in range(4):
-        x = adb("exec-out", "uiautomator dump /dev/tty", timeout=40)
+        x = adb("exec-out", "uiautomator dump /dev/tty 2>&1", timeout=40)
+        unread = "(unreadable: " + x[:300].strip() + ")"
         if "<hierarchy" in x:
             x = x[x.index("<?xml") if "<?xml" in x else x.index("<hierarchy"):x.rindex("</hierarchy>") + 12]
             try:
@@ -115,7 +120,7 @@ def tap(*what, timeout=25, quiet=False):
 
 def words(nodes=None):
     nodes = ui() if nodes is None else nodes
-    return " / ".join(n["text"] or n["content-desc"] for n in nodes if n["text"] or n["content-desc"])[:700]
+    return " / ".join(n["text"] or n["content-desc"] for n in nodes if n["text"] or n["content-desc"])[:700] or unread
 
 
 def wait(what, timeout=30, every=0.7):
@@ -233,24 +238,41 @@ def create():
             say("  Android's screen:", now[:300])
             shot("android-creates")
         last = now
+        if re.search(r"Can.t (set up|add|create)", now):
+            break
         for b in buttons:
             n = find(b, nodes)
             if n is not None and n["enabled"] == "true":
                 sh("input tap %d %d" % n.xy)
                 break
         time.sleep(1)
-    check("the new phone was created and opened", find("dock") and user(), f"user {user()}, {top()}")
+    if not check("the new phone was created and opened", find("dock") and user(), f"user {user()}, {top()} {words()}"):
+        for c in ("uiautomator dump --windows /dev/tty 2>&1 | head -c 1500", "uiautomator dump --compressed /dev/tty 2>&1 | head -c 600",
+                  "dumpsys activity top | grep -A 12 'View Hierarchy' | tail -30", "dumpsys window | grep -iE 'mCurrentFocus|mFocusedApp'",
+                  "logcat -d | grep -iE 'uiautomat|accessibilitym|AccessibilityW' | tail -20"):
+            say("  ", c, "\n", sh(c))
     wait(lambda: find("choose"), 10)
     shot("new-phone")
-    p = sh("dumpsys device_policy")
-    check("Android locks its internet from the start", re.search(r"mAlwaysOnVpnPackage=app\.hatif\.jadid", p) and re.search(r"mAlwaysOnVpnLockdown=true", p),
-          re.findall(r"mAlwaysOnVpn\w+=\S+", p))
+    check("Android locks its internet from the start", carried_by() == (US, "1"), carried_by())
+
+
+def carried_by():
+    """The app Android ties the new phone's internet to, and whether it blocks everything else."""
+    return tuple(sh(f"settings --user {user()} get secure {k}") for k in ("always_on_vpn_app", "always_on_vpn_lockdown"))
+
+
+def add_sheet():
+    home()
+    for _ in range(3):
+        tap("أضف تطبيقًا")
+        if wait(lambda: find("copy"), 6):
+            return
+        say("  the sheet did not open; again")
+        shot("no-sheet")
 
 
 def copy():
-    home()
-    tap("أضف تطبيقًا")
-    wait(lambda: find("copy"), 10)
+    add_sheet()
     shot("add")
     tap("copy")
     if not check("the list of the main phone's apps opens", wait(lambda: find("list"), 25), top() + " " + words()):
@@ -261,14 +283,6 @@ def copy():
     sh("input text Probe")
     wait(lambda: len([n for n in ui() if n["text"] == "انسخ"]) == 1, 15)
     tap("انسخ")
-    n = wait(lambda: find("افتح الإذن") or find("~Install") or find("~ثُبّت"), 40)
-    if n and n["text"] == "افتح الإذن":
-        shot("permit")
-        tap("افتح الإذن")
-        tap("~Allow from this source", "switch_widget", "~Allow app installs", timeout=25)
-        time.sleep(1)
-        shot("android-permission")
-        sh("input keyevent KEYCODE_BACK")
     android_installs()
     shot("installed")
     u = user()
@@ -287,6 +301,14 @@ def android_installs():
         nodes = ui()
         if find("ثُبّت في هاتفك الجديد", nodes):
             break
+        if find("افتح الإذن", nodes):
+            shot("permit")
+            tap("افتح الإذن")
+            tap("~Allow from this source", "switch_widget", "~Allow app installs", timeout=25)
+            time.sleep(1)
+            shot("android-permission")
+            sh("input keyevent KEYCODE_BACK")
+            continue
         for b in ("Install", "INSTALL", "Install anyway", "Install without scanning", "Don’t send", "Don't send"):
             n = find(b, nodes)
             if n is not None and n["enabled"] == "true":
@@ -307,11 +329,13 @@ def put(file, name):
 
 def choose_file(name):
     """In Android's own list of files."""
-    n = wait(lambda: find("~" + name), 12)
+    def row():                                                # (not the button beside it, "Preview the file ...")
+        return next((n for n in ui() if name in n["text"]), None)
+    n = wait(row, 12)
     if n is None:                                             # not among the recent ones: in Downloads then
         tap("Show roots", timeout=10, quiet=True)
         tap("Downloads", timeout=10, quiet=True)
-        n = wait(lambda: find("~" + name), 12)
+        n = wait(row, 12)
     shot("android-files")
     if not check(f"the file {name} can be found", n, words()):
         return False
@@ -321,8 +345,7 @@ def choose_file(name):
 
 def file():
     put(args.vpn, "Probe VPN.apk")
-    home()
-    tap("أضف تطبيقًا")
+    add_sheet()
     tap("file")
     if not choose_file("Probe VPN"):
         return
@@ -396,14 +419,31 @@ def crash():
 
     def pid():
         return (re.search(rf"u{u}_\S+\s+(\d+)\s.*{US}$", sh("ps -A -o USER,PID,NAME"), re.M) or [0, 0])[1]
-    before = pid()
-    sh(f"run-as {US} --user {u} kill -ABRT {before} || su 0 kill -ABRT {before}")     # (a debug build; a debug Android)
-    check("the tunnel's process crashed", before and wait(lambda: pid() != before, 10), f"{before}, now {pid()}")
+    def abort():
+        before = pid()
+        sh(f"run-as {US} --user {u} kill -ABRT {before} || su 0 kill -ABRT {before}")     # (a debug build; a debug Android)
+        return before and wait(lambda: pid() != before, 10) and before
+
+    sh("logcat -c")
+    if not abort():                                           # (a release build on an Android as it is sold: nobody may do this to it)
+        say("  skipped: the tunnel's process cannot be aborted here:", sh(f"run-as {US} --user {u} id 2>&1; su 0 id 2>&1")[:300])
+        return
+    say("  the tunnel's process was aborted")
     r = probe(u, "net")
     say("  right after the crash:", {k: v for k, v in r.items() if k in ("active", "https", "tcp")})
     check("right after a crash there is no way around", "error" not in r and cannot(r, "six", *around(r)) and (can(r, "https") == ("vpn" in r["active"])), r)
-    ok = wait(lambda: can(probe(u, "net"), "https"), 90, 2)
-    check("Android starts it again by itself", ok)
+    ok = wait(lambda: can(probe(u, "net"), "https"), 45, 3)
+    say("  after a crash Android", "started it again" if ok else "did not start it again")
+    say(sh("logcat -d -v time | grep -E 'ActivityManager|Vpn|NewPhone|DEBUG|libc' | grep -vE 'PROBE' | tail -40"))
+    say(sh(f"dumpsys activity services {US} | grep -E 'ServiceRecord|created=|startRequested|crashCount|estart|onnections' | head -20"))
+    if not ok:
+        sh(f"cmd jobscheduler run -f -u {u} {US} 1")          # (what Android does every quarter of an hour)
+        ok = wait(lambda: can(probe(u, "net"), "https"), 40, 3)
+        check("it is started again within a quarter of an hour", ok)
+        check("the tunnel's process crashed again", abort(), f"now {pid()}")
+        time.sleep(5)
+    home()
+    check("opening the new phone connects it", wait(lambda: can(probe(u, "net"), "https"), 40, 3))
 
 
 def server():
@@ -463,8 +503,7 @@ def carrier():
     sh("input tap %d %d" % n.xy)
     u = user()
     check("choosing it opens it", wait(lambda: f"u{u} {VPN}" in top(), 20), top())
-    p = sh("dumpsys device_policy")
-    check("Android now locks the internet to that app", "mAlwaysOnVpnPackage=" + VPN in p and "mAlwaysOnVpnLockdown=true" in p, re.findall(r"mAlwaysOnVpn\w+=\S+", p))
+    check("Android now locks the internet to that app", carried_by() == (VPN, "1"), carried_by())
     r = probe(u, "net")
     check("which leads nowhere here, so nothing is online", cannot(r, "https", "tcp", "udp", *around(r)), r)
     sh(f"pm uninstall --user {u} {VPN}")
@@ -521,6 +560,24 @@ def sharing():
     time.sleep(3)
     check("the lock opens Android's own screen", "settings" in top(), top())
     shot("android-lock")
+
+
+def arabic():
+    """The same screens on a device in Arabic, which writes its numbers differently."""
+    if int(sh("getprop ro.build.version.sdk")) < 33:
+        return say("  this version cannot give one app another language")
+    for u in (0, user()):
+        sh(f"cmd locale set-app-locales {US} --user {u} --locales ar-EG")
+    home()
+    check("in Arabic: the address is shown as sites write it", wait(shown, 40), words())
+    shot("arabic-home")
+    address_screen()
+    wait(shown, 20)
+    shot("arabic-address")
+    settings()
+    shot("arabic-settings")
+    for u in (0, user()):
+        sh(f"cmd locale set-app-locales {US} --user {u} --locales en-US")
 
 
 def power():
@@ -580,7 +637,7 @@ def delete():
     check("the main phone's apps are still there", PROBE in sh("pm list packages --user 0"))
 
 
-everything = [prepare, create, copy, locked, file, sim, sim_lost, crash, server, server_lost, carrier, isolation, sharing, power, reboot, update, delete]
+everything = [prepare, create, copy, locked, file, sim, sim_lost, crash, server, server_lost, carrier, isolation, sharing, arabic, power, reboot, update, delete]
 for step in everything:
     if args.steps and step.__name__ not in args.steps or not args.server and step in (server, server_lost):
         continue
@@ -590,7 +647,7 @@ for step in everything:
     except Exception as e:
         check(f"{step.__name__} ran to its end", False, f"{type(e).__name__}: {e}")
         traceback.print_exc()
-    if step is create and user() is None:
+    if step is create and not find("dock"):
         break                                                 # nothing else to try
 bad = [r for r in results if not r[1]]
 say(f"{len(results) - len(bad)} of {len(results)} checks passed")

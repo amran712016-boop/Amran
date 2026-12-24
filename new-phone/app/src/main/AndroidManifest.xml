@@ -9,6 +9,8 @@
     <!-- (to copy an app from the main phone into the new one, and to remove it there; Android asks each time) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- (for Keeper to go on after a restart) -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- What this app sends between the two phones, no other app may send. -->
     <permission
@@ -157,6 +159,10 @@
             android:name=".InstallActivity$Result"
             android:exported="false" />
 
+        <service
+            android:name=".Keeper"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <service
             android:name=".Tunnel"
             android:exported="true"

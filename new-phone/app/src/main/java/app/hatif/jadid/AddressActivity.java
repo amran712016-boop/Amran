@@ -73,6 +73,7 @@ public final class AddressActivity extends Screen {
     @Override
     protected void onResume() {
         super.onResume();
+        Tunnel.ensure(this);
         card.resume();
         Tunnel.watch(changed);
         show();

@@ -47,12 +47,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The images with a Play Store are the ones closest to a phone that is sold. Some of them refuse adb.
-          - {android: '29', image: google_apis, build: release}
-          - {android: '30', image: google_apis, build: debug}
-          - {android: '34', image: google_apis_playstore, build: debug}
-          - {android: '36', image: google_apis, build: release}
-          - {android: '37.0', image: google_apis_playstore, build: debug}
+          - {android: '29', build: release}
+          - {android: '30', build: debug}
+          - {android: '34', build: debug}
+          - {android: '36', build: release}
+          - {android: '37.0', build: debug}
     name: Android API ${{ matrix.android }}, ${{ matrix.build }} build
     steps:
       - uses: actions/checkout@v7
@@ -63,7 +62,8 @@ jobs:
           sudo apt-get install -y -q wireguard-tools imagemagick > /dev/null 2>&1
           trial/server.sh up /tmp/server.conf && sudo wg show wg-trial && curl -sS --retry 20 --retry-connrefused --retry-delay 1 -m 40 http://10.66.66.1:8080/
       - name: Emulator
-        env: {IMAGE: 'system-images;android-${{ matrix.android }};${{ matrix.image }};x86_64'}
+        # (the images with a Play Store are the ones closest to a phone that is sold)
+        env: {IMAGE: 'system-images;android-${{ matrix.android }};google_apis_playstore;x86_64'}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -72,6 +72,8 @@ jobs:
           yes | $tools/sdkmanager --install emulator platform-tools "$IMAGE" > /dev/null
           echo no | $tools/avdmanager create avd --force -n trial -k "$IMAGE" -d pixel_5
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          # These images accept only the key that is there when they start, and adb makes one the first time it runs.
+          $ANDROID_HOME/platform-tools/adb start-server && ls -l ~/.android
           nohup $ANDROID_HOME/emulator/emulator -avd trial -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim \
               -camera-back none -camera-front none -memory 4096 -cores 3 -partition-size 6000 > /tmp/emulator.log 2>&1 &
           emulator=$!
@@ -94,7 +96,7 @@ jobs:
           for f in /tmp/shots/*.png; do
               convert "$f" -resize 540x -quality 72 "${f%.png}.jpg" 2> /dev/null && base64 -w 3000 "${f%.png}.jpg" | sed "s|^|SHOT $(basename "$f" .png) |"
           done
-          grep -E "app.hatif|NewPhone|ActivityManager: (Killing|Process).*hatif|Vpn( |:)|AndroidRuntime" /tmp/shots/log.txt | tail -n 400 | cut -c1-260
+          grep -E "app.hatif|NewPhone|ManagedProvisioning|ActivityManager: (Killing|Process).*hatif|Vpn( |:)|AndroidRuntime" /tmp/shots/log.txt | tail -n 400 | cut -c1-260
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

@@ -62,6 +62,12 @@ public final class Tunnel extends VpnService {
         }
     }
 
+    /** The same, unless it is connected already or on its way. For whoever opens a screen to see why nothing works. */
+    static void ensure(Context c) {
+        Address.Source s = Address.source(c);
+        if (state == State.OFF && !Phone.off(c) && (s == Address.Source.SIM || s == Address.Source.SERVER)) start(c);
+    }
+
     static void watch(Runnable r) {
         watchers.add(r);
         Tunnel t = running;

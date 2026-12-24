@@ -44,6 +44,7 @@ public final class MainActivity extends Screen {
     }
 
     private boolean home;
+    private String docked;
     private AddressCard card;
     private LauncherApps launcher;
     private final List<Item> apps = new ArrayList<>();
@@ -126,6 +127,7 @@ public final class MainActivity extends Screen {
     protected void onResume() {
         super.onResume();
         if (home) {
+            Tunnel.ensure(this);
             card.resume();
             power();
             return;
@@ -197,7 +199,6 @@ public final class MainActivity extends Screen {
         if (isDestroyed()) return;
         apps.clear();
         LinearLayout dock = findViewById(R.id.dock);
-        dock.removeAllViews();
         boolean added = false;
         Item store = null, web = null;
         for (Item a : all) {
@@ -206,10 +207,15 @@ public final class MainActivity extends Screen {
             else if (web == null && a.system && (a.pkg().equals(browser) || browser.equals("android") && a.pkg().equals("com.android.chrome"))) web = a;
             else apps.add(a);
         }
-        if (store != null) dock(dock, store);
-        if (web != null) dock(dock, web);
-        dock(dock, R.drawable.dock_add, R.string.add_app, this::add);
-        dock(dock, R.drawable.dock_settings, R.string.settings, () -> startActivity(new Intent(this, SettingsActivity.class)));
+        String now = (store == null ? "" : store.pkg()) + " " + (web == null ? "" : web.pkg());
+        if (!now.equals(docked)) {                               // (otherwise left alone: a finger may be on it)
+            docked = now;
+            dock.removeAllViews();
+            if (store != null) dock(dock, store);
+            if (web != null) dock(dock, web);
+            dock(dock, R.drawable.dock_add, R.string.add_app, this::add);
+            dock(dock, R.drawable.dock_settings, R.string.settings, () -> startActivity(new Intent(this, SettingsActivity.class)));
+        }
         show(R.id.hint, !added);
         grid.notifyDataSetChanged();
     }
@@ -286,12 +292,7 @@ public final class MainActivity extends Screen {
     // ---------------------------------------------------------------- adding one
 
     private void add() {
-        Dialog d = new Dialog(this, R.style.Sheet);
-        d.setContentView(R.layout.add);
-        d.getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        d.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        makeRoom(d.getWindow(), d.findViewById(R.id.outside), false, true);
-        d.findViewById(R.id.outside).setOnClickListener(v -> d.dismiss());
+        Dialog d = sheet(R.layout.add);
         Intent store = getPackageManager().getLaunchIntentForPackage("com.android.vending");
         boolean owner = Phone.owner(this);
         d.findViewById(R.id.store).setVisibility(store == null ? View.GONE : View.VISIBLE);

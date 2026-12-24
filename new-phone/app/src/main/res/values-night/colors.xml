@@ -13,4 +13,5 @@
     <color name="warn">#EDB677</color>
     <color name="warn_soft">#3A2B17</color>
     <color name="bad">#F29488</color>
+    <color name="on_bad">#33100B</color>
 </resources>

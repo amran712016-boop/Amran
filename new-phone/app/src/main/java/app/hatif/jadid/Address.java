@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.net.ConnectivityManager;
 import android.net.VpnService;
 import android.os.Build;
 import java.util.ArrayList;
@@ -74,6 +75,19 @@ final class Address {
         d.setAlwaysOnVpnPackage(a, carrier, true);
         if (before != null && !before.equals(carrier) && !before.equals(c.getPackageName())) {
             d.setUninstallBlocked(a, before, false);
+        }
+    }
+
+    /** Has Android start the carrier again when it has died. Only Android can do that while no screen of it is open. */
+    static void revive(Context c) {
+        Source s = source(c);
+        if (!Phone.owner(c) || Phone.off(c) || s == Source.NONE) return;
+        if (s != Source.APP && Tunnel.state != Tunnel.State.OFF) return;            // (it waits for the SIM or the server)
+        if (Lookup.ofApps(c.getSystemService(ConnectivityManager.class)) != null) return;
+        try {
+            Phone.policy(c).setAlwaysOnVpnPackage(Phone.admin(c), s == Source.APP ? detail(c) : c.getPackageName(), true);
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            App.note("start the carrier again", e);
         }
     }
 

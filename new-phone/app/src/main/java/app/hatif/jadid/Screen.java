@@ -1,7 +1,7 @@
 package app.hatif.jadid;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Dialog;
 import android.graphics.Insets;
 import android.os.Build;
 import android.view.View;
@@ -73,10 +73,30 @@ abstract class Screen extends Activity {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
-    void ask(CharSequence title, CharSequence message, int yes, Runnable then) {
-        AlertDialog d = new AlertDialog.Builder(this).setTitle(title).setMessage(message)
-                .setPositiveButton(yes, (x, y) -> then.run()).setNegativeButton(R.string.cancel, null).create();
+    /** A sheet that comes up from the bottom, over this screen. A tap beside it closes it. */
+    Dialog sheet(int layout) {
+        Dialog d = new Dialog(this, R.style.Sheet);
+        d.setContentView(layout);
         d.getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        d.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        View outside = d.findViewById(R.id.outside);
+        makeRoom(d.getWindow(), outside, false, true);
+        outside.setOnClickListener(v -> d.dismiss());
+        return d;
+    }
+
+    /** Before something that cannot simply be undone. */
+    void ask(CharSequence title, CharSequence message, int yes, Runnable then) {
+        Dialog d = sheet(R.layout.ask);
+        d.<TextView>findViewById(R.id.title).setText(title);
+        d.<TextView>findViewById(R.id.text).setText(message);
+        d.findViewById(R.id.text).setVisibility(message == null ? View.GONE : View.VISIBLE);
+        d.<TextView>findViewById(R.id.yes).setText(yes);
+        d.findViewById(R.id.yes).setOnClickListener(v -> {
+            d.dismiss();
+            then.run();
+        });
+        d.findViewById(R.id.no).setOnClickListener(v -> d.dismiss());
         d.show();
     }
 

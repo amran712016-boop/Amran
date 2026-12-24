@@ -28,6 +28,7 @@ public final class App extends Application {
         if (Phone.owner(this)) io.execute(() -> {
             Phone.prepareOnce(this);
             Phone.settle(this);
+            Keeper.hire(this);
         });
     }
 

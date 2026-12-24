@@ -4,6 +4,7 @@ import android.app.Application;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.UserManager;
 import android.util.Log;
 import java.util.ArrayDeque;
 import java.util.concurrent.ExecutorService;
@@ -14,18 +15,33 @@ public final class App extends Application {
     static final Handler ui = new Handler(Looper.getMainLooper());
     static final ExecutorService io = Executors.newCachedThreadPool();
     private static final ArrayDeque<String> notes = new ArrayDeque<>();
+    private static UserManager phone;
+
+    /** Whether this phone's storage is open. In a new phone with a PIN of its own it is not, until that has been entered. */
+    static boolean readable() {
+        return phone.isUserUnlocked();
+    }
 
     @Override
     public void onCreate() {
         super.onCreate();
+        phone = getSystemService(UserManager.class);
         Thread.UncaughtExceptionHandler android = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
-            String trace = Log.getStackTraceString(error);
-            getSharedPreferences("crash", MODE_PRIVATE).edit()
-                    .putString("last", trace.substring(0, Math.min(trace.length(), 6000))).commit();
-            android.uncaughtException(thread, error);
+            try {
+                String trace = Log.getStackTraceString(error);
+                if (readable()) getSharedPreferences("crash", MODE_PRIVATE).edit()
+                        .putString("last", trace.substring(0, Math.min(trace.length(), 6000))).commit();
+            } finally {
+                android.uncaughtException(thread, error);
+            }
         });
-        if (Phone.owner(this)) io.execute(() -> {
+        begin();
+    }
+
+    private void begin() {
+        if (!readable()) ui.postDelayed(this::begin, 200);
+        else if (Phone.owner(this)) io.execute(() -> {
             Phone.prepareOnce(this);
             Phone.settle(this);
             Phone.attempt("lock the internet", () -> Address.enforce(this));

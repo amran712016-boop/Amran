@@ -682,11 +682,16 @@ def taken_for_a_no():
 
 def android_installs(answer=True):
     """Android's own questions before an installation, however many this version asks. Without an answer it stops at the one that counts."""
-    end = time.time() + 120
+    began, end = time.time(), time.time() + 120
     while time.time() < end:
         nodes = ui()
         if find("ثُبّت في هاتفك الجديد", nodes):
             break
+        if find("يُثبَّت الآن…", nodes):                          # (minutes, while Android is updating its own apps)
+            if end < began + 400:
+                say("  it says that Android is at it")
+                shot("installing")
+            end = began + 400
         if find("افتح الإذن", nodes):
             time.sleep(1)                                     # (some versions only then darken what is behind it)
             shot("permit")
@@ -1257,7 +1262,7 @@ def pause():
     u, sdk = user(), int(sh("getprop ro.build.version.sdk"))
     for k in range(3 if args.steps else 1):
         sh(f"am stop-user -w -f {u}", timeout=90)
-        wait(lambda: "RUNNING" not in state(u), 60)
+        wait(lambda: not re.search("RUNNING|STOPPING", state(u)), 100)      # (started while still stopping, it would not start its apps)
         if k == 0:
             icon()
             check("a new phone that does not run is not opened into nothing", wait(lambda: find("يُفتح الهاتف الجديد…"), 15), top() + " " + words())
@@ -1309,26 +1314,43 @@ def quiet():
     check("online by itself", wait(lambda: can(probe(u, "net"), "https"), 90, 2), state(u))
 
 
-def own_pin():
+def own_pin(busy=False):
     """The new phone has a PIN of its own, and Android has just started it: the icon then leads to Android's question for that PIN."""
     u = user()
     say("  a PIN for the new phone alone:", sh(f"locksettings set-pin --user {u} 2580").strip())
     time.sleep(3)
     try:
         sh(f"am stop-user -w -f {u}", timeout=90)
-        wait(lambda: "RUNNING" not in state(u), 60)
+        wait(lambda: not re.search("RUNNING|STOPPING", state(u)), 100)
         sh(f"am start-user {u}", timeout=90)
         time.sleep(4)
         say("  before anybody enters it:", state(u))
         icon()
         check("the icon leads to Android's question for it", wait(lambda: re.search("ConfirmDevice|ConfirmLock|ConfirmCredential", top()), 25), top() + " " + words())
         shot("own-pin")
+        load = subprocess.Popen(["adb", "shell", "time cmd package compile -m speed -f com.android.chrome"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) if busy else None
+        then = clock()
         for c in "input text 2580", "input keyevent KEYCODE_ENTER":
             sh(c)
-        check("and that into the new phone", wait(lambda: find("dock"), 40), top() + " " + words())
+        if busy:
+            for k in range(6):                                # (what the user sees meanwhile)
+                time.sleep(5)
+                shot("own-pin-waits")
+        check("and that into the new phone", wait(lambda: find("dock"), 240 if busy else 40), top() + " " + words())
+        say(f"  opened after {opened(then) or -1:.0f} s,", len(sh("logcat -d | grep 'NewPhone.*too early'").splitlines()), "times before its storage was open,",
+            "busy to the end" if load and load.poll() is None else "")
         check("and it is online by itself", wait(lambda: can(probe(u, "net"), "https"), 60, 2), state(u))
+        check("nothing of it has crashed", not crashes(), "")
+        if load:
+            load.wait(400)
     finally:
         say("  no PIN:", sh(f"locksettings clear --user {u} --old 2580").strip())
+
+
+def own_pin_busy():
+    """The same while Android's installer is busy, as it is after a restart: Android then opens the new phone's screen before its storage."""
+    for _ in range(3):
+        own_pin(busy=True)
 
 
 def pin():
@@ -1583,7 +1605,7 @@ def real_vpn():
 
 
 everything = [prepare, by_hand, given_up, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, quiet, update, taken_away, delete, elsewhere]
-only_if_asked = [by_hand_in_arabic, real_vpn, births, overload, updates, carrier_updates, restarts, starts, carrier_starts]
+only_if_asked = [by_hand_in_arabic, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
 for step in everything + only_if_asked:
     if step.__name__ not in (args.steps or [s.__name__ for s in everything]) or not args.server and step in (server, server_lost, switching):
         continue

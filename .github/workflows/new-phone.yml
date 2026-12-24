@@ -72,7 +72,7 @@ jobs:
         with: {name: apks, path: new-phone/apks}
       - name: WireGuard server
         run: |
-          for i in 1 2 3 4; do sudo timeout 90 apt-get install -y -q wireguard-tools imagemagick > /dev/null 2>&1 && break; done   # (it may hang)
+          trial/tools.sh wireguard-tools imagemagick
           trial/server.sh up /tmp/server.conf && sudo wg show wg-trial && curl -sS --retry 20 --retry-connrefused --retry-delay 1 -m 40 http://10.66.66.1:8080/
       - name: Emulator
         # (the images with a Play Store are the ones closest to a phone that is sold)
@@ -163,12 +163,12 @@ jobs:
         with: {name: apks, path: new-phone/apks}
       - name: WireGuard server
         run: |
-          for i in 1 2 3 4; do sudo timeout 90 apt-get install -y -q wireguard-tools imagemagick > /dev/null 2>&1 && break; done   # (it may hang)
+          trial/tools.sh wireguard-tools imagemagick
           trial/server.sh up /tmp/server.conf && sudo wg show wg-trial && curl -sS --retry 20 --retry-connrefused --retry-delay 1 -m 40 http://10.66.66.1:8080/
           sed -i 's/10\.0\.2\.2/172.17.0.1/' /tmp/server.conf      # (this machine, as a container sees it)
       - name: Android
         run: |
-          sudo apt-get update -q > /dev/null && sudo apt-get install -y -q adb 2>&1 | tail -1
+          trial/tools.sh adb
           sudo modprobe tun && sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
           # Every phone has these two, and this image does not say so.
           for f in managed_users device_admin; do

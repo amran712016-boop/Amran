@@ -46,10 +46,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: overload, android: '28', build: debug, steps: prepare overload}
-          - {what: overload, android: '29', build: debug, steps: prepare overload}
-          - {what: overload, android: '30', build: debug, steps: prepare overload}
-          - {what: births, android: '30', build: release, steps: prepare births}
+          - {what: overload, android: '28', build: debug, steps: prepare create overload}
+          - {what: overload, android: '29', build: debug, steps: prepare create overload}
+          - {what: overload, android: '30', build: debug, steps: prepare create overload}
+          - {what: its own PIN on a busy device, android: '28', build: release, steps: prepare create copy sim own_pin_busy}
+          - {what: its own PIN on a busy device, android: '30', build: debug, steps: prepare create copy sim own_pin_busy}
+          - {what: its own PIN on a busy device, android: '31', build: release, steps: prepare create copy sim own_pin_busy}
+          - {what: its own PIN on a busy device, android: '33', build: release, steps: prepare create copy sim own_pin_busy}
+          - {what: its own PIN on a busy device, android: '36', build: trial, steps: prepare create copy sim own_pin_busy}
+          - {what: its own PIN on a busy device, android: '37.2', build: debug, steps: prepare create copy sim own_pin_busy}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7
@@ -57,7 +62,7 @@ jobs:
         with: {name: apks, path: new-phone/apks}
       - name: WireGuard server
         run: |
-          for i in 1 2 3 4; do sudo timeout 90 apt-get install -y -q wireguard-tools imagemagick > /dev/null 2>&1 && break; done   # (it may hang)
+          trial/tools.sh wireguard-tools imagemagick
           trial/server.sh up /tmp/server.conf && sudo wg show wg-trial && curl -sS --retry 20 --retry-connrefused --retry-delay 1 -m 40 http://10.66.66.1:8080/
       - name: Emulator
         # (the images with a Play Store are the ones closest to a phone that is sold)

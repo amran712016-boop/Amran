@@ -45,6 +45,7 @@
     <application
         android:name=".App"
         android:allowBackup="false"
+        android:appComponentFactory=".Gate"
         android:dataExtractionRules="@xml/no_backup"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"

@@ -72,6 +72,7 @@
     <string name="pick_vpn_proton">‏Proton VPN، مجاني بحساب</string>
     <string name="install_copying">يُنسخ إلى الهاتف الجديد…</string>
     <string name="install_confirm">وافق على التثبيت في نافذة أندرويد</string>
+    <string name="install_now">يُثبَّت الآن…</string>
     <string name="install_done">ثُبّت في هاتفك الجديد</string>
     <string name="install_permit">اسمح لـ«هاتف جديد» بتثبيت التطبيقات. تفعلها مرة واحدة فقط، ثم ارجع إلى هنا.</string>
     <string name="install_permit_button">افتح الإذن</string>
@@ -85,6 +86,7 @@
     <string name="open">افتح</string>
     <string name="done">تم</string>
     <string name="cancel">إلغاء</string>
+    <string name="close">إغلاق</string>
     <string name="back">رجوع</string>
 
     <!-- The address -->

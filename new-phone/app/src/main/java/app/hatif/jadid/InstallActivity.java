@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.ImageView;
@@ -38,7 +39,8 @@ public final class InstallActivity extends Screen {
     private int session = -1;
     private Intent question;                                     // Android's own window, until it can be shown
     private boolean asked;                                       // whether it has been, and nothing is known since
-    private long askedAt;
+    private long askedAt, backAt;
+    private boolean installing;                                  // it was a yes, and Android is at it
     private final Set<String> had = new HashSet<>();             // the apps that were here then
     private int refused;                                         // how many times this one was
     private boolean no;                                          // and whether that is what the sheet says now
@@ -72,7 +74,10 @@ public final class InstallActivity extends Screen {
         if (!started) begin();
         else if (question != null) put();
         else if (no) late();
-        else if (asked) App.ui.postDelayed(unanswered, 2_500);
+        else if (asked) {
+            backAt = SystemClock.elapsedRealtime();
+            App.ui.postDelayed(unanswered, 400);
+        }
     }
 
     @Override
@@ -272,12 +277,14 @@ public final class InstallActivity extends Screen {
     private void unanswered() {
         PackageInstaller.SessionInfo s = getPackageManager().getPackageInstaller().getSessionInfo(session);
         if (s == null) return;                                    // the answer is on its way
-        if (s.isActive() || s.getProgress() > 0) {                // it was a yes, and Android is at it
-            App.ui.postDelayed(unanswered, 1_000);
+        if (s.isActive() || s.getProgress() > 0) {
+            status(R.string.install_now, true);                   // (it may take minutes, while Android is busy with other apps)
+        } else if (SystemClock.elapsedRealtime() - backAt > 2_500) {
+            App.note("install " + pkg, new IOException("Android's window has closed without an answer"));
+            failed(PackageInstaller.STATUS_FAILURE_ABORTED);
             return;
         }
-        App.note("install " + pkg, new IOException("Android's window has closed without an answer"));
-        failed(PackageInstaller.STATUS_FAILURE_ABORTED);
+        App.ui.postDelayed(unanswered, 400);
     }
 
     /** This app in the new phone, if it is there. All of them, when it is a file and Android has not said whose. */
@@ -317,11 +324,11 @@ public final class InstallActivity extends Screen {
         if (no && inFront) App.ui.postDelayed(late, 1_000);
     }
 
-    /** What has been copied for an installation that will not happen now. */
+    /** What has been copied for an installation that will not happen now. One that the user has agreed to goes on by itself. */
     private void abandon() {
         int old = session;
         session = -1;
-        if (old >= 0) Phone.attempt("abandon", () -> getPackageManager().getPackageInstaller().abandonSession(old));
+        if (old >= 0 && !installing) Phone.attempt("abandon", () -> getPackageManager().getPackageInstaller().abandonSession(old));
     }
 
     private void done() {
@@ -375,8 +382,12 @@ public final class InstallActivity extends Screen {
     }
 
     private void status(int message, boolean busy) {
+        installing = message == R.string.install_now;
         text(R.id.status, getString(message));
-        findViewById(R.id.progress).setVisibility(busy ? View.VISIBLE : View.GONE);
+        text(R.id.close, getString(installing ? R.string.close : R.string.cancel));
+        ProgressBar p = findViewById(R.id.progress);
+        p.setVisibility(busy ? View.VISIBLE : View.GONE);
+        p.setIndeterminate(installing);
     }
 
     private void button(int name, Runnable then) {

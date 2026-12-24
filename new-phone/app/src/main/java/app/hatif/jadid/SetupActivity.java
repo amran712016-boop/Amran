@@ -15,8 +15,8 @@ import java.util.Locale;
 public final class SetupActivity extends Screen {
     private static final int CREATE = 1;
     private boolean creating;
-    /** Which of Android's two ways to try. The other one is next when this one does not get there. */
-    private boolean alone = true;
+    /** How often it has not got there. Android has two ways to do it, and they take turns. */
+    private int failed;
     private int waited;
     private long stopped;                                        // since when the new phone is there and does not start
     private final Runnable watching = this::watch;
@@ -26,7 +26,7 @@ public final class SetupActivity extends Screen {
         super.onCreate(b);
         setContentView(R.layout.setup);
         creating = b != null && b.getBoolean("creating");
-        alone = b == null || b.getBoolean("alone");
+        failed = b == null ? 0 : b.getInt("failed");
         findViewById(R.id.wallpaper).setBackground(new Wallpaper(0));
         this.<ImageView>findViewById(R.id.picture).setImageDrawable(new PhonePicture(dp(90)));
         tap(R.id.create, this::create);
@@ -38,7 +38,7 @@ public final class SetupActivity extends Screen {
     protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
         b.putBoolean("creating", creating);
-        b.putBoolean("alone", alone);
+        b.putInt("failed", failed);
     }
 
     @Override
@@ -61,7 +61,7 @@ public final class SetupActivity extends Screen {
     private void create() {
         try {
             creating = true;
-            startActivityForResult(Phone.create(this, alone), CREATE);
+            startActivityForResult(Phone.create(this, failed % 2 == 0), CREATE);
         } catch (RuntimeException e) {                           // no such screen on this device, or not for us
             App.note("create", e);
             creating = false;
@@ -78,9 +78,9 @@ public final class SetupActivity extends Screen {
             return;
         }
         creating = false;
-        alone = !alone;
+        failed++;
         if (enter()) return;
-        if (!Phone.canCreate(this)) refused();
+        if (failed > 1 || !Phone.canCreate(this)) refused();     // both ways have failed: there may be another one on this device
         else {
             text(R.id.note, getString(R.string.setup_stopped));
             text(R.id.create, getString(R.string.setup_again));

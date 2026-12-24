@@ -452,6 +452,24 @@ def looks():
             tap("no")
 
 
+def given_up():
+    """Android's own screens end without a new phone, as on a device that cannot do it. The user is not left alone with that."""
+    icon()
+    wait(lambda: find("create"), 30)
+    for title, times in ("هاتف جديد داخل هاتفك", "once"), ("هاتفك يرفض إنشاء مساحة جديدة", "twice"):
+        tap("create")
+        wait(lambda: "managedprovisioning" in top(), 30)
+        for _ in range(8):
+            time.sleep(3)
+            sh("input keyevent KEYCODE_BACK")
+            if wait(lambda: f"{US}/.SetupActivity" in top(), 4):
+                break
+            say("  Android's screen stays:", top(), words()[:200])
+            tap("Stop", "Yes", "OK", "Cancel setup", timeout=2, quiet=True)
+        check(f"given up {times}, the user is told what to do", wait(lambda: find(title) and find("أعد المحاولة"), 15), words())
+        shot("given-up")
+
+
 def clock():
     """What the device's own clock says."""
     return float(sh("date +%s") or 0)
@@ -1373,7 +1391,7 @@ def real_vpn():
     shot("real-home")
 
 
-everything = [prepare, by_hand, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, pin, pause, update, delete, elsewhere]
+everything = [prepare, by_hand, given_up, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, pin, pause, update, delete, elsewhere]
 only_if_asked = [by_hand_in_arabic, real_vpn, births, overload, updates, carrier_updates, restarts, starts, carrier_starts]
 for step in everything + only_if_asked:
     if step.__name__ not in (args.steps or [s.__name__ for s in everything]) or not args.server and step in (server, server_lost, switching):

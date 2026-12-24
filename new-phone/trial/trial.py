@@ -607,6 +607,9 @@ def story(lines=45):
     for line in sh("logcat -b events -d -v time | grep -E '^.{18} ./(wm|am)_' | grep -E 'hatif|Confirm(Lock|Device)|WorkLock|_task_(removed|to_front)'"
                    f" | tail -{lines} | cut -c1-210").splitlines():
         say("  events:", line)
+    for line in sh("logcat -d -v time | grep -E 'START u|Background activity|SendIntentException|ActivityTaskManager.*(Abort|blocked)' | grep -vE 'adbd'"
+                   f" | tail -{lines // 2} | cut -c1-400").splitlines():
+        say("  starts:", line)
 
 
 def close_everything():
@@ -650,21 +653,54 @@ def cut_short():
         delete()
 
 
-def switch(what):
-    """Android's switch for the new phone, on the page that is open now."""
-    for _ in range(4):
+def to_the_switch():
+    """The user's way from Android's page of accounts to its switch for the new phone."""
+    for k in range(6):
         nodes = ui()
-        n = find("switch_widget", nodes) or find("com.android.settings:id/switch_widget", nodes) or find("~Work profile", nodes) or find("~Work apps", nodes)
-        if n is None:
-            say("  no switch here:", top(), words(nodes)[:300])
-            return False
-        sh("input tap %d %d" % n.xy)
-        time.sleep(3)
-        for b in "Turn off", "TURN OFF", "OK":
-            tap(b, timeout=1, quiet=True)
-        if wait(lambda: bool(flags() & 0x80) == (what == "off"), 10):
-            return True
+        n = find("~ork profile settings", nodes)
+        if n is not None:
+            sh("input tap %d %d" % n.xy)
+            return wait(lambda: the_switch() and not find("~emove work profile"), 10)
+        n = find("Work", nodes)                               # (a page of its own, since Android 11)
+        if n is not None and k < 2:
+            sh("input tap %d %d" % n.xy)
+        else:
+            sh("input swipe 300 1300 300 500 300")
+        time.sleep(1.5)
     return False
+
+
+def the_switch(nodes=None):
+    """The first one on the page is the one for the new phone."""
+    return next((n for n in nodes or ui() if n["checkable"] == "true" or "switch" in n["resource-id"].lower()), None)
+
+
+def switch(what):
+    n = the_switch()
+    if n is None:
+        return False
+    sh("input tap %d %d" % n.xy)
+    time.sleep(2)
+    for b in "Turn off", "TURN OFF", "OK":
+        if tap(b, timeout=.5, quiet=True):
+            break
+    return wait(lambda: bool(flags() & 0x80) == (what == "off"), 20)
+
+
+def accounts():
+    """The app's button leads to Android's page of accounts. Whether the words there are the ones that this app uses, can be read below."""
+    tap("create")
+    check("the button leads to Android's page of accounts", wait(lambda: "settings" in top().lower() and find("~ork"), 15), top() + " " + words())
+    if int(sh("getprop ro.build.version.sdk")) < 33:
+        return
+    for language in "ar-EG", "en-US":
+        sh(f"cmd locale set-app-locales com.android.settings --user 0 --locales {language}")
+        time.sleep(4)
+        if language == "ar-EG":
+            tap("العمل", timeout=5, quiet=True)
+            time.sleep(2)
+        say(f"  Android's settings, {language}:", words())
+        shot("accounts")
 
 
 def by_switch(why):
@@ -675,8 +711,8 @@ def by_switch(why):
     if find("dock"):
         return say("  Android has started it")
     shot("not-started")
-    tap("create")
-    check("the button leads to Android's switch for it", wait(lambda: "settings" in top().lower() and find("~ork"), 15), top() + " " + words())
+    accounts()
+    check("and from there it is not far to its switch", to_the_switch(), top() + " " + words())
     shot("not-started-switch")
     off = switch("off")
     on = switch("on")
@@ -685,6 +721,65 @@ def by_switch(why):
     icon()
     check("and then the icon leads into it", wait(lambda: find("dock"), 60), top() + " " + words())
     check("its internet is locked", wait(lambda: carried_by() == (US, "1"), 15), carried_by())
+
+
+def by_removal():
+    """What Android has left behind will never start, and no app can see or remove it. The user does what this app says."""
+    if not check("the user is told what was left, and where to remove it", find("~«ملف عمل» ناقص"), words()):
+        return
+    shot("left-behind")
+    accounts()
+    for k in range(5):
+        if tap("~emove work profile", timeout=2, quiet=True):
+            break
+        k < 2 and tap("Work", timeout=1, quiet=True) or sh("input swipe 300 1300 300 500 300")
+        time.sleep(1.5)
+    shot("left-behind")
+    tap("Delete", "Remove", timeout=10, quiet=True)
+    check("what was left can be removed there", wait(lambda: user() is None, 60, 1), top() + " " + words())
+    icon()
+    check("and the app offers to create one again", wait(lambda: find("أنشئ الهاتف الجديد"), 20), words())
+
+
+def pages():
+    """Where this Android has its own switch for the new phone, and what it calls it: for whoever writes the words of this app."""
+    sdk = int(sh("getprop ro.build.version.sdk"))
+    for language in ("en-US", "ar-EG") if sdk >= 33 else ("en-US",):
+        if sdk >= 33:
+            sh(f"cmd locale set-app-locales com.android.settings --user 0 --locales {language}")
+        for page in "SYNC_SETTINGS", "MANAGED_PROFILE_SETTINGS", "USER_SETTINGS", "SETTINGS":
+            sh("am force-stop com.android.settings")
+            say(f"  {page}:", sh(f"am start -a android.settings.{page} 2>&1").strip()[-160:])
+            time.sleep(4)
+            shot("page")
+            for _ in range(5 if page == "SETTINGS" else 1):
+                say(f"  {page}, {language}:", top(), words())
+                if page == "SETTINGS":
+                    sh("input swipe 300 1500 300 600 300")
+                    time.sleep(1.5)
+        for title in "~asswords", "~كلمات المرور", "~ccounts", "~الحسابات":
+            sh("am force-stop com.android.settings")
+            sh("am start -a android.settings.SETTINGS")
+            time.sleep(3)
+            for _ in range(6):
+                if tap(title, timeout=1, quiet=True):
+                    time.sleep(3)
+                    say(f"  under {title}, {language}:", top(), words())
+                    if tap("Work", "العمل", timeout=2, quiet=True):
+                        time.sleep(2)
+                        say("    and its part for work:", words())
+                    sh("input swipe 300 1500 300 500 300")
+                    time.sleep(1.5)
+                    say("    and further down:", words())
+                    shot("page")
+                    break
+                sh("input swipe 300 1500 300 900 300")
+                time.sleep(1)
+    sh("cmd statusbar expand-settings")
+    time.sleep(3)
+    say("  from the top of the screen:", words())
+    shot("page")
+    sh("cmd statusbar collapse")
 
 
 def by_android():
@@ -713,7 +808,10 @@ def cut_at_once():
     start_again()
     say(f"  user {user()} {state(user())}, noted {flags():x}")
     icon()
-    if wait(lambda: find("dock"), 15):
+    wait(lambda: find("dock") or find("~لم يبدأ أندرويد الهاتف الجديد") or find("~«ملف عمل» ناقص"), 100)
+    if find("~«ملف عمل» ناقص"):
+        return by_removal()
+    if find("dock"):
         say("  it has started all the same")
     else:
         by_switch("restarted at once")
@@ -747,32 +845,12 @@ def cut_off():
     time.sleep(6)
     shot("cut-off")
     say("  what the user sees:", words())
-    if wait(lambda: find("dock") or find("هاتفك يرفض إنشاء مساحة جديدة") or find("أنشئ الهاتف الجديد"), 100) and find("dock"):
+    if wait(lambda: find("dock") or find("~«ملف عمل» ناقص") or find("أنشئ الهاتف الجديد"), 100) and find("dock"):
         say("  it has got ready by itself")
         check("its internet is locked", carried_by() == (US, "1"), carried_by())
         return
-    shot("cut-off")
     if sdk >= 31:
-        check("the user is told what was left, and where to remove it", find("~ملف عمل"), words())
-        sh("am start -a android.settings.SYNC_SETTINGS")
-        time.sleep(4)
-        for language in "ar-EG", "en-US":
-            sh(f"cmd locale set-app-locales com.android.settings --user 0 --locales {language}")
-            time.sleep(4)
-            say(f"  Android's settings, {language}:", words())
-            shot("cut-off-settings")
-        for _ in range(3):                                    # (some have the two phones on two pages)
-            if find("~emove work profile"):
-                break
-            tap("Work", timeout=4, quiet=True) or sh("input swipe 300 1300 300 300 200")
-            time.sleep(2)
-        say("  Android's settings:", words())
-        shot("cut-off-settings")
-        if tap("~emove work profile", timeout=5, quiet=True):
-            tap("Delete", "Remove", timeout=10, quiet=True)
-        check("what was left can be removed there", wait(lambda: user() is None, 60, 1), top() + " " + words())
-        icon()
-        wait(lambda: find("أعد المحاولة"), 20)
+        by_removal()
     tap("create")
     end = time.time() + 300
     while time.time() < end and not find("dock"):
@@ -1541,6 +1619,8 @@ def own_pin(busy=False):
         shot("own-pin")
         load = subprocess.Popen(["adb", "shell", "time cmd package compile -m speed -f com.android.chrome"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) if busy else None
         then = clock()
+        if not busy:
+            time.sleep(15)                                    # (Android lets an app open something only for a while after the user has left it)
         for c in "input text 2580", "input keyevent KEYCODE_ENTER":
             sh(c)
         if busy:
@@ -1551,7 +1631,7 @@ def own_pin(busy=False):
             story()
             icon()
             check("(but a second touch does)", wait(lambda: find("dock"), 40), top() + " " + words())
-        say(f"  opened after {opened(then) or -1:.0f} s,", len(sh("logcat -d | grep 'NewPhone.*too early'").splitlines()), "times before its storage was open,",
+        say(f"  opened after {opened(then) or -1:.0f} s,", len(sh("logcat -d | grep 'NewPhone.*too earl[y]'").splitlines()), "times before its storage was open,",
             "busy to the end" if load and load.poll() is None else "")
         check("and it is online by itself", wait(lambda: can(probe(u, "net"), "https"), 60, 2), state(u))
         check("nothing of it has crashed", not crashes(), "")
@@ -1822,9 +1902,10 @@ def real_vpn():
 
 
 everything = [prepare, by_hand, given_up, cut_short, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, by_android, quiet, update, taken_away, delete, elsewhere]
-only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
-for step in everything + only_if_asked:
-    if step.__name__ not in (args.steps or [s.__name__ for s in everything]) or not args.server and step in (server, server_lost, switching):
+only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, pages, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
+known = {s.__name__: s for s in everything + only_if_asked}
+for step in [known[s] for s in args.steps] or everything:
+    if not args.server and step in (server, server_lost, switching):
         continue
     say("==", step.__name__)
     try:

@@ -23,6 +23,7 @@ public final class SetupActivity extends Screen {
     private long there;                                          // since when the new phone is there and cannot be opened
     private long knocked;                                        // when it was last tried nevertheless
     private long hoping;                                         // since when one that was begun is waited for
+    private boolean left;                                        // it will never be ready, and has to be removed first
     private final Runnable watching = this::watch;
 
     @Override
@@ -34,8 +35,8 @@ public final class SetupActivity extends Screen {
         findViewById(R.id.wallpaper).setBackground(new Wallpaper(0));
         this.<ImageView>findViewById(R.id.picture).setImageDrawable(new PhonePicture(dp(90)));
         tap(R.id.create, () -> {
-            if (there == 0) create();
-            else showSwitch();
+            if (there != 0 || left) showAccounts();
+            else create();
         });
         tap(R.id.details, this::copyDetails);
         if (Phone.door(this) == null && !Phone.canCreate(this)) hope();
@@ -69,8 +70,14 @@ public final class SetupActivity extends Screen {
     /** The new phone may have been created meanwhile, or by an earlier attempt that this screen gave up too soon. */
     private void watch() {
         if (enter()) return;
+        if (left && Phone.canCreate(this)) {                     // the user has removed it
+            begun(false);
+            recreate();
+            return;
+        }
         if (hoping != 0 && SystemClock.elapsedRealtime() - hoping > 60_000) {
             hoping = 0;
+            prefs().edit().putBoolean("in vain", true).apply();
             refused();
         }
         App.ui.postDelayed(watching, 500);
@@ -82,7 +89,7 @@ public final class SetupActivity extends Screen {
 
     /** Whether Android has begun with a new phone, and nobody has seen the end of it. */
     private void begun(boolean yes) {
-        if (prefs().getBoolean("begun", false) != yes) prefs().edit().putBoolean("begun", yes).apply();
+        if (prefs().getBoolean("begun", false) != yes) prefs().edit().putBoolean("begun", yes).remove("in vain").apply();
     }
 
     /**
@@ -90,7 +97,7 @@ public final class SetupActivity extends Screen {
      * (see {@link Resident}). Unless the device was cut off right at the start: then it is left with one that never starts.
      */
     private void hope() {
-        if (!prefs().getBoolean("begun", false)) {
+        if (!prefs().getBoolean("begun", false) || prefs().getBoolean("in vain", false)) {
             refused();
             return;
         }
@@ -157,7 +164,7 @@ public final class SetupActivity extends Screen {
             if (there == 0) there = now;
             boolean late = now - there > 20_000;
             text(R.id.text, getString(late ? R.string.stopped_text : R.string.opening));
-            text(R.id.create, getString(R.string.stopped_button));
+            text(R.id.create, getString(R.string.accounts));
             show(R.id.create, late);
             show(R.id.note, false);
             // What opens while Android is still starting it can get lost. When that takes long, it is a PIN that Android waits for.
@@ -175,11 +182,11 @@ public final class SetupActivity extends Screen {
         return true;
     }
 
-    /** Android's own page for the new phone, with the switch that starts it. */
-    private void showSwitch() {
-        for (String page : new String[]{"android.settings.MANAGED_PROFILE_SETTINGS", Settings.ACTION_SYNC_SETTINGS, Settings.ACTION_SETTINGS}) {
+    /** From there it is one step to Android's own switch for the new phone, and to its removal. No app may lead any nearer. */
+    private void showAccounts() {
+        for (String page : new String[]{Settings.ACTION_SYNC_SETTINGS, Settings.ACTION_SETTINGS}) {
             try {
-                startActivity(new Intent(page));
+                startActivity(new Intent(page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));     // (or the icon would lead back to it)
                 return;
             } catch (RuntimeException e) {                       // not on this device
                 App.note(page, e);
@@ -188,21 +195,21 @@ public final class SetupActivity extends Screen {
     }
 
     private void refused() {
-        boolean left = prefs().getBoolean("begun", false) && !Phone.canCreate(this);
         int why = !getPackageManager().hasSystemFeature(PackageManager.FEATURE_MANAGED_USERS) ? R.string.refused_never
                 : getSystemService(UserManager.class).getUserProfiles().size() > 1 ? R.string.refused_other
-                : left ? R.string.refused_left : R.string.refused_unknown;
+                : prefs().getBoolean("begun", false) && !Phone.canCreate(this) ? R.string.refused_left : R.string.refused_unknown;
+        left = why == R.string.refused_left;
         String maker = Build.MANUFACTURER.toLowerCase(Locale.ROOT);
         int instead = maker.contains("samsung") ? R.string.refused_samsung
                 : maker.contains("xiaomi") ? R.string.refused_xiaomi
                 : Build.VERSION.SDK_INT >= 35 ? R.string.refused_private : 0;
-        text(R.id.title, getString(R.string.refused_title));
+        text(R.id.title, getString(left ? R.string.setup_title : R.string.refused_title));
         text(R.id.text, getString(why));
-        if (why == R.string.refused_left) instead = 0;
+        if (left) instead = 0;
         findViewById(R.id.note).setVisibility(instead == 0 ? View.GONE : View.VISIBLE);
         if (instead != 0) text(R.id.note, getString(instead));
-        text(R.id.create, getString(R.string.setup_again));
+        text(R.id.create, getString(left ? R.string.accounts : R.string.setup_again));
         show(R.id.create, true);
-        show(R.id.details, true);
+        show(R.id.details, !left);
     }
 }

@@ -833,47 +833,6 @@ def take_away():
     check("and the app offers to create one again", wait(lambda: find("أنشئ الهاتف الجديد"), 20), words())
 
 
-def pages():
-    """Where this Android has its own switch for the new phone, and what it calls it: for whoever writes the words of this app."""
-    sdk = int(sh("getprop ro.build.version.sdk"))
-    for language in ("en-US", "ar-EG") if sdk >= 33 else ("en-US",):
-        if sdk >= 33:
-            sh(f"cmd locale set-app-locales com.android.settings --user 0 --locales {language}")
-        for page in "SYNC_SETTINGS", "MANAGED_PROFILE_SETTINGS", "USER_SETTINGS", "SETTINGS":
-            sh("am force-stop com.android.settings")
-            say(f"  {page}:", sh(f"am start -a android.settings.{page} 2>&1").strip()[-160:])
-            time.sleep(4)
-            shot("page")
-            for _ in range(5 if page == "SETTINGS" else 1):
-                say(f"  {page}, {language}:", top(), words())
-                if page == "SETTINGS":
-                    sh("input swipe 300 1500 300 600 300")
-                    time.sleep(1.5)
-        for title in "~asswords", "~كلمات المرور", "~ccounts", "~الحسابات":
-            sh("am force-stop com.android.settings")
-            sh("am start -a android.settings.SETTINGS")
-            time.sleep(3)
-            for _ in range(6):
-                if tap(title, timeout=1, quiet=True):
-                    time.sleep(3)
-                    say(f"  under {title}, {language}:", top(), words())
-                    if tap("Work", "العمل", timeout=2, quiet=True):
-                        time.sleep(2)
-                        say("    and its part for work:", words())
-                    sh("input swipe 300 1500 300 500 300")
-                    time.sleep(1.5)
-                    say("    and further down:", words())
-                    shot("page")
-                    break
-                sh("input swipe 300 1500 300 900 300")
-                time.sleep(1)
-    sh("cmd statusbar expand-settings")
-    time.sleep(3)
-    say("  from the top of the screen:", words())
-    shot("page")
-    sh("cmd statusbar collapse")
-
-
 def by_android():
     """Android has stopped the new phone, or not started it: see by_switch."""
     u = user()
@@ -881,85 +840,6 @@ def by_android():
     wait(lambda: not re.search("RUNNING|STOPPING", state(u)), 100)
     by_switch("it does not run")
     check("and it is online by itself", wait(lambda: can(probe(u, "net"), "https"), 60, 2), state(u))
-
-
-def look_around():
-    """What this Android shows of one that was left behind, wherever a user may look for it. For whoever writes the words of this app."""
-    u, high = user(), int(re.findall(r"\d+x(\d+)", sh("wm size"))[-1])
-    say("  there is:", sh("dumpsys user | grep -A3 'UserInfo{1'").replace("\n", " / ")[:600])
-    say("  its owner:", sh("dumpsys device_policy | grep -iE 'owner|User 1[0-9]|admin=' | head -20").replace("\n", " / ")[:900])
-
-    def begin():
-        sh("am force-stop com.android.settings")
-        sh("am start -a android.settings.SETTINGS")
-        time.sleep(3)
-
-    def go(x):
-        for _ in range(8):
-            n = find(x)
-            if n is not None and n.xy[1] < high * .9:
-                sh("input tap %d %d" % n.xy)
-                time.sleep(3)
-                return True
-            sh("input swipe 300 1300 300 700 300")
-            time.sleep(1)
-
-    def page(name, *way, deep=2):
-        begin()
-        for x in way:
-            if not go(x):
-                return say(f"  {name}: no way to {x}", words())
-        for _ in range(deep):
-            say(f"  {name}:", top(), words())
-            shot("look")
-            sh("input swipe 300 1500 300 600 300")
-            time.sleep(1.5)
-
-    page("accounts", "~ccounts and backup", "~anage accounts", deep=1)
-    for way in ("-n com.android.settings/.DeviceAdminSettings", "-n com.android.settings/.Settings\\$DeviceAdminSettingsActivity",
-                "-a android.settings.MANAGED_PROFILE_SETTINGS"):
-        sh("am force-stop com.android.settings")
-        say(f"  {way}:", sh(f"am start {way} 2>&1").strip()[-200:])
-        time.sleep(4)
-        say("   ", top(), words())
-        shot("look")
-        n = find("هاتف جديد")
-        if n is not None:
-            sh("input tap %d %d" % n.xy)
-            time.sleep(4)
-            say("    its page:", top(), words())
-            shot("look")
-            for b in "~emove work profile", "~eactivate":
-                if tap(b, timeout=2, quiet=True):
-                    time.sleep(3)
-                    say(f"    after {b}:", top(), words())
-                    shot("look")
-    page("special access", "Apps", "~pecial app access", "~evice admin", deep=1)
-    say("  and the user is still", u, state(u))
-    sh(f"am start-user {u}")
-    time.sleep(30)
-    say("  started by hand:", state(u), f"{flags():x}")
-    icon()
-    time.sleep(10)
-    say("   ", top(), words())
-    shot("look")
-
-
-def cut_and_look():
-    """As in cut_at_once, and then what is there to be seen of it."""
-    icon()
-    wait(lambda: find("create"), 30)
-    tap("create")
-    end = time.time() + 300
-    lives = lambda: user() and "RUNNING" in state(user())
-    while time.time() < end and not lives():
-        nodes = ui()
-        if not lives() and onward(nodes):
-            wait(lives, 6, .2)
-    say(f"  user {user()} {state(user())}, noted {flags():x}")
-    start_again()
-    say(f"  user {user()} {state(user())}, noted {flags():x}")
-    look_around()
 
 
 def removed():
@@ -2232,7 +2112,7 @@ def real_vpn():
 
 
 everything = [prepare, by_hand, given_up, cut_short, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, by_android, quiet, update, taken_away, delete, elsewhere, private_space]
-only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, broken, removed, cut_and_look, pages, steady, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
+only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, broken, removed, steady, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
 known = {s.__name__: s for s in everything + only_if_asked}
 for step in [known[s] for s in args.steps] or everything:
     if not args.server and step in (server, server_lost, switching):

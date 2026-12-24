@@ -75,8 +75,12 @@ class Adb(c: Context) : AbsAdbConnectionManager(), Shell {
     @Synchronized
     override fun run(line: String): String {
         val s = shell()
-        val end = "${++count}#done"
-        val text = "( $line ) 2>&1 </dev/null; echo \"@@$end\"\n".toByteArray()
+        // The shell may repeat what it is told, as a terminal does. The marks are written broken in two in the command
+        // and come out whole only in the answer, so whatever stands between them is the answer and nothing else.
+        val n = ++count
+        val from = "@@A$n@"
+        val to = "@@Z$n@"
+        val text = "echo '@@''A$n@'; ( $line ) 2>&1 </dev/null; echo '@@''Z$n@'\n".toByteArray()
         // A command that never answers must not leave the person waiting forever.
         val guard = Timer(true)
         guard.schedule(object : TimerTask() {
@@ -89,15 +93,15 @@ class Adb(c: Context) : AbsAdbConnectionManager(), Shell {
             s.write(text, 0, text.size)
             s.flush()
             val b = ByteArray(8192)
-            while ("@@$end" !in out.toString("UTF-8")) {
-                val n = s.read(b, 0, b.size)
-                if (n < 0) throw IOException("the shell closed during: $line")
-                out.write(b, 0, n)
+            while (to !in out.toString("UTF-8")) {
+                val k = s.read(b, 0, b.size)
+                if (k < 0) throw IOException("the shell closed during: $line")
+                out.write(b, 0, k)
             }
         } finally {
             guard.cancel()
         }
-        return out.toString("UTF-8").replace("\r", "").substringBefore("@@$end").trim()
+        return out.toString("UTF-8").replace("\r", "").substringAfter(from).substringBefore(to).trim()
     }
 
     override fun close() {

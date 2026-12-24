@@ -45,7 +45,7 @@ class Maker(private val c: Context, private val sh: Shell, private val tell: (St
         }
         tell(Step.OWN)
         val own = sh.run("dpm set-profile-owner --user $id $me/.AdminReceiver")
-        val ours = "Success" in own
+        val ours = "Success" in own || "already set" in own
         if (!ours) Crash.note(c, "space $id is not ours: $own", null)      // it still works, with less to offer
         sh.run("settings put --user $id secure user_setup_complete 1")
         return start(id, ours)

@@ -14,6 +14,7 @@ import android.net.Network;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Process;
+import android.os.SystemClock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -76,7 +77,6 @@ final class Address {
         if (!Phone.owner(c)) return;                          // Android lets only the owner of a profile decide this
         String us = c.getPackageName(), carrier = source(c) == Source.APP && !Phone.off(c) ? detail(c) : us;
         String before = Phone.policy(c).getAlwaysOnVpnPackage(Phone.admin(c));
-        if (Build.VERSION.SDK_INT >= 34) Phone.attempt("lock the start", () -> lockStart(c, carrier));
         if (carrier.equals(before) && Build.VERSION.SDK_INT >= 29 && locked(c)) return;
         try {
             // Android lifts the block when the carrier is removed, so it cannot be removed while it is the carrier.
@@ -97,21 +97,46 @@ final class Address {
         Phone.policy(c).setAlwaysOnVpnPackage(Phone.admin(c), carrier, true);
     }
 
+    /** When the new phone was last told to go off, or 0. */
+    private static volatile long goesOff;
+
     /**
      * A second lock, for the first moments after a restart. Android's service for VPNs learns of the first one only when it
-     * is told that the new phone has started, and on a busy device the apps may be quicker. This one is there before them:
-     * the only network for them is one that companies can rent from their operator, and that does not exist. The tunnel goes
-     * before it. Only this app, and the VPN app that is the carrier, can still use the main phone's networks.
+     * is told that the new phone has started, and on a busy device some apps are quicker, by up to three seconds. This one is
+     * there before them: the only network for them is one that companies can rent from their operator, and that does not
+     * exist. Only this app, and the VPN app that is the carrier, can still use the main phone's networks.
+     *
+     * <p>While it is on Android asks the SIM for that network, on some devices many times a second. So it is put on when the
+     * new phone goes off, and taken off as soon as the first lock holds.
      */
     @TargetApi(34)
-    private static void lockStart(Context c, String carrier) throws PackageManager.NameNotFoundException {
-        int us = Process.myUid(), its = c.getPackageManager().getPackageUid(carrier, 0);
-        List<PreferentialNetworkServiceConfig> only = List.of(new PreferentialNetworkServiceConfig.Builder().setEnabled(true)
-                .setNetworkId(PreferentialNetworkServiceConfig.PREFERENTIAL_NETWORK_ID_5)
-                .setFallbackToDefaultConnectionAllowed(false).setShouldBlockNonMatchingNetworks(true)
-                .setExcludedUids(us == its ? new int[]{us} : new int[]{us, its}).build());
+    static void lockStart(Context c) {
+        goesOff = SystemClock.elapsedRealtime();
+        Phone.attempt("lock the start", () -> {
+            DevicePolicyManager d = Phone.policy(c);
+            String carrier = d.getAlwaysOnVpnPackage(Phone.admin(c));
+            int us = Process.myUid(), its = carrier == null ? us : c.getPackageManager().getPackageUid(carrier, 0);
+            d.setPreferentialNetworkServiceConfigs(List.of(new PreferentialNetworkServiceConfig.Builder().setEnabled(true)
+                    .setNetworkId(PreferentialNetworkServiceConfig.PREFERENTIAL_NETWORK_ID_5)
+                    .setFallbackToDefaultConnectionAllowed(false).setShouldBlockNonMatchingNetworks(true)
+                    .setExcludedUids(us == its ? new int[]{us} : new int[]{us, its}).build()));
+        });
+    }
+
+    /** Takes the second lock off as soon as the first one holds. Not for the main thread. */
+    static void unlockStart(Context c) {
+        if (Build.VERSION.SDK_INT < 34 || !Phone.owner(c)) return;
         DevicePolicyManager d = Phone.policy(c);
-        if (!only.equals(d.getPreferentialNetworkServiceConfigs())) d.setPreferentialNetworkServiceConfigs(only);
+        if (!d.isPreferentialNetworkServiceEnabled()) return;
+        for (int i = 0; i < 300 && !holds(c); i++) SystemClock.sleep(200);
+        if (goesOff == 0 || SystemClock.elapsedRealtime() - goesOff > 60_000) d.setPreferentialNetworkServiceEnabled(false);
+    }
+
+    /** Whether the first lock is seen to be on: Android has started this app's tunnel itself, or keeps this app off the internet. */
+    private static boolean holds(Context c) {
+        if (source(c) != Source.APP || Phone.off(c)) return Tunnel.called;
+        ConnectivityManager m = c.getSystemService(ConnectivityManager.class);
+        return Lookup.ofApps(m) != null || m.getActiveNetwork() == null && Lookup.ofModem(m) != null;
     }
 
     private static void removable(Context c, String app, boolean yes) {
@@ -132,6 +157,7 @@ final class Address {
      */
     static void heal(Context c) {
         if (!Phone.owner(c)) return;
+        unlockStart(c);
         if (source(c) == Source.APP && !installed(c, detail(c))) keep(c, Source.NONE, "");
         Source s = source(c);
         try {

@@ -53,6 +53,8 @@ public final class Tunnel extends VpnService {
     static volatile int times;
     /** Whether it stands in the place of the VPN app the user has chosen, and leads nowhere: see {@link Deaf}. */
     static volatile boolean standsIn;
+    /** Whether Android itself has started it. Before that it has locked the internet. */
+    static volatile boolean called;
     private static volatile int core;
     private static final Set<Runnable> watchers = new CopyOnWriteArraySet<>();
 
@@ -158,6 +160,7 @@ public final class Tunnel extends VpnService {
     @Override
     public int onStartCommand(Intent i, int flags, int id) {
         boolean again = i != null && AGAIN.equals(i.getAction());
+        if (i != null && SERVICE_INTERFACE.equals(i.getAction())) called = true;
         started = id;
         work.post(() -> {
             // (Android starts it too, and a screen may open at that very moment: once is enough)

@@ -247,8 +247,13 @@ def install():
     adb("install", "-r", "-t", *(["--abi", args.abi] if args.abi else []), args.app, timeout=180, check=True)
 
 
-def start_again():
-    adb("reboot")
+def start_again(sudden=False):
+    """The way its user does it, or all of a sudden, as when somebody takes the battery out."""
+    if sudden:
+        adb("reboot")
+    else:
+        adb("shell", "svc power reboot", timeout=15)
+        wait(lambda: sh("getprop sys.boot_completed", timeout=5) != "1", 60)
     time.sleep(8)
     adb("wait-for-device", timeout=240)
     sh("logcat -G 8M")                                        # (what is said while it starts would be gone again soon)
@@ -278,11 +283,18 @@ def prepare():
 
 def by_hand():
     """Installs the app the way its user does: from the phone's own list of downloads, through all of Android's questions."""
+    def asks():
+        return re.search("packageinstaller|settings|finsky", top().lower())
     adb("uninstall", US)
     put(args.app, "new-phone.apk")
     sh("am start -a android.intent.action.VIEW_DOWNLOADS")
     wait(lambda: "documentsui" in top(), 15)
-    if choose_file("new-phone"):
+    choose_file("new-phone")
+    if not wait(asks, 6):                                     # (some versions' list does not open such a file for adb)
+        n = re.search(r"_id=(\d+)", sh("content query --uri content://media/external/downloads --projection _id --where \"_display_name='new-phone.apk'\""))
+        say("  not from the list:", n and sh(f"am start -a android.intent.action.VIEW -d content://media/external/downloads/{n[1]} -t application/vnd.android.package-archive -f 1"))
+    reached = wait(asks, 10)
+    if reached:
         end, seen = time.time() + 150, ""
         while time.time() < end:
             nodes = ui()
@@ -299,14 +311,17 @@ def by_hand():
                 sh("input keyevent KEYCODE_BACK")
                 time.sleep(1)
                 continue
-            for b in ("Settings", "SETTINGS", "More details", "Install anyway", "Install without scanning", "Install", "INSTALL", "Don’t send", "Don't send"):
+            for b in ("Settings", "SETTINGS", "Continue", "CONTINUE", "More details", "Install anyway", "Install without scanning", "Install", "INSTALL",
+                      "Don’t send", "Don't send"):
                 n = find(b, nodes)
                 if n is not None and n["enabled"] == "true":
                     sh("input tap %d %d" % n.xy)
                     break
             time.sleep(1.5)
         tap("Open", "OPEN", timeout=5, quiet=True)
-    if not check("the downloaded file can be installed by hand, and opened", wait(lambda: US in top() and find("create"), 30), top() + " " + words()):
+    else:
+        say("  Android's installer cannot be reached by adb here:", top(), words())
+    if not reached or not check("the downloaded file can be installed by hand, and opened", wait(lambda: US in top() and find("create"), 30), top() + " " + words()):
         install()
 
 
@@ -348,8 +363,9 @@ fits.last = ""
 
 def reach(what):
     """Scrolls down until it is on the screen."""
-    for _ in range(6):
-        if fits(what):
+    blind = sh("getprop ro.build.version.sdk") == "31"        # (see "fits")
+    for k in range(6):
+        if fits(what) and not (blind and k < 2):
             return
         w, h = (max(int(n["bounds"].rstrip("]").split("[")[-1].split(",")[k]) for n in ui()) for k in (0, 1))
         sh(f"input swipe {w // 2} {h * 3 // 4} {w // 2} {h // 4} 300")
@@ -394,8 +410,12 @@ def create():
     if not args.real_vpn:
         for phone in SMALL, DARK, SIDEWAYS:
             for name in turned_into(phone):
-                icon()
-                check(f"{name}: the first screen fits", wait(lambda: fits("title", "create"), 60) or name == "sideways" and find("title"), fits.last + " " + words())
+                for _ in range(3):                            # (Android's home screen may come to the front again, for its new size)
+                    icon()
+                    ok = wait(lambda: fits("title", "create"), 20) or name == "sideways" and find("title")
+                    if ok:
+                        break
+                check(f"{name}: the first screen fits", ok, fits.last + " " + words())
                 shot(f"{name}-first-screen")
     icon()
     wait(lambda: find("create"), 30)
@@ -949,36 +969,55 @@ def power():
     check("online as before", ok)
 
 
-def restart():
+def restart(sudden=False):
     """Restarts the device, until the new phone is there again. One of its apps is in the middle of something."""
     u = user()
     probe(u, "work")
     time.sleep(4)                                             # (Android writes that down a little later)
-    start_again()
+    start_again(sudden)
     wait(lambda: "RUNNING_UNLOCKED" in sh(f"am get-started-user-state {u}"), 90, 1)
 
 
-def dawn(leads=True):
+def dawn(leads=True, sudden=False):
     """What the ordinary app, awake from its first possible moment and trying without a pause, could reach meanwhile."""
-    wait(lambda: " over" in sh("logcat -d -s PROBE:I | grep dawn"), 90, 2)
-    lines = sh("logcat -d -v time | grep -E 'PROBE.*(dawn|main)|Vpn *\\(.*(Switched|Established)|updateNetworkPreferenceForUser|Start proc.*u10|User 10 state changed' | grep -v adbd | cut -c1-230").splitlines()
-    tried = [line for line in lines if "dawn" in line]
-    out = [line for line in tried if any(x not in ("172.19.0.1", "10.66.66.2") for x in re.findall(r"ANSWERED from (\S+)", line))]
-    apps = 0
+    def summed_up():
+        return re.search(r"dawn \d+ over, left from \[(.*?)\], answered to \[(.*?)\]", sh("logcat -d -s PROBE:I | grep dawn"))
+    r = wait(summed_up, 90, 2)
+    lines = sh("logcat -d -v time | grep -E 'PROBE.*(dawn|main|itself)|Vpn *\\(.*(Switched|Established)|updateNetworkPreferenceForUser|Start proc.*u10|User 10 state changed' | grep -v adbd | cut -c1-230").splitlines()
+    apps = said = 0
     for line in lines:
         apps += "Start proc" in line
-        if "Start proc" not in line or apps < 5 or US in line or PROBE in line:
+        said += "PROBE" in line and " over" not in line
+        if (US in line or PROBE in line or apps < 5) if "Start proc" in line else said < 60 or "PROBE" not in line or " over" in line:
             say("  start:", line)
-    check("while the device starts nothing gets out but through the tunnel", len(tried) > 2 and not out, f"{len(tried)} tries told; " + " // ".join(out[:3]))
+    out = [x for x in (r[1].split(", ") if r else []) if x and x not in ("172.19.0.1", "10.66.66.2", "10.9.9.2")]
+    if sudden:
+        return say("  after a sudden restart", "it got out from " + str(out) if out else "nothing got out")
+    check("while the device starts nothing gets out but through the tunnel", r and not out, r and r[0])
     # (some versions let no app out that has just been woken up; then the main phone's is not either)
-    if leads and any("PROBE" in line and " main " in line and "ANSWERED" in line for line in lines):
-        check("and then it is through", any("ANSWERED" in line for line in tried), tried[-3:])
+    if leads and any(" main " in line and "ANSWERED" in line for line in lines):
+        check("and then it is through", r and r[2], r and r[0])
+    def number():
+        return max(map(int, re.findall(r"network\{(\d+)\}", sh("dumpsys connectivity --short") or sh("dumpsys connectivity"))), default=0)
+    before = number()
+    time.sleep(8)
+    after = number()
+    check("and no network is asked for again and again", 0 < before and after - before < 3, f"{before}, {after}")
+    locks = re.findall(r"mIsEnabled=(\w+)", sh("dumpsys device_policy | grep -i preferential"))
+    check("the lock for the start is off again", "true" not in locks, locks)
 
 
 def starts():
     for _ in range(6):
         restart()
         dawn()
+
+
+def cuts():
+    """The same all of a sudden: then there is no time to prepare for the start."""
+    for _ in range(4):
+        restart(sudden=True)
+        dawn(sudden=True)
 
 
 def carrier_starts():
@@ -1182,7 +1221,7 @@ def real_vpn():
 
 
 everything = [prepare, by_hand, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, update, delete, elsewhere]
-only_if_asked = [real_vpn, updates, carrier_updates, restarts, starts, carrier_starts]
+only_if_asked = [real_vpn, updates, carrier_updates, restarts, starts, cuts, carrier_starts]
 for step in everything + only_if_asked:
     if step.__name__ not in (args.steps or [s.__name__ for s in everything]) or not args.server and step in (server, server_lost, switching):
         continue

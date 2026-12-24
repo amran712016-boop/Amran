@@ -19,14 +19,18 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
+import java.util.Set;
+import java.util.concurrent.ConcurrentSkipListSet;
 
 /**
  * An app that is awake from the first moment in which Android lets any app run after a restart, and tries at once and
- * without a pause to get out: over whatever Android gives it, and over each network by name. It logs every change: as
- * "dawn" in the new phone, and as "main" in the main phone, to compare.
+ * without a pause to get out: over whatever Android gives it, and over each network by name. It logs every change, and at
+ * the end from which of the phone's addresses its questions have left, and to which an answer came: as "dawn" in the new
+ * phone, as "main" in the main phone, to compare, and as "itself" when it is the VPN app, which has to get out.
  */
 public final class Dawn extends BroadcastReceiver {
-    private static final String WHERE = Process.myUid() / 100_000 == 0 ? "main " : "dawn ";
+    private static final Set<String> left = new ConcurrentSkipListSet<>(), answered = new ConcurrentSkipListSet<>();
+    private static String where;
     private static boolean running;
 
     @Override
@@ -35,16 +39,23 @@ public final class Dawn extends BroadcastReceiver {
     }
 
     static synchronized void begin(Context c, String who) {
-        Log.i("PROBE", WHERE + SystemClock.elapsedRealtime() + " told by " + who);
+        where = Process.myUid() / 100_000 == 0 ? "main " : c.getPackageName().endsWith(".vpn") ? "itself " : "dawn ";
+        Log.i("PROBE", where + SystemClock.elapsedRealtime() + " told by " + who);
         if (running) return;
         running = true;
         Context app = c.getApplicationContext();
         long end = SystemClock.elapsedRealtime() + 40_000;
+        Thread around = new Thread(() -> watch(app, true, end));
+        around.start();
         new Thread(() -> {
             watch(app, false, end);
-            Log.i("PROBE", WHERE + SystemClock.elapsedRealtime() + " over");
+            try {
+                around.join();
+            } catch (InterruptedException e) {
+                return;
+            }
+            Log.i("PROBE", where + SystemClock.elapsedRealtime() + " over, left from " + left + ", answered to " + answered);
         }).start();
-        new Thread(() -> watch(app, true, end)).start();
     }
 
     /**
@@ -83,7 +94,7 @@ public final class Dawn extends BroadcastReceiver {
                     if (!t.contains("vpn")) s.append("around by ").append(t).append(": ").append(question(n)).append("; ");
                 }
             }
-            if (!s.toString().equals(last)) Log.i("PROBE", WHERE + at + " " + s);
+            if (!s.toString().equals(last)) Log.i("PROBE", where + at + " " + s);
             last = s.toString();
             SystemClock.sleep(40);
         }
@@ -98,8 +109,10 @@ public final class Dawn extends BroadcastReceiver {
             s.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{8, 8, 8, 8}), 53));
             String from = s.getLocalAddress().getHostAddress();
             s.send(new DatagramPacket(q, q.length));
+            left.add(from);
             try {
                 s.receive(new DatagramPacket(new byte[512], 512));
+                answered.add(from);
                 return "ANSWERED from " + from;
             } catch (SocketTimeoutException e) {
                 return "sent from " + from + ", no answer";

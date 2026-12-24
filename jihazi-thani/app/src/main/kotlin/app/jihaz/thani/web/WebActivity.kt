@@ -323,6 +323,9 @@ open class WebActivity(private val slot: Int) : ComponentActivity() {
             p.secure = url.startsWith("https")
         }
 
+        /** Written down at once, so a sign-in survives even if the phone closes the app the next moment. */
+        override fun onPageFinished(w: WebView, url: String) = CookieManager.getInstance().flush()
+
         override fun doUpdateVisitedHistory(w: WebView, url: String, again: Boolean) {
             p.url = url
         }

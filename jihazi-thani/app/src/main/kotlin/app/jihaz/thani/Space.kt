@@ -56,7 +56,10 @@ object Space {
         return Build.VERSION.SDK_INT < 30 || c.getSystemService(UserManager::class.java).isProfile
     }
 
-    fun ready(c: Context) = !owner(c) || prefs(c).getBoolean("ready", false)
+    /** Set-up is counted by version, so a space made by an older one gets what is new. */
+    private const val SET = 2
+
+    fun ready(c: Context) = !owner(c) || prefs(c).getInt("set", 0) >= SET
 
     /** The other spaces this app can open, seen from the phone. */
     fun seen(c: Context): List<Seen> = runCatching {
@@ -152,6 +155,7 @@ object Space {
             UserManager.DISALLOW_CONFIG_LOCATION, UserManager.DISALLOW_SHARE_INTO_MANAGED_PROFILE,
         )) step(r) { d.clearUserRestriction(a, r) }
         // Copies travel one way, from the phone inwards; shared files travel both ways.
+        step("clean ways") { d.clearCrossProfileIntentFilters(a) }
         step("copy way") {
             d.addCrossProfileIntentFilter(a, IntentFilter(COPY).apply { addCategory(Intent.CATEGORY_DEFAULT) }, DevicePolicyManager.FLAG_MANAGED_CAN_ACCESS_PARENT)
         }
@@ -167,9 +171,10 @@ object Space {
             d.setCrossProfileContactsSearchDisabled(a, true)
         }
         essentials(c, d, a)
-        if (!prefs(c).getBoolean("provisioned", false)) step("tidy") { tidy(c, d, a) }
-        guard(c, true)
-        prefs(c).edit().putBoolean("ready", true).apply()
+        val first = prefs(c).getInt("set", 0) == 0 && !prefs(c).getBoolean("ready", false)
+        if (first && !prefs(c).getBoolean("provisioned", false)) step("tidy") { tidy(c, d, a) }
+        if (Link.mode(c) != Link.SAME) guard(c, true)
+        prefs(c).edit().putInt("set", SET).apply()
     }
 
     private val KEEP = listOf(

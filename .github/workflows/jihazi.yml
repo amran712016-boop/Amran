@@ -57,12 +57,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: phone
-            steps: first,web,wifi,picks,night
-          - part: space
-            steps: create,copy,lock,freeze,insidewifi,wipe
-          - part: wireless
-            steps: wireless,taken
+          - { part: phone, api: 34, steps: "first,web,wifi,picks,night" }
+          - { part: space, api: 34, steps: "create,copy,lock,freeze,insidewifi,wipe" }
+          - { part: wireless, api: 34, steps: "wireless,taken" }
+          - { part: space-15, api: 35, steps: "create,copy,lock,freeze,wipe" }
+          - { part: wireless-15, api: 35, steps: "wireless,taken" }
+          - { part: phone-12, api: 31, steps: "first,web,wifi,picks" }
+          - { part: wireless-12, api: 31, steps: "wireless,copy,lock" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -76,10 +77,10 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Use the app on Android 14
+      - name: Use the app on a real Android
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           profile: pixel_6

@@ -145,6 +145,10 @@ fun PairPage(desk: Desk, now: Desk.Now, p: Pairing, hands: Hands) {
                 Plate(2, "الجهاز الثاني", "جاهز", Tone.LIT)
                 Spacer(Modifier.height(16.dp))
                 Say("أُنشئ جهازك الثاني، وأطفأنا «تصحيح الأخطاء اللاسلكي» بعد الانتهاء.", 1)
+                if (!p.ours) {
+                    Spacer(Modifier.height(8.dp))
+                    Note("أندرويد يعامل «جهازي الثاني» ضيفًا في هذه المساحة، فأضف إليها التطبيقات من المتجر.")
+                }
                 Spacer(Modifier.height(8.dp))
                 Note("لتظهر تطبيقاته في قائمة تطبيقات هاتفك أيضًا، أعد تشغيل الهاتف مرة واحدة.")
                 Spacer(Modifier.height(16.dp))

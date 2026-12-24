@@ -1,14 +1,15 @@
 package app.jihaz.thani.shell
 
 import android.content.Context
+import app.jihaz.thani.Crash
 
 /** Creates the second device through the phone's own command shell, for phones that refuse the usual way. */
 class Maker(private val c: Context, private val sh: Shell, private val tell: (Step) -> Unit) {
     enum class Step { CREATE, INSTALL, OWN, START }
 
     sealed interface End {
-        /** The space is there, and ours to manage. */
-        data class Made(val id: Int) : End
+        /** The space is there. [ours] when this app may manage it, and not only live in it. */
+        data class Made(val id: Int, val ours: Boolean) : End
 
         /** Another space holds the only place this phone has for one. */
         data class Taken(val spaces: List<Pair<Int, String>>, val detail: String) : End
@@ -35,12 +36,10 @@ class Maker(private val c: Context, private val sh: Shell, private val tell: (St
         }
         tell(Step.OWN)
         val own = sh.run("dpm set-profile-owner --user $id $me/.AdminReceiver")
-        if ("Success" !in own) {
-            sh.run("pm remove-user $id")
-            return End.Failed(Step.OWN, own)
-        }
+        val ours = "Success" in own
+        if (!ours) Crash.note(c, "space $id is not ours: $own", null)      // it still works, with less to offer
         sh.run("settings put --user $id secure user_setup_complete 1")
-        return start(id)
+        return start(id, ours)
     }
 
     /** Moves into a space that is already there, such as the one for doubled messaging apps. */
@@ -48,13 +47,13 @@ class Maker(private val c: Context, private val sh: Shell, private val tell: (St
         tell(Step.INSTALL)
         sh.run("am start-user $id")
         val put = sh.run("pm install-existing --user $id $me")
-        return if (has(id)) start(id) else End.Failed(Step.INSTALL, put)
+        return if (has(id)) start(id, false) else End.Failed(Step.INSTALL, put)
     }
 
-    private fun start(id: Int): End {
+    private fun start(id: Int, ours: Boolean): End {
         tell(Step.START)
         val go = sh.run("am start --user $id -n $me/.MainActivity")
-        return if ("Error" in go || "Exception" in go) End.Failed(Step.START, go) else End.Made(id)
+        return if ("Error" in go || "Exception" in go) End.Failed(Step.START, go) else End.Made(id, ours)
     }
 
     private fun has(id: Int) = "package:$me" in sh.run("pm list packages --user $id $me").lines()

@@ -44,7 +44,7 @@ sealed interface Pairing {
     data class Work(val stage: Stage) : Pairing
     data class Taken(val spaces: List<Pair<Int, String>>, val detail: String) : Pairing
     data class Failed(val why: Why, val detail: String = "") : Pairing
-    data class Done(val id: Int) : Pairing
+    data class Done(val id: Int, val ours: Boolean) : Pairing
 
     enum class Stage { PAIR, LINK, CREATE, INSTALL, OWN, START }
     enum class Why { SHORT, CODE, LINK, REFUSED }
@@ -268,7 +268,7 @@ class PairService : Service() {
                 if (sh == null) withTimeoutOrNull(3000) {
                     runInterruptible(Dispatchers.IO) { runCatching { shell.run("settings put global adb_wifi_enabled 0") } }
                 }
-                set(Pairing.Done(end.id))
+                set(Pairing.Done(end.id, end.ours))
                 over()
             }
             is Maker.End.Taken -> {

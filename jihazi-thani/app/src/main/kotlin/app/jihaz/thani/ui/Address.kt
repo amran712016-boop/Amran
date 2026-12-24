@@ -56,6 +56,7 @@ import app.jihaz.thani.Report
 import app.jihaz.thani.Side
 import app.jihaz.thani.Space
 import app.jihaz.thani.Spot
+import app.jihaz.thani.web.WebStore
 import app.jihaz.thani.why
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -112,10 +113,9 @@ fun AddressTab(desk: Desk, now: Desk.Now, link: Link.State, hands: Hands, pad: P
                     Spacer(Modifier.height(10.dp))
                     Quiet("افتح صفحة دخول الشبكة") {
                         val at = "http://neverssl.com"
-                        val first = now.web.firstOrNull()
                         if (now.inside) Apps.web(c, at)
-                        else if (first != null) hands.openWeb(first, at)
-                        else hands.toast("أضف جهاز ويب أولًا من «الأجهزة»، ثم افتحها منه.")
+                        else (now.web.firstOrNull() ?: WebStore.create(c, "جهاز ويب"))?.let { hands.openWeb(it, at) }
+                        desk.refresh()
                     }
                     Spacer(Modifier.height(10.dp))
                 }

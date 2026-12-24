@@ -30,7 +30,9 @@ jobs:
       - name: Network core, tested on a real tun interface
         run: set -o pipefail; cd core && go vet . && sudo -E env "PATH=$PATH" go test -count=1 -v . | grep -vE '^=== '
       - name: App, its unit tests and lint
-        run: ./gradlew --console=plain :app:assembleDebug :app:assembleRelease :app:assembleTrial :app:testDebugUnitTest :app:lintDebug :probe:assembleDebug
+        run: |
+          ./gradlew --console=plain :app:assembleDebug :app:assembleRelease :app:assembleTrial :app:testDebugUnitTest :app:lintDebug :probe:assembleDebug
+          trial/part.sh trial/probe/build/outputs/apk/plain/debug/probe-part-debug.apk
       - name: Lint's remarks
         if: always()
         run: sed -n '1,120p' app/build/reports/lint-results-debug.txt || true
@@ -125,7 +127,8 @@ jobs:
               *) steps='--real-vpn /tmp/vpn.apk prepare create real_vpn';;
           esac
           timeout 2400 python3 -u trial/trial.py --app $app \
-              --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
+              --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --part apks/trial/probe/build/outputs/apk/plain/debug/probe-part-debug.apk \
+              --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
               --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on' $steps
       - name: Screens
         if: ${{ !cancelled() }}
@@ -191,7 +194,8 @@ jobs:
           sha256sum $app
           # (it has neither a SIM nor Android's own file list)
           timeout 1800 python3 -u trial/trial.py --app $app \
-              --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
+              --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --part apks/trial/probe/build/outputs/apk/plain/debug/probe-part-debug.apk \
+              --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
               --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on' \
               prepare create copy locked server server_lost
       - name: Screens

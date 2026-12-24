@@ -13,6 +13,7 @@ US, PROBE, VPN = "app.hatif.jadid", "app.hatif.probe", "app.hatif.probe.vpn"
 a = argparse.ArgumentParser()
 a.add_argument("--app", required=True)
 a.add_argument("--probe", required=True)
+a.add_argument("--part", default="", help="a second part of Probe, see part.sh")
 a.add_argument("--vpn", required=True)
 a.add_argument("--out", required=True)
 a.add_argument("--abi", default="", help="which of the app's network cores to run, for an emulator that can run an ARM phone's too")
@@ -285,7 +286,12 @@ def prepare():
         start_again()
         wait(lambda: "CELLULAR" in networks(), 60, 2)
     install()
-    adb("install", "-r", "-t", args.probe, timeout=180, check=True)
+    if args.part:                                             # as the Play Store installs an app, and claims it for itself
+        claims = ["--update-ownership"] if int(sh("getprop ro.build.version.sdk")) >= 34 else []
+        adb("install-multiple", "-r", "-t", "-i", "com.android.vending", *claims, args.probe, args.part, timeout=180, check=True)
+        say("  Probe is", sh(f"pm path {PROBE}").split(), sh(f"dumpsys package {PROBE} | grep -iE 'installerPackageName|updateOwner'").split())
+    else:
+        adb("install", "-r", "-t", args.probe, timeout=180, check=True)
     abi = (re.search(r"primaryCpuAbi=(\S+)", sh(f"dumpsys package {US}")) or [0, ""])[1]
     say("device", sh("getprop ro.build.version.release"), sh("getprop ro.product.model"), "| networks", networks(), "| runs", sh("getprop ro.product.cpu.abilist"), "| core", abi)
     check("the network core of the kind asked for is used", not args.abi or abi == args.abi, abi)
@@ -477,7 +483,7 @@ def given_up():
             time.sleep(1)
             if f"{US}/.SetupActivity" not in top():           # (it may ask whether to stop)
                 say("  Android's screen:", top(), words()[:200])
-                tap("Stop", "Yes", "OK", "Cancel setup", timeout=2, quiet=True)
+                tap("Stop", "Yes", "OK", "Ok", "Cancel setup", timeout=2, quiet=True)
             if wait(lambda: f"{US}/.SetupActivity" in top(), 4):
                 break
         check(f"given up {times}, the user is told what to do", wait(lambda: find(title) and find("أعد المحاولة"), 15), words())
@@ -625,6 +631,8 @@ def copy():
     u = user()
     check("an app was copied into the new phone", PROBE in sh(f"pm list packages --user {u}"), words())
     check("and its yes was not taken for a no", not taken_for_a_no(), words())
+    check("with every part of it", len(sh(f"pm path --user {u} {PROBE}").split()) == (2 if args.part else 1), sh(f"pm path --user {u} {PROBE}"))
+    say("  and now", sh(f"dumpsys package {PROBE} | grep -iE 'installerPackageName|updateOwner'").split())
     tap("act")
     check("and opens there", wait(lambda: f"u{u} {PROBE}" in top(), 20), top())
     home()
@@ -688,7 +696,7 @@ def android_installs(answer=True):
             shot("android-permission")
             sh("input keyevent KEYCODE_BACK")
             continue
-        for b in ("Install", "INSTALL", "Install anyway", "Install without scanning", "Don’t send", "Don't send"):
+        for b in ("Install", "INSTALL", "Update", "UPDATE", "Update anyway", "Install anyway", "Install without scanning", "Don’t send", "Don't send"):
             n = find(b, nodes)
             if n is not None and n["enabled"] == "true":
                 shot("android-asks")

@@ -76,6 +76,7 @@
     <string name="install_permit">اسمح لـ«هاتف جديد» بتثبيت التطبيقات. تفعلها مرة واحدة فقط، ثم ارجع إلى هنا.</string>
     <string name="install_permit_button">افتح الإذن</string>
     <string name="install_cancelled">لم يُثبّت التطبيق</string>
+    <string name="install_store">لم يُثبّت التطبيق. إذا تكرر هذا فثبّته من متجر Play.</string>
     <string name="install_conflict">في هاتفك الجديد نسخة مختلفة من هذا التطبيق. أزلها أولًا.</string>
     <string name="install_incompatible">هذا التطبيق لا يناسب هاتفك.</string>
     <string name="install_space">لا توجد مساحة كافية.</string>

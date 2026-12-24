@@ -958,7 +958,11 @@ def switching():
     tap("sim")
     ok = wait(lambda: can(probe(user(), "net"), "https"), 40, 2)
     check("after many changes in a row everything is online", ok)
-    r = probe(user(), "net")
+    for _ in range(2):                                        # (once in some hundred times a site does not answer, in the main phone too)
+        r = probe(user(), "net")
+        if can(r, "https", "names", "tcp", "udp"):
+            break
+        say("  not all of it answered; once more")
     check("through the tunnel", can(r, "https", "names", "tcp", "udp") and "from 172.19.0.1" in r["tcp"] and cannot(r, "six", *around(r)), r)
 
 
@@ -1073,6 +1077,18 @@ def remove():
     check("refused, it says so and offers to try again", wait(lambda: find("أعد المحاولة"), 20), words())
     shot("refused")
     tap("أعد المحاولة")
+    android_installs(answer=False)
+    tap("Cancel", "CANCEL")
+    check("refused again, it names another way", wait(lambda: find("~متجر Play"), 20) and find("أعد المحاولة"), words())
+    shot("refused-again")
+    tap("أعد المحاولة")
+    android_installs(answer=False)
+    said = adb("install", "-r", "-t", "--user", str(user()), args.probe, timeout=120)      # as an installer of the phone's maker does it
+    tap("Cancel", "CANCEL")
+    check("installed in another way meanwhile, it is not called refused", wait(lambda: find("ثُبّت في هاتفك الجديد"), 20), said[-200:] + " " + words())
+    tap("close")
+    sh(f"pm uninstall --user {user()} {PROBE}")
+    pick("Probe")
     android_installs(answer=False)
     sh("input keyevent KEYCODE_HOME")                         # walks away from Android's window
     time.sleep(2)

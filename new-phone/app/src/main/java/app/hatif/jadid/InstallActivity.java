@@ -4,6 +4,8 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.LauncherActivityInfo;
+import android.content.pm.LauncherApps;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -12,6 +14,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
+import android.os.Process;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.ImageView;
@@ -21,7 +24,9 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** In the new phone: installs an app the user chose in the main phone, then offers to open it. */
 public final class InstallActivity extends Screen {
@@ -33,6 +38,9 @@ public final class InstallActivity extends Screen {
     private int session = -1;
     private Intent question;                                     // Android's own window, until it can be shown
     private boolean asked;                                       // whether it has been, and nothing is known since
+    private long askedAt;
+    private final Set<String> had = new HashSet<>();             // the apps that were here then
+    private int refused;                                         // how many times this one was
     private final Runnable unanswered = this::unanswered;
 
     @Override
@@ -81,6 +89,7 @@ public final class InstallActivity extends Screen {
     private void take(Intent i) {
         started = asked = false;
         question = null;
+        refused = 0;
         system = i.getBooleanExtra("system", false);
         pkg = i.getStringExtra("package");
         files = i.getStringArrayExtra("files");
@@ -246,6 +255,9 @@ public final class InstallActivity extends Screen {
         Intent i = question;
         question = null;
         asked = true;
+        askedAt = System.currentTimeMillis();
+        had.clear();
+        for (LauncherActivityInfo a : here()) had.add(a.getComponentName().getPackageName());
         startActivity(i);
     }
 
@@ -262,6 +274,31 @@ public final class InstallActivity extends Screen {
         }
         App.note("install " + pkg, new IOException("Android's window has closed without an answer"));
         failed(PackageInstaller.STATUS_FAILURE_ABORTED);
+    }
+
+    /** This app in the new phone, if it is there. All of them, when it is a file and Android has not said whose. */
+    private List<LauncherActivityInfo> here() {
+        return getSystemService(LauncherApps.class).getActivityList(pkg, Process.myUserHandle());
+    }
+
+    /**
+     * Whether it was installed after all. Some makers of phones have put an installer of their own in the place of Android's.
+     * It does it in its own way, and Android then tells us that the user has refused.
+     */
+    private boolean arrived() {
+        PackageManager m = getPackageManager();
+        for (LauncherActivityInfo i : here()) {
+            String p = i.getComponentName().getPackageName();
+            try {
+                if (had.contains(p) && m.getPackageInfo(p, 0).lastUpdateTime < askedAt) continue;
+                if (pkg == null && "com.android.vending".equals(m.getInstallerPackageName(p))) continue;      // the store did that
+                pkg = p;
+                return true;
+            } catch (PackageManager.NameNotFoundException | IllegalArgumentException e) {
+                App.note("look for " + p, e);                     // (gone again meanwhile)
+            }
+        }
+        return false;
     }
 
     /** What has been copied for an installation that will not happen now. */
@@ -297,8 +334,13 @@ public final class InstallActivity extends Screen {
     }
 
     private void failed(int status) {
+        if (status == PackageInstaller.STATUS_FAILURE_ABORTED && arrived()) {
+            done();
+            return;
+        }
+        boolean store = ++refused > 1 && getPackageManager().getLaunchIntentForPackage("com.android.vending") != null;
         status(switch (status) {
-            case PackageInstaller.STATUS_FAILURE_ABORTED -> R.string.install_cancelled;
+            case PackageInstaller.STATUS_FAILURE_ABORTED -> store ? R.string.install_store : R.string.install_cancelled;
             case PackageInstaller.STATUS_FAILURE_BLOCKED -> R.string.install_blocked;
             case PackageInstaller.STATUS_FAILURE_CONFLICT -> R.string.install_conflict;
             case PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> R.string.install_incompatible;

@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Whether this Android has the second lock that Guard is for. -->
-    <bool name="guard">false</bool>
-</resources>

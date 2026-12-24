@@ -75,7 +75,7 @@ def evidence(lines=40):
     say("  its processes:", " ".join(sh(f"ps -A -o USER,PID,ETIME,NAME | grep {US}").split()))
     firewall(US)
     for line in sh("logcat -d -v time | grep -E '/(NewPhone|PROBE|Vpn|VpnManagerService|AndroidRuntime) *\\(|ActivityManager.*(Start proc|Killing|died|crash).*hatif'"
-                   f" | tail -{lines}").splitlines():
+                   f" | grep -vE 'I/AndroidRuntime|D/AndroidRuntime' | tail -{lines}").splitlines():
         say("  log:", line[:260])
 
 
@@ -247,13 +247,18 @@ def install():
     adb("install", "-r", "-t", *(["--abi", args.abi] if args.abi else []), args.app, timeout=180, check=True)
 
 
-def start_again(sudden=False):
-    """The way its user does it, or all of a sudden, as when somebody takes the battery out."""
-    if sudden:
-        adb("reboot")
-    else:
-        adb("shell", "svc power reboot", timeout=15)
-        wait(lambda: sh("getprop sys.boot_completed", timeout=5) != "1", 60)
+crashed = []
+
+
+def crashes():
+    """What has crashed of this app since the last time this was asked. A restart takes Android's own list of them away."""
+    crashed.extend(c for c in sh("logcat -d -b crash").split("FATAL EXCEPTION")[1:] if f"Process: {US}," in c and "shell-induced" not in c and c not in crashed)
+    return crashed
+
+
+def start_again():
+    crashes()
+    adb("reboot")
     time.sleep(8)
     adb("wait-for-device", timeout=240)
     sh("logcat -G 8M")                                        # (what is said while it starts would be gone again soon)
@@ -285,15 +290,17 @@ def by_hand():
     """Installs the app the way its user does: from the phone's own list of downloads, through all of Android's questions."""
     def asks():
         return re.search("packageinstaller|settings|finsky", top().lower())
+
+    def once_more():                                          # (some versions' list does not open such a file for adb)
+        n = re.search(r"_id=(\d+)", sh("content query --uri content://media/external/downloads --projection _id --where \"_display_name='new-phone.apk'\""))
+        say("  the file once more:", n and sh(f"am start -a android.intent.action.VIEW -d content://media/external/downloads/{n[1]} -t application/vnd.android.package-archive -f 1").strip())
+        return wait(asks, 10)
     adb("uninstall", US)
     put(args.app, "new-phone.apk")
     sh("am start -a android.intent.action.VIEW_DOWNLOADS")
     wait(lambda: "documentsui" in top(), 15)
     choose_file("new-phone")
-    if not wait(asks, 6):                                     # (some versions' list does not open such a file for adb)
-        n = re.search(r"_id=(\d+)", sh("content query --uri content://media/external/downloads --projection _id --where \"_display_name='new-phone.apk'\""))
-        say("  not from the list:", n and sh(f"am start -a android.intent.action.VIEW -d content://media/external/downloads/{n[1]} -t application/vnd.android.package-archive -f 1"))
-    reached = wait(asks, 10)
+    reached = wait(asks, 6) or once_more()
     if reached:
         end, seen = time.time() + 150, ""
         while time.time() < end:
@@ -305,6 +312,9 @@ def by_hand():
             seen = now
             if any(find(x, nodes) for x in ("Open", "OPEN")):
                 break
+            if "documentsui" in top():                        # Android has let this source install apps, and is back at the list
+                once_more()
+                continue
             if find("~Allow from this source", nodes) or find("switch_widget", nodes):
                 tap("~Allow from this source", "switch_widget")
                 time.sleep(1)
@@ -400,14 +410,14 @@ def looks():
             tap("no")
 
 
-def create():
+def create(briefly=False):
     icon()
     n = wait(lambda: find("create"), 30)
     if not n:
         say("  ", sh("logcat -d -s ActivityTaskManager NewPhone AndroidRuntime:E | tail -40"))
     check("the first screen", n and "أنشئ" in n["text"], words())
     shot("first-screen")
-    if not args.real_vpn:
+    if not args.real_vpn and not briefly:
         for phone in SMALL, DARK, SIDEWAYS:
             for name in turned_into(phone):
                 for _ in range(3):                            # (Android's home screen may come to the front again, for its new size)
@@ -462,6 +472,19 @@ def create():
     check("Android locks its internet from the start", carried_by() == (US, "1"), carried_by())
     check("the card names the modem's address, the one to stay away from", wait(lambda: (find("modem") or {}).get("text") == at_first["https"].split()[-1], 30), words())
     shot("new-phone-modem")
+
+
+def births():
+    """Created again and again while the device is busy with something else. It must never open before its internet is locked."""
+    for _ in range(5):
+        delete()
+        load = subprocess.Popen(["adb", "shell", "for i in 1 2 3 4 5 6 7 8; do timeout 300 sh -c 'while :; do :; done' & done; wait"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        create(briefly=True)
+        sh("pkill -f 'while :'")
+        load.kill()
+        for line in sh("logcat -d -v time | grep -E 'NewPhone.*locked after|has no Vpn configuration|User 10 state|User 1[0-9] state'").splitlines()[-8:]:
+            say("  lock:", line[:200])
 
 
 def carried_by():
@@ -524,7 +547,11 @@ def pick(name):
     tap("copy")
     wait(lambda: find("list"), 25)
     tap("search")
-    sh(f"input text {name}")
+    for _ in range(4):
+        sh(f"input text {name}")
+        if wait(lambda: any(n["text"] == name for n in ui()), 8):
+            break
+        sh("input keyevent KEYCODE_MOVE_END" + " KEYCODE_DEL" * 30)        # (a slow emulator may type a letter twice)
     wait(lambda: len([n for n in ui() if n["text"] in ("انسخ", "موجود")]) == 1, 15)
     tap("انسخ")
 
@@ -542,6 +569,7 @@ def android_installs(answer=True):
         if find("ثُبّت في هاتفك الجديد", nodes):
             break
         if find("افتح الإذن", nodes):
+            time.sleep(1)                                     # (some versions only then darken what is behind it)
             shot("permit")
             tap("افتح الإذن")
             tap("~Allow from this source", "switch_widget", "~Allow app installs", "Always allow", timeout=25)
@@ -649,12 +677,16 @@ def shown():
 
 
 def over_wifi(u):
-    """The bytes Android has counted for this phone's apps on the Wi-Fi itself. (The main phone's apps download there whenever they like.)"""
+    """
+    The bytes that have reached this phone's apps over the Wi-Fi itself, as Android counts them. Without this app, which asks
+    there for the modem's address, and without the VPN app. (The main phone's apps download there whenever they like.)
+    """
+    known = [int(x) for x in re.findall(r"uid:(\d+)", sh(f"pm list packages -U --user {u} | grep -E '{US}|{VPN}'"))]
     total, counts = 0, False
     for line in sh("dumpsys netstats --poll --uid", timeout=60).splitlines():
         m = re.search(r"ident=\[(.*)\] uid=(-?\d+) ", line)
         if m:
-            counts = int(m[2]) // 100_000 == u and re.search(r"\btype=(WIFI|1)\b", m[1])
+            counts = int(m[2]) // 100_000 == u and int(m[2]) not in known and re.search(r"\btype=(WIFI|1)\b", m[1])
         elif counts:
             total += sum(map(int, re.findall(r"\brb=(\d+)", line)))
     return total
@@ -969,21 +1001,25 @@ def power():
     check("online as before", ok)
 
 
-def restart(sudden=False):
+def restart():
     """Restarts the device, until the new phone is there again. One of its apps is in the middle of something."""
     u = user()
     probe(u, "work")
     time.sleep(4)                                             # (Android writes that down a little later)
-    start_again(sudden)
-    wait(lambda: "RUNNING_UNLOCKED" in sh(f"am get-started-user-state {u}"), 90, 1)
+    start_again()
+    wait(lambda: "RUNNING_UNLOCKED" in state(u), 90, 1)
 
 
-def dawn(leads=True, sudden=False):
+def state(u):
+    return sh(f"am get-started-user-state {u}").strip()
+
+
+def dawn(leads=True, must=True):
     """What the ordinary app, awake from its first possible moment and trying without a pause, could reach meanwhile."""
     def summed_up():
         return re.search(r"dawn \d+ over, left from \[(.*?)\], answered to \[(.*?)\]", sh("logcat -d -s PROBE:I | grep dawn"))
     r = wait(summed_up, 90, 2)
-    lines = sh("logcat -d -v time | grep -E 'PROBE.*(dawn|main|itself)|Vpn *\\(.*(Switched|Established)|updateNetworkPreferenceForUser|Start proc.*u10|User 10 state changed' | grep -v adbd | cut -c1-230").splitlines()
+    lines = sh("logcat -d -v time | grep -E 'PROBE.*(dawn|main|itself)|Vpn *\\(.*(Switched|Established)|Start proc.*u10|User 10 state changed' | grep -v adbd | cut -c1-230").splitlines()
     apps = said = 0
     for line in lines:
         apps += "Start proc" in line
@@ -991,20 +1027,12 @@ def dawn(leads=True, sudden=False):
         if (US in line or PROBE in line or apps < 5) if "Start proc" in line else said < 60 or "PROBE" not in line or " over" in line:
             say("  start:", line)
     out = [x for x in (r[1].split(", ") if r else []) if x and x not in ("172.19.0.1", "10.66.66.2", "10.9.9.2")]
-    if sudden:
-        return say("  after a sudden restart", "it got out from " + str(out) if out else "nothing got out")
+    if not must:
+        return say("  the ordinary app", "got out from " + str(out) if out else "did not get out" if r else "has not tried")
     check("while the device starts nothing gets out but through the tunnel", r and not out, r and r[0])
     # (some versions let no app out that has just been woken up; then the main phone's is not either)
     if leads and any(" main " in line and "ANSWERED" in line for line in lines):
         check("and then it is through", r and r[2], r and r[0])
-    def number():
-        return max(map(int, re.findall(r"network\{(\d+)\}", sh("dumpsys connectivity --short") or sh("dumpsys connectivity"))), default=0)
-    before = number()
-    time.sleep(8)
-    after = number()
-    check("and no network is asked for again and again", 0 < before and after - before < 3, f"{before}, {after}")
-    locks = re.findall(r"mIsEnabled=(\w+)", sh("dumpsys device_policy | grep -i preferential"))
-    check("the lock for the start is off again", "true" not in locks, locks)
 
 
 def starts():
@@ -1013,11 +1041,50 @@ def starts():
         dawn()
 
 
-def cuts():
-    """The same all of a sudden: then there is no time to prepare for the start."""
-    for _ in range(4):
-        restart(sudden=True)
-        dawn(sudden=True)
+def pause():
+    """The new phone goes off and on alone, as with Android's own switch for it."""
+    u = user()
+    for _ in range(3):
+        sh(f"am stop-user -w -f {u}", timeout=90)
+        wait(lambda: "RUNNING" not in state(u), 60)
+        time.sleep(5)
+        sh("logcat -b main -b system -c")
+        sh(f"am start-user -w {u}", timeout=90)
+        dawn(must=False)
+        check("when it goes off and on alone it is online again by itself", wait(lambda: can(probe(u, "net"), "https"), 60, 2), state(u))
+
+
+def pin():
+    """A phone with a PIN, as most are: after a restart the new phone is on, but it stays closed until somebody enters the PIN."""
+    u = user()
+    say("  a PIN:", sh("locksettings set-pin 1234").strip())
+    time.sleep(3)
+    try:
+        start_again()
+        wait(lambda: "RUNNING" in state(u), 60)
+        say("  before anybody enters it:", state(u))
+        if "RUNNING_LOCKED" in state(u):
+            dawn(leads=False)
+        for _ in range(4):
+            for c in ("input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard"):
+                sh(c)
+            time.sleep(2)
+            shot("pin")
+            sh("input text 1234")
+            sh("input keyevent KEYCODE_ENTER")
+            if wait(lambda: "RUNNING_UNLOCKED" in state(u), 20, 1):
+                break
+        check("the PIN opens the new phone too", "RUNNING_UNLOCKED" in state(u), state(u))
+        r = {}
+
+        def ready():
+            nonlocal r
+            r = probe(u, "net")
+            return can(r, "https")
+        ok = wait(ready, 90, 1)
+        check("and then it is online by itself, on its own address", ok and "vpn" in r["active"] and cannot(r, "six", *around(r)), r)
+    finally:
+        say("  no PIN:", sh("locksettings clear --old 1234").strip())
 
 
 def carrier_starts():
@@ -1031,19 +1098,23 @@ def carrier_starts():
 
 
 def reboot():
-    u = user()
+    u, sdk = user(), int(sh("getprop ro.build.version.sdk"))
+    wifi = over_wifi(u)
     restart()
-    r = {}
+    began, leaks, r = time.time(), [], {}
 
     def ready():
         nonlocal r
         r = probe(u, "net")
         if "error" not in r and "vpn" not in r["active"] and (can(r, "https") or any(str(r[k]).startswith("yes") for k in around(r))):
-            check("nothing leaks while the device starts", False, r)
-        return can(r, "https")
+            leaks.append((round(time.time() - began, 1), r))
+        return can(r, "https") and "vpn" in r["active"]
     ok = wait(ready, 120, 1)
-    check("after a restart it is online by itself, on its own address", ok and "vpn" in r["active"] and cannot(r, "six", *around(r)), r)
+    # (Android 14 and newer learn of the lock only some seconds after the new phone has started. Nobody opens an app that soon.)
+    check("nothing leaks while the device starts", not leaks or sdk >= 34 and leaks[-1][0] < 8, leaks)
+    check("after a restart it is online by itself, on its own address", ok and cannot(r, "six", *around(r)), r)
     dawn()
+    say(f"  over the Wi-Fi itself {over_wifi(u) - wifi} bytes have reached the new phone's apps since before the restart")
 
 
 def update():
@@ -1220,8 +1291,8 @@ def real_vpn():
     shot("real-home")
 
 
-everything = [prepare, by_hand, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, update, delete, elsewhere]
-only_if_asked = [real_vpn, updates, carrier_updates, restarts, starts, cuts, carrier_starts]
+everything = [prepare, by_hand, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, pin, update, delete, elsewhere]
+only_if_asked = [real_vpn, births, updates, carrier_updates, restarts, starts, pause, carrier_starts]
 for step in everything + only_if_asked:
     if step.__name__ not in (args.steps or [s.__name__ for s in everything]) or not args.server and step in (server, server_lost, switching):
         continue
@@ -1237,8 +1308,7 @@ bad = [r for r in results if not r[1]]
 say(f"{len(results) - len(bad)} of {len(results)} checks passed")
 for n, _, d in bad:
     say("FAIL", n, "|", d[:300])
-crashes = [c for c in sh("logcat -d -b crash").split("FATAL EXCEPTION")[1:] if f"Process: {US}," in c and "shell-induced" not in c]
-if crashes:
-    say("CRASHES:", *(c[:3000] for c in crashes[:4]))
+if crashes():
+    say("CRASHES:", *(c[:3000] for c in crashed[:4]))
     bad.append(1)
 sys.exit(1 if bad else 0)

@@ -130,7 +130,10 @@ public final class MainActivity extends Screen {
             Tunnel.ensure(this);
             card.resume();
             power();
-            if (Phone.owner(this)) App.io.execute(() -> Phone.systemApps(this));
+            if (Phone.owner(this)) App.io.execute(() -> {
+                if (!Address.locked(this)) Phone.attempt("lock the internet", () -> Address.enforce(this));
+                Phone.systemApps(this);
+            });
             return;
         }
         LauncherActivityInfo door = Phone.door(this);

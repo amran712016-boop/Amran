@@ -271,32 +271,21 @@ def crashes():
 tight = True                                                  # whether Android may be short of memory of its own: see roomy
 
 
-def roomy(always=False):
+def roomy():
     """
-    The emulator tells Android 9 and 10 how much memory an app may use when they have already begun to start. Every app there then
-    has to do with 16 MB, and so has Android itself, which goes down in the middle of its work; no phone is like that. When Android
-    starts once more, without the device, it knows better.
+    The emulator tells Android 9 and 10 how much memory an app may use when they have already begun to start. Now and then every
+    app there has to do with 16 MB, and so has Android itself, which goes down in the middle of its work; no phone is like that.
+    Then it is started again, until it knows better.
     """
     global tight
-    tight = False
-    mb = probe(0, "room").get("mb", 0)
-    if not 0 < mb < 64 and not always:
-        return
-    crashes()
-    began, was = time.time(), sh("pidof system_server")
-    sh("am restart", timeout=60)
-    new = wait(lambda: sh("pidof system_server") not in ("", was) and sh("pidof system_server"), 60, 1)
-
-    def awake():
-        for c in "input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard":
-            sh(c)
-        return "auncher" in top()
-    up = wait(awake, 240, 2)
-    sh("logcat -b crash -c")                                  # (every app has "crashed" when Android went)
-    wait(lambda: not user() or "RUNNING_UNLOCKED" in state(user()), 90, 1)
-    time.sleep(5)
-    say(f"  an app could use {mb} MB, Android itself too; now", probe(0, "room").get("mb"),
-        f"({was} -> {new}, {time.time() - began:.0f} s{'' if up else ', no launcher: ' + top()})")
+    for _ in range(5):
+        tight = False
+        mb = probe(0, "room").get("mb", 0)
+        if not 0 < mb < 64:
+            return
+        say(f"  an app may use {mb} MB here, and Android itself too: again")
+        start_again()
+        wait(lambda: not user() or "RUNNING_UNLOCKED" in state(user()), 90, 1)
 
 
 def start_again():
@@ -919,15 +908,6 @@ def cut_and_look():
     start_again()
     say(f"  user {user()} {state(user())}, noted {flags():x}")
     look_around()
-
-
-def android_again():
-    """What roomy does, asked for: is all of it there afterwards?"""
-    roomy(True)
-    u = user()
-    check("Android starts once more without the device", "RUNNING_UNLOCKED" in state(u), f"{u} {state(u)}")
-    icon()
-    check("the icon leads into the new phone", wait(lambda: find("dock"), 60), top() + " " + words())
 
 
 def removed():
@@ -2184,7 +2164,7 @@ def real_vpn():
 
 
 everything = [prepare, by_hand, given_up, cut_short, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, by_android, quiet, update, taken_away, delete, elsewhere]
-only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, broken, removed, android_again, cut_and_look, pages, steady, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
+only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, broken, removed, cut_and_look, pages, steady, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
 known = {s.__name__: s for s in everything + only_if_asked}
 for step in [known[s] for s in args.steps] or everything:
     if not args.server and step in (server, server_lost, switching):

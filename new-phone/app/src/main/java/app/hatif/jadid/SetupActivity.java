@@ -197,7 +197,8 @@ public final class SetupActivity extends Screen {
     private void showAccounts() {
         for (String page : new String[]{Build.VERSION.SDK_INT < 37 ? Settings.ACTION_SYNC_SETTINGS : Settings.ACTION_SETTINGS, Settings.ACTION_SETTINGS}) {
             try {
-                startActivity(new Intent(page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));     // (or the icon would lead back to it)
+                // Apart from this app, or its icon would lead back there; and from the start, not where the user left off.
+                startActivity(new Intent(page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
                 return;
             } catch (RuntimeException e) {                       // not on this device
                 App.note(page, e);

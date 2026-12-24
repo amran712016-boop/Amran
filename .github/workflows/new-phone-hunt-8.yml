@@ -44,11 +44,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: what is seen of a leftover, android: '37.0', build: debug, steps: prepare cut_and_look}
-          - {what: what is seen of a leftover, android: '37.2', build: debug, steps: prepare cut_and_look}
-          - {what: what is seen of a leftover, android: '36', build: debug, steps: prepare cut_and_look}
-          - {what: what is seen of a leftover 2, android: '37.0', build: debug, steps: prepare cut_and_look}
-          - {what: what is seen of a leftover 2, android: '37.2', build: debug, steps: prepare cut_and_look}
+          - {what: the page of admins, android: '37.0', build: debug, steps: cut_and_look}
+          - {what: the page of admins, android: '37.2', build: debug, steps: cut_and_look}
+          - {what: the page of admins, android: '36', build: debug, steps: cut_and_look}
+          - {what: removed in the settings, android: '28', build: debug, steps: prepare create sim quiet removed elsewhere}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7

@@ -17346,6 +17346,26 @@ def round_results(job: dict, why: str) -> list[dict]:
     return [{"url": "https://x.com" + path, "actions": {action: kept["why"][at] for action, at in notes.items()}} for path, notes in kept["rows"]]
 
 
+GROUP_DONE, GROUP_FAILS = "اكتمل", "اكتمل مع فشل"       # (what the notification of a group is headed with: see notify_group)
+
+
+def main_cause(rows: list[dict]) -> str:
+    """Why most of these tweets were not done, for a notification. rows: of each, action -> why."""
+    causes: dict[tuple, int] = {}
+    for cause in (cause for row in rows for cause in row.items()):
+        causes[cause] = causes.get(cause, 0) + 1
+    if not causes:
+        return ""
+    action, why = max(causes, key=causes.get)
+    return ("أكثرها " if causes[action, why] < len(rows) else "") + f"{BUTTON_WORDS.get(action, action)}: {str(why).rstrip('. ')[:120]}."
+
+
+def failed_words(rows: list[dict]) -> str:
+    """(After how many tweets were gone through, in a notification.) How many of them were not all done, and why. "" when all were."""
+    count = "لم تكتمل واحدة منها" if len(rows) == 1 else f"لم يكتمل {len(rows)} منها"
+    return f" {count}. {main_cause(rows)}" if rows else ""
+
+
 def failed_summary(job: dict) -> dict:
     """How many tweets each action was not done on: {"like": 12, "bookmark": 30}."""
     counts: dict[str, int] = {}
@@ -19534,6 +19554,7 @@ class RoundGroup:
         self.placed: set[str] = set()               # …and those of them that are among the task's items already
         self.shut = 0                               # messages of the round that did not open
         self.asked = 0.0                            # when its news were last asked for (monotonic)
+        self.announced = False                      # the user was notified that it is done
         self.logged: tuple = ()
 
     def hear(self, row: dict, now: int) -> None:
@@ -19967,10 +19988,14 @@ class RoundRun:
         left = {tweet_status_id(item["url"]) for item in self.items[self.done:] if group.at in item["g"]}
         return sum(tweet in group.placed and tweet not in left for tweet in group.tweets), len(group.tweets)
 
+    def failed_on(self, group: RoundGroup) -> list[dict]:
+        """Its tweets on which something it asks for was not done: of each, action -> why."""
+        rows = ({action: note for action, note in (row.get("actions") or {}).items() if action in group.actions and action_failed(note)}
+                for row in self.results if group.at in (row.get("g") or ()))
+        return [row for row in rows if row]
+
     def missed(self, group: RoundGroup) -> int:
-        """Its tweets on which something it asks for was not done."""
-        return sum(group.at in (row.get("g") or ()) and any(action in group.actions and action_failed(note) for action, note in (row.get("actions") or {}).items())
-                   for row in self.results)
+        return len(self.failed_on(group))
 
     def line(self, group: RoundGroup) -> dict:
         done, total = self.count(group)
@@ -20166,10 +20191,15 @@ class RoundRun:
             elif group.state == "over" and (group.broken or group.looked >= group.end + ROUND_LAST_LOOKS[0]):
                 group.state = "done"
                 trace_click(f"القروب {group.id[-6:]}: اكتمل ({total} تغريدة)")
-                if any(one.state in ("on", "over", "wait") for one in self.groups):
-                    notify_task_done(True, f"{group.name}: نُفّذت {total} تغريدة وأُغلق الدعم.")     # (the task's own end tells of the last)
             elif group.state == "on" and group.broken:
                 group.state, group.note = "skip", group.broken
+                if len(self.groups) > 1:
+                    notify_group(False, "توقفت المتابعة", group, (f"نُفّذت {tweets_count(total)}، ثم " if total else "") + f"توقفت متابعته: {group.note}")
+        for group in self.groups if len(self.groups) > 1 else []:       # (of a single one the task's own end tells)
+            if group.state == "done" and not group.announced:
+                group.announced, failed = True, self.failed_on(group)
+                notify_group(not failed, GROUP_FAILS if failed else GROUP_DONE, group,
+                             (f"نُفّذت {tweets_count(len(group.tweets))} وأُغلق الدعم." if group.tweets else "أُغلق الدعم، ولم تُرسل فيه تغريدات.") + failed_words(failed))
 
     def due(self, idle: bool = False) -> list[RoundGroup]:
         """The groups to be looked at now, the one left longest first."""
@@ -21166,6 +21196,8 @@ NO_DONE = re.compile(r"(?<!\w)(?:لا ?[اأ]?حد|[لم]حد|ممنوع)\W+(?:[
 BOT_ENOUGH = ((2, 25), (3, 10))     # so many members at least, and one in so many of the round's, tell «تم» before the bot does: as a rule; and where an admin asked for something else
 BOT_PROOF_WAIT = 5 * 60_000         # (ms) it is told of so long after it was asked for, when no member tells «تم» by then
 BOT_PROOF = "طلب المشرف فيديو توثيق، ولم أرسل «تم»"
+BOT_UNTOLD = "لم أرسل «تم»"          # (a notification's head)
+BOT_ALL_BUT = "أكملتُه، "            # (how a note begins that goes on with what it did not do)
 
 BOT_CHAT_JS = r"""
 ({act, group, id, text}) => {
@@ -21925,8 +21957,10 @@ class BotRun(RoundRun):
                 self.rests_told[action] = until
                 self.note("skip", f"رفض X زر {BUTTON_WORDS[action]} مؤقتًا، فأتركه وأكمل بغيره. أعيد المحاولة الساعة {clock_words(until)}")
 
-    def missed(self, group: RoundGroup) -> int:
-        return self.outcome(group)[0]
+    def failed_on(self, group: RoundGroup) -> list[dict]:
+        rows = ({action: note for action, note in notes.items() if action in group.actions and action_failed(note)}
+                for notes in (self.notes_of(group).values() if group.tweets else ()))
+        return [row for row in rows if row]
 
     def settle(self) -> None:
         for group in self.groups:
@@ -21973,7 +22007,7 @@ class BotRun(RoundRun):
         group.state, group.note, group.why = "skip", why, ""
         self.note("bad", f"توقفت متابعته: {why}", group)
         if busy:
-            notify_task_done(False, f"{group.name}: توقفت متابعته بعد المشاركة فيه ({why}). أكمله بنفسك.")
+            notify_group(False, "توقفت المتابعة", group, f"توقفت متابعته بعد المشاركة فيه ({why}). أكمله بنفسك.")
 
     def collect(self, page, group: RoundGroup) -> None:
         try:
@@ -22248,7 +22282,7 @@ class BotRun(RoundRun):
                 group.proof, group.note = asked, "يطلب المشرف فيديو توثيق، صوّره بنفسك"
                 self.note("miss", "يطلب المشرف فيديو توثيق من الكل. صوّره بنفسك" + (" بعد أن أكمل تغريداته" if stands == 1 else ""), group, asked)
             words = "أكملتُ تغريداته. صوّر فيديو التوثيق الآن" if group.proof_told else "أكملتُه، والمشرف يطلب فيديو توثيق" if stands == 2 else "المشرف يطلب فيديو توثيق، وما زلت أكمل تغريداته"
-            notify_task_done(stands == 2, f"{group.name}: {words}: «{asked}»")
+            notify_group(stands == 2, "فيديو توثيق", group, f"{words}: «{asked}»")
             group.proof_told = stands
 
     def leave_off(self) -> None:
@@ -22442,7 +22476,7 @@ class BotRun(RoundRun):
         group.turn("wait")
         group.note = f"تعذّرت المشاركة: {why}"
         self.note("bad", group.note, group)
-        notify_task_done(False, f"{group.name}: {group.note}.")
+        notify_group(False, "لم أشارك", group, f"{group.note}.")
 
     @staticmethod
     def once_more(group: RoundGroup, count: int, why: str = "") -> None:
@@ -22465,7 +22499,7 @@ class BotRun(RoundRun):
         """(All of a round is done.) That is told in the group as its members do, unless too much of it failed. Whether the page
         was used for it."""
         clock, there = self.clock(), lambda: bool(group.own_sign())
-        untold = lambda why, alert: self.close_round(group, "", BOT_PROOF if group.proof else why, alert and not group.proof)      # (of a video they were told)
+        untold = lambda why, alert: self.close_round(group, "", BOT_PROOF if group.proof else why, "" if group.proof else BOT_UNTOLD if alert else GROUP_DONE)      # (of a video they were told)
         if clock - group.looked > 60_000:           # (as it is now, not as it was: a look at it is due)
             return False
         if there():
@@ -22473,7 +22507,7 @@ class BotRun(RoundRun):
             return False
         failed, replies, _again = self.outcome(group)
         if replies or failed > BOT_FAILS:
-            self.close_round(group, "", "لم أرسل «تم»: " + ("فشل تعليق" if replies == 1 else f"فشلت {replies} تعليقات" if replies else f"فشلت {tweets_count(failed)}"), True, group.why)
+            self.close_round(group, "", "لم أرسل «تم»: " + ("فشل تعليق" if replies == 1 else f"فشلت {replies} تعليقات" if replies else f"فشلت {tweets_count(failed)}"), GROUP_FAILS, group.why)
             return False
         if clock > group.end + BOT_LAST_CALL:
             untold("انتهى وقت «تم» قبل إرساله", True)
@@ -22515,16 +22549,17 @@ class BotRun(RoundRun):
         self.once_more(group, count, why)
         if group.fails >= BOT_TRIES or group.sends >= BOT_SENDS:
             why = why or ("لم يظهر في القروب" if got is False else "لم يُعرف هل وصل")
-            self.close_round(group, "", f"أكملتُه، لكن {why}. " + (f"ضع {FIRE} بنفسك" if way == FIRE else f"أرسل «{way}» بنفسك"), True)
+            self.close_round(group, "", f"أكملتُه، لكن {why}. " + (f"ضع {FIRE} بنفسك" if way == FIRE else f"أرسل «{way}» بنفسك"), BOT_UNTOLD)
         return True
 
     def own_name(self) -> str:
         return "@" + str(account_names.get(self.account) or "")
 
-    def close_round(self, group: RoundGroup, told: str, note: str = "", alert: bool = False, why: str = "") -> None:
+    def close_round(self, group: RoundGroup, told: str, note: str = "", head: str = GROUP_DONE, why: str = "") -> None:
         """That group's round is dealt with. told: how it was told there that all of it is done ("": it was not, and note says why;
-        why: for its tweets that failed, see keep_unmet)."""
-        total = self.count(group)[1]
+        why: for its tweets that failed, see keep_unmet). The user is notified of it, whatever came of it. (head: of the
+        notification, see notify_group; "": the user knows already)"""
+        total, failed = self.count(group)[1], self.failed_on(group)
         group.count_done += 1
         self.rounds_done += 1
         self.said_done += bool(told)
@@ -22534,9 +22569,12 @@ class BotRun(RoundRun):
         group.turn("done" if group.count_done >= self.asked.hours or self.clock() >= self.until else "wait")
         told = self.own_name() if told == "@" else told
         group.told, group.note, group.why, self.changed = told, note, why, True
-        self.note("told" if told else "miss", (f"وضعتُ {FIRE}" if told == FIRE else f"أرسلتُ «{told}»") + f" بعد {tweets_count(total)}" if told else note, group, why=why)
-        if alert:
-            notify_task_done(False, f"{group.name}: {note}.")
+        said, did = f"وضعتُ {FIRE}" if told == FIRE else f"أرسلتُ «{told}»", f"أكملتُ {tweets_count(total)}" if total else "لم يشارك غيري في هذه الفترة"
+        self.note("told" if told else "miss", f"{said} بعد {tweets_count(total)}" if told else note, group, why=why)
+        if head:
+            replies = [{"comment": row["comment"]} for row in failed if "comment" in row]      # (one of them is enough for no «تم»: the note is of them)
+            notify_group(head == GROUP_DONE, head, group, f"{did}، و{said}.{failed_words(failed)}" if told else f"{note} من {total}. {main_cause(replies or failed)}" if why else
+                         f"{did}، {note[len(BOT_ALL_BUT):]}.{failed_words(failed)}" if note.startswith(BOT_ALL_BUT) else f"{did}.{failed_words(failed)} {note}.")
 
     # ---- whether it goes on
 
@@ -24241,6 +24279,42 @@ def notify_task_done(success: bool, message: str) -> None:
         pass
 
 
+def notify_group(success: bool, head: str, group: "RoundGroup", words: str) -> None:
+    """In the app, a phone notification of what became of one group of a task, or of the bot, while the rest may go on: under the
+    group's name, after a word or two (head). The next one of the same group takes its place."""
+    if os.environ.get("GG_IN_APP") == "1":
+        try:
+            name = group.name.strip(" :\ufe0f✅☑✔❌✖✘🟢🔓🔴🔒⛔🚫🛑") or group.name
+            post_notice("group-" + group.id, f"{head}: {name}", words)
+            return
+        except Exception as exc:                    # (then as the task's own are shown)
+            trace_click(f"تنبيه القروب: {type(exc).__name__}: {exc}"[:300])
+    notify_task_done(success, f"{group.name}: {words}")
+
+
+def post_notice(tag: str, title: str, words: str) -> None:
+    """A phone notification with a title of its own, which the app's (Alerts.java) do not take; the rest is as theirs. All of its
+    words can be read when it is pulled open."""
+    from java import jclass
+    context = _android_app()
+    manager = context.getSystemService(jclass("android.content.Context").NOTIFICATION_SERVICE)
+    kinds = jclass("android.app.NotificationManager")
+    manager.createNotificationChannel(jclass("android.app.NotificationChannel")("groups-result", "نتيجة المهمة", kinds.IMPORTANCE_HIGH))
+    intents, pending = jclass("android.content.Intent"), jclass("android.app.PendingIntent")
+    opens = intents()
+    opens.setClassName(context.getPackageName(), "app.tg.groups.MainActivity")
+    opens.setFlags(intents.FLAG_ACTIVITY_NEW_TASK | intents.FLAG_ACTIVITY_SINGLE_TOP)
+    notice = jclass("android.app.Notification$Builder")(context, "groups-result")
+    notice.setSmallIcon(jclass("android.R$drawable").stat_notify_chat)
+    notice.setContentTitle(title)
+    notice.setContentText(words)
+    notice.setStyle(jclass("android.app.Notification$BigTextStyle")().bigText(words))
+    notice.setShowWhen(True)
+    notice.setAutoCancel(True)
+    notice.setContentIntent(pending.getActivity(context, 0, opens, pending.FLAG_UPDATE_CURRENT | pending.FLAG_IMMUTABLE))
+    manager.notify(tag, 1, notice.build())
+
+
 def publish_job(job_id: str, **fields) -> None:
     global jobs_unsaved
     finished = None
@@ -24251,7 +24325,8 @@ def publish_job(job_id: str, **fields) -> None:
         job.update(fields)
         job["updated_at"] = time.time()
         if fields.get("status") == "done":
-            finished = (bool(job.get("success")), str(job.get("message") or ""))
+            failed = [row["actions"] for row in failed_rows(job)] if job.get("success") and job.get("kind") == "execute" else []
+            finished = (bool(job.get("success")), str(job.get("message") or "") + failed_words(failed))
         if "status" in fields or time.monotonic() - jobs_saved_at >= JOBS_SAVE_EVERY:
             persist_jobs_unlocked()
         else:

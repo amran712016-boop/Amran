@@ -129,7 +129,7 @@ jobs:
           for f in /tmp/shots/*.png; do
               convert "$f" -resize 540x -quality 72 "${f%.png}.jpg" 2> /dev/null && base64 -w 3000 "${f%.png}.jpg" | sed "s|^|SHOT $(basename "$f" .png) |"
           done
-          grep -E "app.hatif|NewPhone|ManagedProvisioning|ActivityManager: (Killing|Process).*hatif|Vpn( |:)|AndroidRuntime" /tmp/shots/log.txt | tail -n 400 | cut -c1-260
+          grep -E "app.hatif|NewPhone|ManagedProvisioning|ActivityManager: (Killing|Process).*hatif|Vpn( |:)| E AndroidRuntime" /tmp/shots/log.txt | tail -n 400 | cut -c1-260
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -196,4 +196,4 @@ jobs:
           for f in /tmp/shots/*.png; do
               convert "$f" -resize 540x -quality 72 "${f%.png}.jpg" 2> /dev/null && base64 -w 3000 "${f%.png}.jpg" | sed "s|^|SHOT $(basename "$f" .png) |"
           done
-          grep -E "app.hatif|NewPhone|ManagedProvisioning|ActivityManager: (Killing|Process).*hatif|Vpn( |:)|AndroidRuntime" /tmp/shots/log.txt | tail -n 400 | cut -c1-260
+          grep -E "app.hatif|NewPhone|ManagedProvisioning|ActivityManager: (Killing|Process).*hatif|Vpn( |:)| E AndroidRuntime" /tmp/shots/log.txt | tail -n 400 | cut -c1-260

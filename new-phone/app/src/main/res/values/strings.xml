@@ -10,7 +10,8 @@
     <string name="setup_button">أنشئ الهاتف الجديد</string>
     <string name="setup_again">أعد المحاولة</string>
     <string name="setup_wait">يُجهَّز هاتفك الجديد…</string>
-    <string name="stopped_text">لم يبدأ أندرويد الهاتف الجديد. أعد تشغيل هاتفك. وإذا بقي هكذا، فأطفئ «ملف العمل» من إعدادات هاتفك ثم شغّله.</string>
+    <string name="stopped_text">لم يبدأ أندرويد الهاتف الجديد. أطفئ «ملف العمل» في إعدادات أندرويد ثم شغّله، وارجع إلى هنا. وإذا بقي هكذا، فأعد تشغيل هاتفك.</string>
+    <string name="stopped_button">إعدادات ملف العمل</string>
     <string name="setup_stopped">لم يكتمل الإنشاء، ولم يتغير شيء في هاتفك. أعد المحاولة، وسيجرّب التطبيق طريقة أخرى.</string>
     <string name="refused_title">هاتفك يرفض إنشاء مساحة جديدة</string>
     <string name="refused_never">هذا الهاتف لا يدعم المساحات المعزولة، وغالبًا لأنه يعمل بنسخة أندرويد المخففة (Go).</string>

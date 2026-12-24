@@ -596,6 +596,19 @@ def create(briefly=False, hard=False):
     shot("new-phone-modem")
 
 
+def flags():
+    """What Android has noted about the new phone. 0x10: that it has started once."""
+    m = re.search(rf"UserInfo\{{{user()}:.*:([0-9a-f]+)\}}", sh("pm list users"))
+    return int(m[1], 16) if m else 0
+
+
+def story(lines=45):
+    """What Android did with its screens, step by step."""
+    for line in sh("logcat -b events -d -v time | grep -E '^.{18} ./(wm|am)_' | grep -E 'hatif|Confirm(Lock|Device)|WorkLock|_task_(removed|to_front)'"
+                   f" | tail -{lines} | cut -c1-210").splitlines():
+        say("  events:", line)
+
+
 def close_everything():
     """What the user does with the list of the last apps, and more: neither this app nor Android's own screens for it go on."""
     for app in {US, *re.findall(r"^\s*\*?\s*(com\.[\w.]*(?:managedprovisioning|clouddpc))$", sh("pm list packages | sed 's/package://'"), re.M)}:
@@ -616,11 +629,17 @@ def cut_short():
         tap("create")
         end = time.time() + 300
         while time.time() < end and not lives():
-            if onward(ui()):
+            nodes = ui()                                      # (that takes a while)
+            if not lives() and onward(nodes):
                 wait(lives, 6, .2)
         done = sh("logcat -d | grep -c 'START u.*PROVISIONING_SUCCESSFUL'")
         say(f"  {how}: user {user()} {state(user())}, over {top()}, said to be done {done} times")
-        close_everything() if how == "closed" else start_again()
+        if how == "closed":
+            close_everything()
+        else:                                                 # (Android notes only some seconds later that it has started it once: see cut_off)
+            wait(lambda: flags() & 0x10, 60)
+            time.sleep(5)
+            start_again()
         icon()
         shot("cut-short")
         check(f"{how} in the middle of it, and the icon still leads into the new phone", wait(lambda: find("dock"), 90), top() + " " + words())
@@ -629,6 +648,76 @@ def cut_short():
         for line in sh("logcat -d -v time | grep -E 'NewPhone|Start proc.*hatif.jadid/u1|User 1[0-9] state|PROVISIONING_SUCCESSFUL|has no Vpn'").splitlines()[-14:]:
             say("  log:", line[:200])
         delete()
+
+
+def switch(what):
+    """Android's switch for the new phone, on the page that is open now."""
+    for _ in range(4):
+        nodes = ui()
+        n = find("switch_widget", nodes) or find("com.android.settings:id/switch_widget", nodes) or find("~Work profile", nodes) or find("~Work apps", nodes)
+        if n is None:
+            say("  no switch here:", top(), words(nodes)[:300])
+            return False
+        sh("input tap %d %d" % n.xy)
+        time.sleep(3)
+        for b in "Turn off", "TURN OFF", "OK":
+            tap(b, timeout=1, quiet=True)
+        if wait(lambda: bool(flags() & 0x80) == (what == "off"), 10):
+            return True
+    return False
+
+
+def by_switch(why):
+    """The new phone is there, and Android has not started it. The user does what this app says."""
+    icon()
+    if not check(f"{why}: the user is told what to do", wait(lambda: find("~لم يبدأ أندرويد الهاتف الجديد") or find("dock"), 60), top() + " " + words()):
+        return
+    if find("dock"):
+        return say("  Android has started it")
+    shot("not-started")
+    tap("create")
+    check("the button leads to Android's switch for it", wait(lambda: "settings" in top().lower() and find("~ork"), 15), top() + " " + words())
+    shot("not-started-switch")
+    off = switch("off")
+    on = switch("on")
+    shot("not-started-switch")
+    check("it can be switched off and on there", off and on, f"{off} {on} {flags():x} {words()}")
+    icon()
+    check("and then the icon leads into it", wait(lambda: find("dock"), 60), top() + " " + words())
+    check("its internet is locked", wait(lambda: carried_by() == (US, "1"), 15), carried_by())
+
+
+def by_android():
+    """Android has stopped the new phone, or not started it: see by_switch."""
+    u = user()
+    sh(f"am stop-user -w -f {u}", timeout=90)
+    wait(lambda: not re.search("RUNNING|STOPPING", state(u)), 100)
+    by_switch("it does not run")
+    check("and it is online by itself", wait(lambda: can(probe(u, "net"), "https"), 60, 2), state(u))
+
+
+def cut_at_once():
+    """The device starts again in the very moment in which the new phone was there. Android then does not start it any more by itself."""
+    def lives():
+        u = user()
+        return u and "RUNNING_UNLOCKED" in state(u)
+    icon()
+    wait(lambda: find("create"), 30)
+    tap("create")
+    end = time.time() + 300
+    while time.time() < end and not lives():
+        nodes = ui()
+        if not lives() and onward(nodes):
+            wait(lives, 6, .2)
+    say(f"  user {user()} {state(user())}, noted {flags():x}")
+    start_again()
+    say(f"  user {user()} {state(user())}, noted {flags():x}")
+    icon()
+    if wait(lambda: find("dock"), 15):
+        say("  it has started all the same")
+    else:
+        by_switch("restarted at once")
+    delete()
 
 
 def cut_off():
@@ -1458,7 +1547,10 @@ def own_pin(busy=False):
             for k in range(6):                                # (what the user sees meanwhile)
                 time.sleep(5)
                 shot("own-pin-waits")
-        check("and that into the new phone", wait(lambda: find("dock"), 240 if busy else 40), top() + " " + words())
+        if not check("and that into the new phone", wait(lambda: find("dock"), 100 if busy else 40), top() + " " + words()):
+            story()
+            icon()
+            check("(but a second touch does)", wait(lambda: find("dock"), 40), top() + " " + words())
         say(f"  opened after {opened(then) or -1:.0f} s,", len(sh("logcat -d | grep 'NewPhone.*too early'").splitlines()), "times before its storage was open,",
             "busy to the end" if load and load.poll() is None else "")
         check("and it is online by itself", wait(lambda: can(probe(u, "net"), "https"), 60, 2), state(u))
@@ -1729,8 +1821,8 @@ def real_vpn():
     shot("real-home")
 
 
-everything = [prepare, by_hand, given_up, cut_short, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, quiet, update, taken_away, delete, elsewhere]
-only_if_asked = [by_hand_in_arabic, cut_off, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
+everything = [prepare, by_hand, given_up, cut_short, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, by_android, quiet, update, taken_away, delete, elsewhere]
+only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
 for step in everything + only_if_asked:
     if step.__name__ not in (args.steps or [s.__name__ for s in everything]) or not args.server and step in (server, server_lost, switching):
         continue

@@ -8,6 +8,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.os.UserManager;
+import android.provider.Settings;
 import android.view.View;
 import android.widget.ImageView;
 import java.util.Locale;
@@ -32,7 +33,10 @@ public final class SetupActivity extends Screen {
         failed = b == null ? 0 : b.getInt("failed");
         findViewById(R.id.wallpaper).setBackground(new Wallpaper(0));
         this.<ImageView>findViewById(R.id.picture).setImageDrawable(new PhonePicture(dp(90)));
-        tap(R.id.create, this::create);
+        tap(R.id.create, () -> {
+            if (there == 0) create();
+            else showSwitch();
+        });
         tap(R.id.details, this::copyDetails);
         if (Phone.door(this) == null && !Phone.canCreate(this)) hope();
     }
@@ -151,9 +155,11 @@ public final class SetupActivity extends Screen {
         long now = SystemClock.elapsedRealtime();
         if (behind != Phone.Behind.READY) {
             if (there == 0) there = now;
-            text(R.id.text, getString(now - there < 20_000 ? R.string.opening : R.string.stopped_text));
+            boolean late = now - there > 20_000;
+            text(R.id.text, getString(late ? R.string.stopped_text : R.string.opening));
+            text(R.id.create, getString(R.string.stopped_button));
+            show(R.id.create, late);
             show(R.id.note, false);
-            show(R.id.create, false);
             // What opens while Android is still starting it can get lost. When that takes long, it is a PIN that Android waits for.
             if (behind == Phone.Behind.STOPPED || now - Math.max(there, knocked) < 2_500) return false;
             knocked = now;
@@ -167,6 +173,18 @@ public final class SetupActivity extends Screen {
         if (behind != Phone.Behind.READY) return false;
         finish();
         return true;
+    }
+
+    /** Android's own page for the new phone, with the switch that starts it. */
+    private void showSwitch() {
+        for (String page : new String[]{"android.settings.MANAGED_PROFILE_SETTINGS", Settings.ACTION_SYNC_SETTINGS, Settings.ACTION_SETTINGS}) {
+            try {
+                startActivity(new Intent(page));
+                return;
+            } catch (RuntimeException e) {                       // not on this device
+                App.note(page, e);
+            }
+        }
     }
 
     private void refused() {

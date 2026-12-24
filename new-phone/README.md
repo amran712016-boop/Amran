@@ -43,7 +43,7 @@
 ```sh
 export ANDROID_HOME=<sdk>          # مع NDK، ويلزم Go 1.26 أو أحدث و Java 17
 ./gradlew :app:assembleDebug
-NEW_PHONE_KEYSTORE=<key.jks> NEW_PHONE_KEYSTORE_PASSWORD=<password> ./gradlew :app:assembleRelease   # موقّعة
+NEW_PHONE_KEYSTORE=/path/key.jks NEW_PHONE_KEYSTORE_PASSWORD=<password> ./gradlew :app:assembleRelease   # موقّعة
 ```
 
 وقّع كل تحديث بالمفتاح نفسه، وإلا رفضه أندرويد. ولا تضع المفتاح في المستودع.

@@ -1324,9 +1324,13 @@ def own_pin(busy=False):
     say("  a PIN for the new phone alone:", sh(f"locksettings set-pin --user {u} 2580").strip())
     time.sleep(3)
     try:
-        sh(f"am stop-user -w -f {u}", timeout=90)
-        wait(lambda: not re.search("RUNNING|STOPPING", state(u)), 100)
-        sh(f"am start-user {u}", timeout=90)
+        if busy:                                              # (only a restart makes Android forget the key to its storage)
+            start_again()
+            wait(lambda: "RUNNING" in state(u), 60)
+        else:
+            sh(f"am stop-user -w -f {u}", timeout=90)
+            wait(lambda: not re.search("RUNNING|STOPPING", state(u)), 100)
+            sh(f"am start-user {u}", timeout=90)
         time.sleep(4)
         say("  before anybody enters it:", state(u))
         icon()
@@ -1352,7 +1356,7 @@ def own_pin(busy=False):
 
 
 def own_pin_busy():
-    """The same while Android's installer is busy, as it is after a restart: Android then opens the new phone's screen before its storage."""
+    """The same after a restart, with Android's installer busy as it often is then: Android opens the new phone's screen before its storage."""
     for _ in range(3):
         own_pin(busy=True)
 

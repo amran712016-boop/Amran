@@ -881,15 +881,40 @@ def power():
     check("online as before", ok)
 
 
-def reboot():
+def restart():
+    """Restarts the device, until the new phone is there again."""
     u = user()
     adb("reboot")
     time.sleep(8)
     adb("wait-for-device", timeout=240)
+    sh("logcat -G 8M")                                        # (what is said while it starts would be gone again soon)
     wait(lambda: sh("getprop sys.boot_completed") == "1", 240, 2)
     for c in ("logcat -G 8M", "input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard"):
         sh(c)
     wait(lambda: "RUNNING_UNLOCKED" in sh(f"am get-started-user-state {u}"), 90, 1)
+
+
+def dawn():
+    """What the ordinary app, awake from its first possible moment and trying without a pause, could reach meanwhile."""
+    wait(lambda: " over" in sh("logcat -d -s PROBE:I | grep dawn"), 90, 2)
+    lines = sh("logcat -d -v time | grep -E 'PROBE.*dawn|Vpn *\\(.*(Switched|Established)|updateNetworkPreferenceForUser|Start proc.*u10|Starting user 10|User.*10.*(unlock|RUNNING)' | cut -c1-230").splitlines()
+    tried = [line for line in lines if "dawn" in line]
+    out = [line for line in tried if any(x not in ("172.19.0.1", "10.66.66.2") for x in re.findall(r"ANSWERED from (\S+)", line))]
+    for line in lines[:lines.index(tried[-1]) + 1 if tried else 40][-60:]:
+        say("  start:", line)
+    check("while the device starts nothing gets out but through the tunnel", len(tried) > 2 and not out, f"{len(tried)} tries told; " + " // ".join(out[:3]))
+    check("and then it is through", any("ANSWERED" in line for line in tried), tried[-3:])
+
+
+def starts():
+    for _ in range(6):
+        restart()
+        dawn()
+
+
+def reboot():
+    u = user()
+    restart()
     r = {}
 
     def ready():
@@ -900,6 +925,7 @@ def reboot():
         return can(r, "https")
     ok = wait(ready, 120, 1)
     check("after a restart it is online by itself, on its own address", ok and "vpn" in r["active"] and cannot(r, "six", *around(r)), r)
+    dawn()
 
 
 def update():
@@ -1071,7 +1097,7 @@ def real_vpn():
 
 
 everything = [prepare, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, update, delete, elsewhere]
-only_if_asked = [real_vpn, updates, carrier_updates, restarts]
+only_if_asked = [real_vpn, updates, carrier_updates, restarts, starts]
 for step in everything + only_if_asked:
     if step.__name__ not in (args.steps or [s.__name__ for s in everything]) or not args.server and step in (server, server_lost, switching):
         continue

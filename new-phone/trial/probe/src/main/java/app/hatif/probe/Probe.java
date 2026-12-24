@@ -143,7 +143,7 @@ public final class Probe extends Activity {
         }, x -> new Thread(x).start());
     }
 
-    private static String transports(ConnectivityManager m, Network n) {
+    static String transports(ConnectivityManager m, Network n) {
         NetworkCapabilities c = n == null ? null : m.getNetworkCapabilities(n);
         if (c == null) return "none";
         return (c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ? "vpn " : "") + (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? "wifi " : "")

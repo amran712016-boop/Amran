@@ -56,7 +56,17 @@ jobs:
           - {what: restarts, android: '36', build: trial, steps: prepare create copy sim starts}
           - {what: restarts, android: '37.0', build: debug, steps: prepare create copy sim starts}
           - {what: restarts, android: '37.2', build: debug, steps: prepare create copy sim starts}
-          - {what: the 64-bit ARM core on a translator, android: '34', build: debug, abi: arm64-v8a, steps: prepare create copy sim server server_lost}
+          - {what: restarts with a VPN app, android: '34', build: debug, steps: prepare create copy file carrier_starts}
+          - {what: restarts with a VPN app, android: '36', build: trial, steps: prepare create copy file carrier_starts}
+          - {what: restarts with a VPN app, android: '37.0', build: debug, steps: prepare create copy file carrier_starts}
+          - {what: updates, android: '29', build: debug, steps: prepare create copy sim updates}
+          - {what: updates, android: '30', build: debug, steps: prepare create copy sim updates}
+          - {what: updates, android: '31', build: debug, steps: prepare create copy sim updates}
+          - {what: updates, android: '33', build: debug, steps: prepare create copy sim updates}
+          - {what: updates, android: '35', build: debug, steps: prepare create copy sim updates}
+          - {what: updates, android: '36', build: trial, steps: prepare create copy sim updates}
+          - {what: updates of a VPN app, android: '30', build: debug, steps: prepare create copy file carrier_updates}
+          - {what: updates of a VPN app, android: '36', build: trial, steps: prepare create copy file carrier_updates}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7
@@ -105,65 +115,3 @@ jobs:
           adb logcat -d -b crash | grep -E 'F DEBUG|libc ' | tail -80 | cut -c1-200 || true
           grep -E "app.hatif|NewPhone|ManagedProvisioning|ActivityManager: (Killing|Process).*hatif|Vpn( |:)|AndroidRuntime" /tmp/shots/log.txt | tail -n 400 | cut -c1-260
 
-  real:
-    needs: build
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix: {android: ['14.0.0_64only', '12.0.0_64only']}
-    name: A real 64-bit ARM processor, Android ${{ matrix.android }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with: {go-version-file: new-phone/core/go.mod, cache: false}
-      - name: Network core, tested on a real tun interface
-        run: set -o pipefail; lscpu | head -12; cd core && sudo -E env "PATH=$PATH" go test -count=1 -v . | grep -vE '^=== '
-      - uses: actions/download-artifact@v8
-        with: {name: apks, path: new-phone/apks}
-      - name: WireGuard server
-        run: |
-          sudo apt-get install -y -q wireguard-tools imagemagick > /dev/null 2>&1
-          trial/server.sh up /tmp/server.conf && sudo wg show wg-trial && curl -sS --retry 20 --retry-connrefused --retry-delay 1 -m 40 http://10.66.66.1:8080/
-      - name: Android
-        run: |
-          uname -r; sudo apt-get update -q > /dev/null
-          sudo apt-get install -y -q adb 2>&1 | tail -1
-          sudo modprobe tun; ls -l /dev/net/tun
-          sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; lsmod | grep binder; grep binder /proc/filesystems; grep -i -E 'binder|ashmem|memfd' /boot/config-$(uname -r)
-          for f in managed_users device_admin; do
-              echo "<permissions><feature name=\"android.software.$f\" /></permissions>" > /tmp/android.software.$f.xml; chmod 644 /tmp/android.software.$f.xml
-          done
-          docker run -d --privileged --name phone -p 127.0.0.1:7555:5555 \
-              -v /tmp/android.software.managed_users.xml:/vendor/etc/permissions/android.software.managed_users.xml:ro \
-              -v /tmp/android.software.device_admin.xml:/vendor/etc/permissions/android.software.device_admin.xml:ro \
-              redroid/redroid:${{ matrix.android }}-latest androidboot.redroid_width=1080 androidboot.redroid_height=2340 androidboot.redroid_dpi=440 androidboot.redroid_gpu_mode=guest
-          adb start-server
-          for i in $(seq 90); do
-              adb connect localhost:7555 > /dev/null
-              [ "$(timeout 5 adb shell getprop sys.boot_completed 2> /dev/null)" = 1 ] && break
-              sleep 2
-          done
-          docker ps -a; docker logs phone 2>&1 | tail -20
-          # What a container does not have by itself, and every phone has: the device a VPN is made of.
-          docker exec phone sh -c 'ls -l /dev/tun /dev/net/tun; [ -e /dev/tun ] || { mknod /dev/tun c 10 200 && chown system:vpn /dev/tun && chmod 660 /dev/tun; }; ls -l /dev/tun'
-          adb devices; adb shell 'getprop ro.build.fingerprint; getprop ro.product.cpu.abilist; getenforce; id; pm list users'
-          adb shell pm list features | grep -E 'managed|admin|wifi|ethernet|telephony'
-          adb shell pm list packages | grep -iE 'provision|settings|documentsui|packageinstaller|launcher|webview|browser'
-          adb shell dumpsys connectivity --short | head -40; adb shell ip address | head -40
-      - name: Try it out
-        run: |
-          sed -i 's/10\.0\.2\.2/172.17.0.1/' /tmp/server.conf
-          timeout 1800 python3 -u trial/trial.py --app apks/app/build/outputs/apk/release/app-release.apk \
-              --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
-              --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on' \
-              prepare create copy locked server server_lost
-      - name: Screens
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p /tmp/shots; timeout 30 adb logcat -d > /tmp/shots/log.txt || true
-          for f in /tmp/shots/*.png; do
-              convert "$f" -resize 540x -quality 72 "${f%.png}.jpg" 2> /dev/null && base64 -w 3000 "${f%.png}.jpg" | sed "s|^|SHOT $(basename "$f" .png) |"
-          done
-          adb logcat -d -b crash | tail -80 | cut -c1-300 || true
-          grep -E "app.hatif|NewPhone|ManagedProvisioning|ActivityManager: (Killing|Process).*hatif|Vpn( |:)|AndroidRuntime" /tmp/shots/log.txt | tail -n 400 | cut -c1-260

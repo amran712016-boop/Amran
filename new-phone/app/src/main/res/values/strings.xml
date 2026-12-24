@@ -105,7 +105,7 @@
     <string name="server_remove">إزالة «%s»؟</string>
     <string name="vpn_copy">انسخ تطبيق VPN من هاتفك</string>
     <string name="vpn_use">خذ العنوان منه</string>
-    <string name="vpn_open">افتح «%s» وسجّل الدخول واتصل. الإنترنت مقفل هنا حتى يتصل.</string>
+    <string name="vpn_open">افتح «%s» واتصل منه. الإنترنت مقفل هنا حتى يتصل.</string>
     <string name="vpn_open_button">افتح %s</string>
     <string name="vpn_unsupported">«%s» لا يدعم الاتصال الدائم، فلا يمكن ضمان العنوان به. جرّب تطبيقًا آخر.</string>
     <string name="promise">إذا انقطع هذا المصدر توقف الإنترنت داخل الهاتف الجديد. لن يعود أبدًا إلى عنوان المودم.</string>
@@ -135,7 +135,7 @@
     <string name="power_text">تتوقف تطبيقاته وإشعاراته وإنترنته حتى تشغّله، ولا يُحذف شيء.</string>
     <string name="blocked">‏الهاتف الجديد مطفأ، أو أن إعداداته تمنع هذا. افتح تطبيق «هاتف جديد» لتغييرها.‏</string>
     <string name="power_is_off">الهاتف الجديد مطفأ</string>
-    <string name="power_starting">يعمل الآن…</string>
+    <string name="power_starting">يُشغَّل الآن…</string>
     <string name="power_on">شغّله</string>
     <string name="share_title">النسخ والمشاركة بين الهاتفين</string>
     <string name="share_text">وهو مطفأ لا ينتقل نص ولا ملف بين الهاتفين.</string>

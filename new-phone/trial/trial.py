@@ -15,6 +15,7 @@ a.add_argument("--app", required=True)
 a.add_argument("--probe", required=True)
 a.add_argument("--vpn", required=True)
 a.add_argument("--out", required=True)
+a.add_argument("--abi", default="", help="which of the app's network cores to run, for an emulator that can run an ARM phone's too")
 a.add_argument("--server", help="a WireGuard file; its server must answer http://<its address>:8080 with the caller's address")
 a.add_argument("--server-off", default="", help="command that silences the server")
 a.add_argument("--server-on", default="", help="command that brings it back")
@@ -208,15 +209,21 @@ def networks():
 
 # ---------------------------------------------------------------- the steps
 
+def install():
+    adb("install", "-r", "-t", *(["--abi", args.abi] if args.abi else []), args.app, timeout=180, check=True)
+
+
 def prepare():
     for s in ("settings put global hide_error_dialogs 1", "settings put global window_animation_scale 0",
               "settings put global transition_animation_scale 0", "settings put global animator_duration_scale 0",
               "settings put system screen_off_timeout 1800000", "svc power stayon true", "svc wifi enable", "svc data enable",
               "input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard", "logcat -G 8M"):
         sh(s)
-    adb("install", "-r", "-t", args.app, timeout=180, check=True)
+    install()
     adb("install", "-r", "-t", args.probe, timeout=180, check=True)
-    say("device", sh("getprop ro.build.version.release"), sh("getprop ro.product.model"), "| networks", networks())
+    abi = (re.search(r"primaryCpuAbi=(\S+)", sh(f"dumpsys package {US}")) or [0, ""])[1]
+    say("device", sh("getprop ro.build.version.release"), sh("getprop ro.product.model"), "| networks", networks(), "| runs", sh("getprop ro.product.cpu.abilist"), "| core", abi)
+    check("the network core of the kind asked for is used", not args.abi or abi == args.abi, abi)
     r = probe(0, "net")
     check("the main phone is online (before anything)", can(r, "https", "tcp"), r)
 
@@ -733,6 +740,37 @@ def sharing():
     shot("android-lock")
 
 
+def remove():
+    """An app of the system the user does not want is gone, stays away, and comes back when he wants it. One he has added is uninstalled."""
+    def hold(name):
+        home()
+        n = wait(lambda: find(name), 15)
+        sh("input swipe %d %d %d %d 900" % (*n.xy, *n.xy))
+        tap("إزالة")
+    hold("Contacts")
+    tap("yes")
+    check("an app of the system can be removed", wait(lambda: not find("yes") and not find("Contacts"), 15), words())
+    home()
+    time.sleep(3)
+    check("and stays away", not find("Contacts"), words())
+    add_sheet()
+    tap("copy")
+    wait(lambda: find("list"), 25)
+    tap("search")
+    sh("input text Contacts")
+    wait(lambda: len([n for n in ui() if n["text"] in ("انسخ", "موجود")]) == 1, 15)
+    tap("انسخ")
+    check("and is back when it is copied from the main phone", wait(lambda: find("ثُبّت في هاتفك الجديد"), 30), words())
+    home()
+    check("on the home screen too", wait(lambda: find("Contacts"), 15), words())
+    hold("Probe")
+    shot("android-uninstalls")
+    tap("OK", "Uninstall")
+    check("an app the user has added can be uninstalled", wait(lambda: PROBE not in sh(f"pm list packages --user {user()}"), 20), top() + " " + words())
+    check("and is still in the main phone", PROBE in sh("pm list packages --user 0"))
+    sh(f"pm install-existing --user {user()} {PROBE}")        # (the steps after this one need it)
+
+
 def arabic():
     """The same screens on a device in Arabic, which writes its numbers differently."""
     if int(sh("getprop ro.build.version.sdk")) < 33:
@@ -790,7 +828,7 @@ def reboot():
 
 
 def update():
-    adb("install", "-r", "-t", args.app, timeout=180, check=True)
+    install()
     ok = wait(lambda: can(probe(user(), "net"), "https"), 90, 2)
     check("after an update of the app it is online by itself", ok)
 
@@ -904,7 +942,7 @@ def real_vpn():
     shot("real-home")
 
 
-everything = [prepare, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, arabic, looks, power, reboot, update, delete, elsewhere, real_vpn]
+everything = [prepare, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, sharing, remove, arabic, looks, power, reboot, update, delete, elsewhere, real_vpn]
 for step in everything:
     if step.__name__ not in (args.steps or [s.__name__ for s in everything if s is not real_vpn]) or not args.server and step in (server, server_lost, switching):
         continue

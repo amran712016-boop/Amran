@@ -25,6 +25,8 @@ jobs:
         with: {go-version-file: new-phone/core/go.mod, cache-dependency-path: new-phone/core/go.sum}
       - name: Android tools
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' 'platforms;android-36' 'build-tools;35.0.0' > /dev/null
+      - name: The Gradle wrapper is Gradle's own
+        run: echo "$(curl -sSfL --retry 5 https://services.gradle.org/distributions/gradle-8.14.3-wrapper.jar.sha256)  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c
       - name: Network core, tested on a real tun interface
         run: set -o pipefail; cd core && go vet . && sudo -E env "PATH=$PATH" go test -count=1 -v . | grep -vE '^=== '
       - name: App, its unit tests and lint
@@ -56,10 +58,13 @@ jobs:
           - {android: '35', build: release}
           - {android: '36', build: trial}
           - {android: '37.0', build: debug}
+          # The network cores of real phones, which these images can run too
+          - {android: '30', build: release, abi: armeabi-v7a}
+          - {android: '34', build: release, abi: arm64-v8a}
           - {android: '34', build: debug, vpn: ch.protonvpn.android}
           - {android: '34', build: debug, vpn: se.leap.riseupvpn}
     continue-on-error: ${{ matrix.vpn != null }}
-    name: Android API ${{ matrix.android }}, ${{ matrix.build }} build${{ matrix.vpn && ', with ' }}${{ matrix.vpn }}
+    name: Android API ${{ matrix.android }}, ${{ matrix.build }} build${{ matrix.vpn && ', with ' }}${{ matrix.vpn }}${{ matrix.abi && ', ' }}${{ matrix.abi }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -111,7 +116,7 @@ jobs:
           timeout 2100 python3 -u trial/trial.py --app $app \
               --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
               --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on' \
-              ${{ matrix.vpn && '--real-vpn /tmp/vpn.apk prepare create real_vpn' }}
+              ${{ matrix.abi && '--abi' }} ${{ matrix.abi }} ${{ matrix.vpn && '--real-vpn /tmp/vpn.apk prepare create real_vpn' }}
       - name: Screens
         if: ${{ !cancelled() }}
         run: |
@@ -123,5 +128,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: trial-${{ matrix.android }}${{ matrix.vpn && '-' }}${{ matrix.vpn }}
+          name: trial-${{ matrix.android }}${{ matrix.vpn && '-' }}${{ matrix.vpn }}${{ matrix.abi && '-' }}${{ matrix.abi }}
           path: /tmp/shots

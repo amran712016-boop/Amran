@@ -92,9 +92,10 @@ public final class InstallActivity extends Screen {
             try {
                 Phone.policy(this).setApplicationHidden(Phone.admin(this), pkg, false);
                 Phone.policy(this).enableSystemApp(Phone.admin(this), pkg);
+                getPackageManager().getApplicationInfo(pkg, 0);   // (Android does not say so when it did not)
                 done();
                 return;
-            } catch (RuntimeException e) {
+            } catch (PackageManager.NameNotFoundException | RuntimeException e) {
                 App.note("enable " + pkg, e);                     // not one Android can switch on: copy it like any other
             }
         }

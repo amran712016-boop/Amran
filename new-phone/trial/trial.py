@@ -82,9 +82,13 @@ def evidence(lines=40):
     for line in [x for x in log if not ((m := ours.search(x)) and m[1] in noise)][-lines:]:
         say("  log:", line[:260])
     # Whether Android itself has gone down meanwhile, and who waited for whom.
-    for line in sh("for t in watchdog crash; do dumpsys dropbox --print system_server_$t; done 2>/dev/null | grep -aE '^Subject|waiting to lock|"
-                   "devicepolicy|installExisting|^[a-z.]+Exception|^[a-z.]+Error' | head -50").splitlines():
+    down = sh("for t in watchdog crash; do dumpsys dropbox --print system_server_$t; done 2>/dev/null")
+    for line in [x for x in down.splitlines() if re.search(r"^Subject|waiting to lock|^[a-z.]+(Exception|Error)", x)][:25]:
         say("  Android went down:", line.strip()[:260])
+    holders = re.findall(r"held by thread (\d+)", down)
+    for thread in sorted(set(holders), key=holders.count, reverse=True)[:3]:
+        for line in next((b for b in re.split(r"\n\s*\n", down) if re.match(rf'\s*".*tid={thread} ', b)), "").splitlines()[:30]:
+            say(f"  whom {holders.count(thread)} waited for:", line.strip()[:200])
 
 
 def firewall(app):

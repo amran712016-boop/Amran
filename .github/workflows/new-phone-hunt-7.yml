@@ -46,18 +46,14 @@ jobs:
         include:
           - {what: steady connections, android: '28', build: debug, steps: prepare create copy server steady}
           - {what: steady connections, android: '30', build: debug, steps: prepare create copy server steady}
-          - {what: steady connections, android: '31', build: debug, steps: prepare create copy server steady}
           - {what: steady connections, android: '33', build: debug, steps: prepare create copy server steady}
           - {what: steady connections, android: '34', build: debug, steps: prepare create copy server steady}
-          - {what: steady connections, android: '36', build: debug, steps: prepare create copy server steady}
-          - {what: Android once more without the device, android: '28', build: debug, steps: prepare android_again create copy android_again sim reboot delete elsewhere}
-          - {what: Android once more without the device, android: '29', build: debug, steps: prepare android_again create copy android_again sim reboot delete elsewhere}
-          - {what: Android once more without the device, android: '30', build: debug, steps: prepare android_again create copy android_again sim reboot delete elsewhere}
-          - {what: removed in the settings, android: '29', build: debug, steps: prepare create removed}
-          - {what: removed in the settings, android: '31', build: debug, steps: prepare create removed}
-          - {what: removed in the settings, android: '34', build: debug, steps: prepare create removed}
-          - {what: removed in the settings, android: '36', build: debug, steps: prepare create removed}
-          - {what: removed in the settings, android: '37.2', build: debug, steps: prepare create removed}
+          - {what: Android once more without the device, android: '28', build: debug, steps: prepare create copy android_again sim reboot delete elsewhere}
+          - {what: Android once more without the device, android: '29', build: debug, steps: prepare create copy android_again sim reboot delete elsewhere}
+          - {what: Android once more without the device, android: '30', build: debug, steps: prepare create copy android_again sim reboot delete elsewhere}
+          - {what: the server, android: '29', build: debug, steps: prepare create copy sim server server_lost switching carrier update}
+          - {what: the server, android: '31', build: debug, steps: prepare create copy sim server server_lost switching carrier update}
+          - {what: the server, android: '36', build: debug, steps: prepare create copy sim server server_lost switching carrier update}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7

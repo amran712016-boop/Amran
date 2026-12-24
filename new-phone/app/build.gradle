@@ -27,12 +27,21 @@ android {
     }
 
     buildTypes {
+        debug {
+            buildConfigField 'boolean', 'TRIAL', 'true'
+        }
         release {
+            buildConfigField 'boolean', 'TRIAL', 'false'
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             // Without the key: a build to try out, which Android will not install over the released one.
             signingConfig System.getenv('NEW_PHONE_KEYSTORE') ? signingConfigs.release : signingConfigs.debug
+        }
+        // The release, except that adb may look into the new phone. From Android 16 on it could not be tried out otherwise.
+        trial {
+            initWith release
+            buildConfigField 'boolean', 'TRIAL', 'true'
         }
     }
 

@@ -10,7 +10,7 @@
     <string name="setup_button">أنشئ الهاتف الجديد</string>
     <string name="setup_again">أعد المحاولة</string>
     <string name="setup_wait">يُجهَّز هاتفك الجديد…</string>
-    <string name="setup_stopped">لم يكتمل الإنشاء. لم يتغير شيء في هاتفك، ويمكنك المحاولة مرة أخرى.</string>
+    <string name="setup_stopped">لم يكتمل الإنشاء، ولم يتغير شيء في هاتفك. أعد المحاولة، وسيجرّب التطبيق طريقة أخرى.</string>
     <string name="refused_title">هاتفك يرفض إنشاء مساحة جديدة</string>
     <string name="refused_never">هذا الهاتف لا يدعم المساحات المعزولة، وغالبًا لأنه يعمل بنسخة أندرويد المخففة (Go).</string>
     <string name="refused_other">أندرويد يسمح بمساحة معزولة واحدة، وفي هاتفك واحدة الآن: ملف عمل، أو «التطبيقات المزدوجة». أوقفها من إعدادات هاتفك ثم أعد المحاولة. إيقافها يحذف ما بداخلها، فاحفظ ما تحتاجه أولًا.</string>
@@ -26,6 +26,8 @@
     <string name="address_modem">عنوان المودم</string>
     <string name="address_locked">الإنترنت مقفل</string>
     <string name="address_locked_text">لن يتصل هذا الهاتف قبل أن تختار عنوانه، كي لا يظهر بعنوان المودم.</string>
+    <string name="address_unlocked">لم تختر عنوانًا بعد</string>
+    <string name="address_unlocked_text">تتصل التطبيقات هنا الآن بعنوان المودم. اختر من أين تأخذ عنوانها.</string>
     <string name="address_choose">اختر العنوان</string>
     <string name="address_connecting">يتصل الآن…</string>
     <string name="address_checking">يتحقق من العنوان…</string>
@@ -101,6 +103,7 @@
     <string name="vpn_open_button">افتح %s</string>
     <string name="vpn_unsupported">«%s» لا يدعم الاتصال الدائم، فلا يمكن ضمان العنوان به. جرّب تطبيقًا آخر.</string>
     <string name="promise">إذا انقطع هذا المصدر توقف الإنترنت داخل الهاتف الجديد. لن يعود أبدًا إلى عنوان المودم.</string>
+    <string name="promise_unlocked">يرفض هاتفك قفل الإنترنت، فإذا انقطع هذا المصدر ظهرت التطبيقات هنا بعنوان المودم.</string>
     <string name="promise_not_owner">فعّل «تشغيل دائم» و«حظر الاتصال بلا VPN» لتطبيق «هاتف جديد»، كي لا يعود الإنترنت إلى عنوان المودم إذا انقطع المصدر.</string>
     <string name="vpn_settings">افتح إعدادات VPN</string>
     <string name="choice_failed">رفض أندرويد هذا الاختيار. بقي الاختيار السابق كما هو.</string>
@@ -115,7 +118,7 @@
 
     <!-- Choosing a file in the main phone -->
     <string name="server_from_title">أضف خادم WireGuard</string>
-    <string name="server_from_text">يعطيك مزوّد الخدمة ملفًا ينتهي بـ ⁦.conf⁩، فاختره أو الصق محتواه.</string>
+    <string name="server_from_text">يعطيك مزوّد الخدمة ملف ⁦.conf⁩ جاهزًا. اختره، أو الصق محتواه.</string>
     <string name="server_from_file">اختر الملف</string>
     <string name="server_from_paste">الصق محتوى الملف هنا</string>
     <string name="server_from_add">أضف</string>

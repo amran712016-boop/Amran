@@ -8,8 +8,8 @@ import android.content.ComponentName;
 import android.content.Context;
 
 /**
- * Looks every quarter of an hour whether the new phone is still connected. Some devices end apps to save the battery,
- * and its calls and messages would then wait until the user opens it.
+ * Looks every quarter of an hour whether the new phone is still locked and connected. Some devices end apps to save the
+ * battery, and its calls and messages would then wait until the user opens it.
  */
 public final class Keeper extends JobService {
     private static final int ID = 1;
@@ -24,7 +24,7 @@ public final class Keeper extends JobService {
     @Override
     public boolean onStartJob(JobParameters p) {
         App.io.execute(() -> {
-            Address.revive(this);
+            Address.heal(this);
             jobFinished(p, false);
         });
         return true;

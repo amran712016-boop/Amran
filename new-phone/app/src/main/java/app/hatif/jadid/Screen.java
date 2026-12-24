@@ -18,6 +18,9 @@ abstract class Screen extends Activity {
         super.setContentView(layout);
         getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         makeRoom(getWindow(), this.<ViewGroup>findViewById(android.R.id.content).getChildAt(0), true, true);
+        if (Build.VERSION.SDK_INT < 29 && findViewById(R.id.back) != null) {     // (newer ones veil it themselves)
+            getWindow().setNavigationBarColor(getColor(R.color.page) & 0xE6FFFFFF);
+        }
     }
 
     /**

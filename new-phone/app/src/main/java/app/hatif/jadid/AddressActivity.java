@@ -58,7 +58,7 @@ public final class AddressActivity extends Screen {
         });
         // Only the owner of a phone may put another app in charge of its connection. Elsewhere the user does.
         ((View) findViewById(R.id.vpn).getParent()).setVisibility(owner ? View.VISIBLE : View.GONE);
-        text(R.id.promise, getString(owner ? R.string.promise : R.string.promise_not_owner));
+        text(R.id.promise, getString(Address.locked(this) ? R.string.promise : owner ? R.string.promise_unlocked : R.string.promise_not_owner));
         show(R.id.vpn_settings, !owner);
         tap(R.id.vpn_settings, () -> startActivity(new Intent(Settings.ACTION_VPN_SETTINGS)));
         if (b == null) take(getIntent());

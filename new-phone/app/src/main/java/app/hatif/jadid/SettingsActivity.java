@@ -32,7 +32,7 @@ public final class SettingsActivity extends Screen {
     protected void onResume() {
         super.onResume();
         text(R.id.address_row_text, switch (Address.source(this)) {
-            case NONE -> getString(R.string.address_locked);
+            case NONE -> getString(AddressCard.locked(this));
             case SIM -> getString(R.string.via_sim);
             case SERVER -> getString(R.string.via_server, Address.detail(this));
             case APP -> getString(R.string.via_server, new AddressCard(this).name(Address.detail(this)));

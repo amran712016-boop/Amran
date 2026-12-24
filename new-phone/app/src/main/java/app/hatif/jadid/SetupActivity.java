@@ -13,6 +13,8 @@ import java.util.Locale;
 public final class SetupActivity extends Screen {
     private static final int CREATE = 1;
     private boolean creating;
+    /** Which of Android's two ways to try. The other one is next when this one does not get there. */
+    private boolean alone = true;
     private int waited;
 
     @Override
@@ -20,6 +22,7 @@ public final class SetupActivity extends Screen {
         super.onCreate(b);
         setContentView(R.layout.setup);
         creating = b != null && b.getBoolean("creating");
+        alone = b == null || b.getBoolean("alone");
         findViewById(R.id.wallpaper).setBackground(new Wallpaper(0));
         findViewById(R.id.picture).setBackground(new PhonePicture());
         tap(R.id.create, this::create);
@@ -31,6 +34,7 @@ public final class SetupActivity extends Screen {
     protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
         b.putBoolean("creating", creating);
+        b.putBoolean("alone", alone);
     }
 
     @Override
@@ -42,7 +46,7 @@ public final class SetupActivity extends Screen {
     private void create() {
         try {
             creating = true;
-            startActivityForResult(Phone.create(this), CREATE);
+            startActivityForResult(Phone.create(this, alone), CREATE);
         } catch (RuntimeException e) {                           // no such screen on this device, or not for us
             App.note("create", e);
             creating = false;
@@ -59,6 +63,7 @@ public final class SetupActivity extends Screen {
             return;
         }
         creating = false;
+        alone = !alone;
         if (enter()) return;
         if (!Phone.canCreate(this)) refused();
         else {

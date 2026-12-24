@@ -44,14 +44,19 @@ final class Address {
         return prefs(c).getString("detail", "");
     }
 
+    private static void keep(Context c, Source s, String detail) {
+        prefs(c).edit().putString("source", s.name()).putString("detail", detail).remove("worked").commit();
+    }
+
     static void choose(Context c, Source s, String detail) throws Exception {
         Source before = source(c);
         String old = detail(c);
-        prefs(c).edit().putString("source", s.name()).putString("detail", detail).commit();
+        keep(c, s, detail);
         try {
             enforce(c);
         } catch (Exception e) {
-            prefs(c).edit().putString("source", before.name()).putString("detail", old).commit();
+            keep(c, before, old);
+            enforce(c);
             throw e;
         }
         if (s != Source.APP) Tunnel.start(c);
@@ -64,30 +69,70 @@ final class Address {
      */
     static synchronized void enforce(Context c) throws PackageManager.NameNotFoundException {
         if (!Phone.owner(c)) return;                          // Android lets only the owner of a profile decide this
+        String us = c.getPackageName(), carrier = source(c) == Source.APP && !Phone.off(c) ? detail(c) : us;
+        String before = Phone.policy(c).getAlwaysOnVpnPackage(Phone.admin(c));
+        if (carrier.equals(before) && Build.VERSION.SDK_INT >= 29 && locked(c)) return;
+        try {
+            // Android lifts the block when the carrier is removed, so it cannot be removed while it is the carrier.
+            if (!carrier.equals(us)) removable(c, carrier, false);
+            lock(c, carrier);
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            // It also lifts it when it refuses an app. Then this one holds it.
+            if (!carrier.equals(us)) {
+                lock(c, us);
+                removable(c, carrier, true);
+            }
+            throw e;
+        }
+        if (before != null && !before.equals(carrier) && !before.equals(us)) removable(c, before, true);
+    }
+
+    private static void lock(Context c, String carrier) throws PackageManager.NameNotFoundException {
+        Phone.policy(c).setAlwaysOnVpnPackage(Phone.admin(c), carrier, true);
+    }
+
+    private static void removable(Context c, String app, boolean yes) {
+        Phone.policy(c).setUninstallBlocked(Phone.admin(c), app, !yes);
+    }
+
+    /** Whether Android really blocks everything that does not go through the carrier. */
+    static boolean locked(Context c) {
+        if (!Phone.owner(c)) return false;
         DevicePolicyManager d = Phone.policy(c);
         ComponentName a = Phone.admin(c);
-        String carrier = source(c) == Source.APP && !Phone.off(c) ? detail(c) : c.getPackageName();
-        String before = d.getAlwaysOnVpnPackage(a);
-        boolean locked = Build.VERSION.SDK_INT >= 29 && d.isAlwaysOnVpnLockdownEnabled(a);
-        if (carrier.equals(before) && locked) return;
-        // Android lifts the block when the carrier is removed, so it cannot be removed while it is the carrier.
-        if (!carrier.equals(c.getPackageName())) d.setUninstallBlocked(a, carrier, true);
-        d.setAlwaysOnVpnPackage(a, carrier, true);
-        if (before != null && !before.equals(carrier) && !before.equals(c.getPackageName())) {
-            d.setUninstallBlocked(a, before, false);
+        return d.getAlwaysOnVpnPackage(a) != null && (Build.VERSION.SDK_INT < 29 || d.isAlwaysOnVpnLockdownEnabled(a));
+    }
+
+    /**
+     * Makes sure that the lock is on, and has Android start the carrier again when it has died: only Android can do that
+     * while no screen of it is open.
+     */
+    static void heal(Context c) {
+        if (!Phone.owner(c)) return;
+        if (source(c) == Source.APP && !installed(c, detail(c))) keep(c, Source.NONE, "");
+        Source s = source(c);
+        try {
+            enforce(c);
+            if (Phone.off(c) || s == Source.NONE) return;
+            if (s != Source.APP && Tunnel.state != Tunnel.State.OFF) return;        // (it waits for the SIM or the server)
+            if (Lookup.ofApps(c.getSystemService(ConnectivityManager.class)) != null) {
+                prefs(c).edit().putBoolean("worked", true).apply();
+                return;
+            }
+            // (an app nobody has signed in to yet would only ask for that, four times an hour)
+            if (s == Source.APP && !prefs(c).getBoolean("worked", false)) return;
+            lock(c, s == Source.APP ? detail(c) : c.getPackageName());
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            App.note("start the carrier again", e);
+            Phone.attempt("lock the internet", () -> enforce(c));
         }
     }
 
-    /** Has Android start the carrier again when it has died. Only Android can do that while no screen of it is open. */
-    static void revive(Context c) {
-        Source s = source(c);
-        if (!Phone.owner(c) || Phone.off(c) || s == Source.NONE) return;
-        if (s != Source.APP && Tunnel.state != Tunnel.State.OFF) return;            // (it waits for the SIM or the server)
-        if (Lookup.ofApps(c.getSystemService(ConnectivityManager.class)) != null) return;
+    private static boolean installed(Context c, String app) {
         try {
-            Phone.policy(c).setAlwaysOnVpnPackage(Phone.admin(c), s == Source.APP ? detail(c) : c.getPackageName(), true);
-        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
-            App.note("start the carrier again", e);
+            return c.getPackageManager().getApplicationInfo(app, 0).enabled;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
         }
     }
 

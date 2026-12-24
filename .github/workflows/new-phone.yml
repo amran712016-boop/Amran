@@ -28,7 +28,7 @@ jobs:
       - name: Network core, tested on a real tun interface
         run: set -o pipefail; cd core && go vet . && sudo -E env "PATH=$PATH" go test -count=1 -v . | grep -vE '^=== '
       - name: App, its unit tests and lint
-        run: ./gradlew --console=plain :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug :probe:assembleDebug -Pabis=x86_64,arm64-v8a,armeabi-v7a
+        run: ./gradlew --console=plain :app:assembleDebug :app:assembleRelease :app:assembleTrial :app:testDebugUnitTest :app:lintDebug :probe:assembleDebug -Pabis=x86_64,arm64-v8a,armeabi-v7a
       - name: Lint's remarks
         if: always()
         run: sed -n '1,120p' app/build/reports/lint-results-debug.txt || true
@@ -50,7 +50,7 @@ jobs:
           - {android: '29', build: release}
           - {android: '30', build: debug}
           - {android: '34', build: debug}
-          - {android: '36', build: release}
+          - {android: '36', build: trial}
           - {android: '37.0', build: debug}
     name: Android API ${{ matrix.android }}, ${{ matrix.build }} build
     steps:

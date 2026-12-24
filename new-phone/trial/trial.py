@@ -247,9 +247,8 @@ def create():
                 break
         time.sleep(1)
     if not check("the new phone was created and opened", find("dock") and user(), f"user {user()}, {top()} {words()}"):
-        for c in ("uiautomator dump --windows /dev/tty 2>&1 | head -c 1500", "uiautomator dump --compressed /dev/tty 2>&1 | head -c 600",
-                  "dumpsys activity top | grep -A 12 'View Hierarchy' | tail -30", "dumpsys window | grep -iE 'mCurrentFocus|mFocusedApp'",
-                  "logcat -d | grep -iE 'uiautomat|accessibilitym|AccessibilityW' | tail -20"):
+        for c in (f"settings --user {user()} get secure android_id 2>&1 | head -c 500", "dumpsys user | grep -nE 'UserInfo|no_debugging'",
+                  "dumpsys window | grep -iE 'mCurrentFocus|mFocusedApp'"):
             say("  ", c, "\n", sh(c))
     wait(lambda: find("choose"), 10)
     shot("new-phone")
@@ -339,8 +338,15 @@ def choose_file(name):
     shot("android-files")
     if not check(f"the file {name} can be found", n, words()):
         return False
-    sh("input tap %d %d" % n.xy)
-    return True
+    for _ in range(4):
+        time.sleep(1.5)                                       # (the list is still moving when its first row appears)
+        n = row()
+        if n is not None:
+            sh("input tap %d %d" % n.xy)
+        if wait(lambda: "documentsui" not in top(), 8):
+            return True
+        say("  the file was not taken; again")
+    return False
 
 
 def file():
@@ -434,7 +440,7 @@ def crash():
     check("right after a crash there is no way around", "error" not in r and cannot(r, "six", *around(r)) and (can(r, "https") == ("vpn" in r["active"])), r)
     ok = wait(lambda: can(probe(u, "net"), "https"), 45, 3)
     say("  after a crash Android", "started it again" if ok else "did not start it again")
-    say(sh("logcat -d -v time | grep -E 'ActivityManager|Vpn|NewPhone|DEBUG|libc' | grep -vE 'PROBE' | tail -40"))
+    say(sh("logcat -d -v time | grep hatif | grep -vE 'hatif.probe|PROBE|DEBUG|nativeloader' | head -60"))
     say(sh(f"dumpsys activity services {US} | grep -E 'ServiceRecord|created=|startRequested|crashCount|estart|onnections' | head -20"))
     if not ok:
         sh(f"cmd jobscheduler run -f -u {u} {US} 1")          # (what Android does every quarter of an hour)
@@ -637,7 +643,42 @@ def delete():
     check("the main phone's apps are still there", PROBE in sh("pm list packages --user 0"))
 
 
-everything = [prepare, create, copy, locked, file, sim, sim_lost, crash, server, server_lost, carrier, isolation, sharing, arabic, power, reboot, update, delete]
+def elsewhere():
+    """In a space that this app did not create, such as Samsung's Secure Folder: Android asks the user, and the address differs too."""
+    made = sh("pm create-user --profileOf 0 --managed Folder")
+    u = user()
+    if u is None:
+        return say("  this Android makes no such space:", made)
+    sh(f"am start-user -w {u}")
+    for p in (US, PROBE):
+        sh(f"pm install-existing --user {u} {p}")
+    sh("input keyevent KEYCODE_HOME")
+    time.sleep(1.5)
+    sh(f"am start --user {u} -n {US}/.MainActivity")
+    if not check("elsewhere: the home screen opens", wait(lambda: find("dock"), 40), top() + " " + words()):
+        return
+    shot("elsewhere")
+    tap("choose")
+    if not wait(lambda: find("sim_mark"), 20):
+        raise RuntimeError("the address screen did not open: " + words())
+    shot("elsewhere-address")
+    tap("sim")
+    tap("OK", "Allow", "Connect", timeout=20)                 # (Android's own question, once)
+    check("elsewhere: the SIM is connected and its address is shown", wait(shown, 60), words())
+    shot("elsewhere-sim")
+    r = probe(u, "net")
+    check("elsewhere: apps are online on that address", can(r, "https", "names") and "vpn" in r.get("active", ""), r)
+    check("elsewhere: it says how to lock it", find("vpn_settings"), words())
+    home_again = sh(f"am start --user {u} -n {US}/.MainActivity")
+    wait(lambda: find("dock"), 20)
+    tap("أضف تطبيقًا")
+    check("elsewhere: apps are added from a file or the store", wait(lambda: find("file"), 10) and not find("copy"), home_again + " " + words())
+    shot("elsewhere-add")
+    sh("input keyevent KEYCODE_BACK")
+    sh(f"pm remove-user {u}")
+
+
+everything = [prepare, create, copy, locked, file, sim, sim_lost, crash, server, server_lost, carrier, isolation, sharing, arabic, power, reboot, update, delete, elsewhere]
 for step in everything:
     if args.steps and step.__name__ not in args.steps or not args.server and step in (server, server_lost):
         continue

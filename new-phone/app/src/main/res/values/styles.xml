@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <style name="Plain" parent="Base" />
 
     <!-- Over the wallpaper: the bars' icons are white by day too. -->
@@ -7,6 +7,7 @@
         <item name="android:windowBackground">@color/sky</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="29">false</item>
     </style>
 
     <!-- A sheet at the bottom, over what was there before. -->
@@ -16,6 +17,7 @@
         <item name="android:backgroundDimEnabled">true</item>
         <item name="android:backgroundDimAmount">0.5</item>
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="29">false</item>
         <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
     </style>
 

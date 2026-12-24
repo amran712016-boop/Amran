@@ -82,10 +82,14 @@ final class Phone {
                 && policy(c).isProvisioningAllowed(DevicePolicyManager.ACTION_PROVISION_MANAGED_PROFILE);
     }
 
-    /** Android's own screens take over from here. */
-    static Intent create(Context c) {
+    /**
+     * Android's own screens take over from here. From Android 13 on they first fetch a Google app for companies, which is
+     * to do the work, and give up ("contact your IT admin") when that fails. Unless {@code alone}: Android does it itself.
+     */
+    static Intent create(Context c, boolean alone) {
         return new Intent(DevicePolicyManager.ACTION_PROVISION_MANAGED_PROFILE)
                 .putExtra(DevicePolicyManager.EXTRA_PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME, admin(c))
+                .putExtra(DevicePolicyManager.EXTRA_PROVISIONING_ALLOW_OFFLINE, alone)
                 .putExtra(DevicePolicyManager.EXTRA_PROVISIONING_SKIP_ENCRYPTION, true);
     }
 
@@ -97,17 +101,18 @@ final class Phone {
 
     /** Prepares the new phone the first time, and again after each update of this app. */
     static synchronized void prepareOnce(Context c) {
-        if (prefs(c).getInt("prepared", 0) == BuildConfig.VERSION_CODE) return;
-        prepare(c);
+        int before = prefs(c).getInt("prepared", 0);
+        if (before == BuildConfig.VERSION_CODE) return;
+        prepare(c, before == 0);
         prefs(c).edit().putInt("prepared", BuildConfig.VERSION_CODE).apply();
     }
 
-    private interface Step {
+    interface Step {
         void run() throws Exception;
     }
 
     /** Phones differ in what they allow, and one refusal should not cost the user the rest. */
-    private static void attempt(String what, Step step) {
+    static void attempt(String what, Step step) {
         try {
             step.run();
         } catch (Exception | LinkageError e) {
@@ -115,7 +120,7 @@ final class Phone {
         }
     }
 
-    private static void prepare(Context c) {
+    private static void prepare(Context c, boolean first) {
         DevicePolicyManager d = policy(c);
         ComponentName a = admin(c);
         // First of all, so that no app of the new phone is ever seen with the modem's address.
@@ -130,18 +135,19 @@ final class Phone {
                 UserManager.DISALLOW_UNINSTALL_APPS, UserManager.DISALLOW_APPS_CONTROL, UserManager.DISALLOW_MODIFY_ACCOUNTS}) {
             attempt("allow " + r, () -> d.clearUserRestriction(a, r));
         }
+        if (BuildConfig.TRIAL) attempt("let adb in", () -> d.clearUserRestriction(a, UserManager.DISALLOW_DEBUGGING_FEATURES));
         attempt("contacts apart", () -> {
             d.setCrossProfileCallerIdDisabled(a, true);
             d.setCrossProfileContactsSearchDisabled(a, true);
             d.setBluetoothContactSharingDisabled(a, true);
         });
         attempt("isolate", () -> setSharing(c, prefs(c).getBoolean("sharing", false)));
-        systemApps(c, d, a);
+        if (first) systemApps(d, a);                                     // (later the user may have removed one)
         attempt("enable", () -> d.setProfileEnabled(a));
     }
 
     /** What a phone has when it comes out of its box. Android leaves most of it out of a new profile. */
-    private static void systemApps(Context c, DevicePolicyManager d, ComponentName a) {
+    private static void systemApps(DevicePolicyManager d, ComponentName a) {
         for (String p : new String[]{"com.android.vending", "com.google.android.gms", "com.google.android.gsf",
                 "com.android.providers.downloads.ui", "com.huawei.appmarket", "com.sec.android.app.samsungapps"}) {
             try {

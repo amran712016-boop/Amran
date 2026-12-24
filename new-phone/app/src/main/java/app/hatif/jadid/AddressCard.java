@@ -82,7 +82,7 @@ final class AddressCard {
         color(on ? same ? BUSY : GOOD : none ? BAD : BUSY);
         screen.text(R.id.label, screen.getString(R.string.address_here));
         ip.setTextDirection(a == null ? View.TEXT_DIRECTION_RTL : View.TEXT_DIRECTION_LTR);
-        ip.setText(a != null ? a.ip() : screen.getString(none ? R.string.address_locked : !on ? R.string.address_connecting
+        ip.setText(a != null ? a.ip() : screen.getString(none ? locked(screen) : !on ? R.string.address_connecting
                 : asking ? R.string.address_checking : R.string.address_unknown));
         ip.setContentDescription(null);
         screen.text(R.id.about, about(s, none, on, a, same));
@@ -93,13 +93,18 @@ final class AddressCard {
         if (m != null) screen.text(R.id.modem, m.ip());
     }
 
+    /** What there is before a source has been chosen. Only the owner of a phone can lock its internet. */
+    static int locked(Screen s) {
+        return Address.locked(s) ? R.string.address_locked : R.string.address_unlocked;
+    }
+
     private void color(int c) {
         screen.findViewById(R.id.dot).setBackgroundTintList(ColorStateList.valueOf(c));
         screen.<TextView>findViewById(R.id.verdict).setTextColor(c);
     }
 
     private String about(Address.Source s, boolean none, boolean on, Lookup.Answer a, boolean same) {
-        if (none) return screen.getString(R.string.address_locked_text);
+        if (none) return screen.getString(Address.locked(screen) ? R.string.address_locked_text : R.string.address_unlocked_text);
         if (same && s == Address.Source.SIM) return screen.getString(modemIsSim ? R.string.address_same_text : R.string.address_same_shared);
         String via = via(s);
         // Connected, and yet no answer: with a SIM that is nearly always the balance.

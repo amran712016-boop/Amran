@@ -298,10 +298,11 @@ public final class MainActivity extends Screen {
         d.findViewById(R.id.store).setVisibility(store == null ? View.GONE : View.VISIBLE);
         d.findViewById(R.id.copy).setVisibility(owner ? View.VISIBLE : View.GONE);
         if (!owner) d.<TextView>findViewById(R.id.file_text).setText(R.string.add_file_here);
-        if (Address.source(this) == Address.Source.NONE) d.<TextView>findViewById(R.id.store_text).setText(R.string.needs_address);
+        boolean locked = Address.source(this) == Address.Source.NONE && Address.locked(this);
+        if (locked) d.<TextView>findViewById(R.id.store_text).setText(R.string.needs_address);
         d.findViewById(R.id.store).setOnClickListener(v -> {
             d.dismiss();
-            startActivity(Address.source(this) == Address.Source.NONE ? new Intent(this, AddressActivity.class) : store);
+            startActivity(locked ? new Intent(this, AddressActivity.class) : store);
         });
         d.findViewById(R.id.copy).setOnClickListener(v -> {
             d.dismiss();

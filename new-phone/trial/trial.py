@@ -1488,7 +1488,10 @@ def pin():
         say("  before anybody enters it:", state(u))
         if "RUNNING_LOCKED" in state(u):
             dawn(leads=False)
-        for _ in range(4):
+        for k in range(8):
+            if k == 4:
+                say("  Android's own lock screen stays black, as it does now and then on this one; the device once more")
+                start_again()
             for c in ("input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard"):
                 sh(c)
             time.sleep(2)

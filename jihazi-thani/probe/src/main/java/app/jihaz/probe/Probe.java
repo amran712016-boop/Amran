@@ -39,6 +39,20 @@ public final class Probe extends Activity {
             }
             String all = "uid " + Process.myUid() + "\nnet " + net + "\n" + page + "\nbig " + big.length() + "\n" + name;
             runOnUiThread(() -> t.setText(all));
+            if (!getIntent().getBooleanExtra("loop", false)) return;
+            // many short visits, each on a connection of its own, to catch the odd one that gets stuck
+            int good = 0;
+            long worst = 0;
+            StringBuilder bad = new StringBuilder();
+            for (int i = 0; i < 60; i++) {
+                long at = System.nanoTime();
+                String s = get("http://10.0.2.2:8099/loop?n=" + i);
+                long ms = (System.nanoTime() - at) / 1000000;
+                worst = Math.max(worst, ms);
+                if (s.contains("Hello")) good++; else bad.append(i).append(' ').append(s).append("; ");
+            }
+            String sum = all + "\nloop " + good + "/60 worst " + worst + " ms " + bad;
+            runOnUiThread(() -> t.setText(sum));
         }).start();
     }
 
@@ -47,6 +61,7 @@ public final class Probe extends Activity {
             HttpURLConnection c = (HttpURLConnection) new URL(at).openConnection();
             c.setConnectTimeout(9000);
             c.setReadTimeout(9000);
+            c.setRequestProperty("Connection", "close");
             InputStream in = c.getInputStream();
             ByteArrayOutputStream o = new ByteArrayOutputStream();
             byte[] b = new byte[32768];

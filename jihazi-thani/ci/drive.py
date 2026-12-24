@@ -499,6 +499,61 @@ def freeze():
     check("and comes back", "hidden=false" in sh("dumpsys package %s | grep 'User %s:'" % (PROBE, u)))
 
 
+def loop(user, name):
+    """Sixty short visits in a row from an app of one side."""
+    t = time.time()
+    sh("am force-stop --user %s %s" % (user, PROBE))
+    key("KEYCODE_HOME")
+    sh("am start --user %s -n %s/.Probe --ez loop true" % (user, PROBE))
+    wait(r"loop \d+/60", 150)
+    seen = next((x for x in texts() if "loop" in x), on_screen(600))
+    line = next((l for l in seen.split("\n") if l.startswith("loop")), seen[:200])
+    first = "ok" if "Hello" in seen and "big 3000000" in seen else seen[:300]
+    say("  %s: %s | first visit: %s | the site saw %d of 60" % (name, line, first, len(server.hits("/loop", t))))
+    return "loop 60/60" in seen and first == "ok"
+
+
+def steady():
+    say("== steadiness")
+    u = (spaces() or [""])[0]
+    if not check("there is a space to try", u):
+        return
+    direct = loop("0", "the phone's own Wi-Fi, without us")
+    fresh(u)
+    tab("العنوان")
+    top()
+    if not find("^أوقف الاتصال المستقل$"):
+        tap("^بيانات الشريحة$", 8, 3, last=True)
+        wait("^أوقف الاتصال المستقل$", 25)
+    cell = [loop(u, "through the link over the SIM") for _ in range(2)]
+    check("every visit over the SIM arrives", all(cell), cell)
+    fresh(u)
+    tab("العنوان")
+    top()
+    tap("^واي فاي بعنوان مستقل$", 8, 3)
+    time.sleep(2)
+    if find("^اسمح$"):
+        tap("^اسمح$")
+        time.sleep(1.5)
+        tap("(?i)While using the app", 8, 0)
+        time.sleep(4)
+    tap("AndroidWifi")
+    time.sleep(1)
+    tap("^اتصل$", 5, 2)
+    time.sleep(5)
+    if find("^Connect$"):
+        tap("^Connect$", 8, 0)
+    wait("^أوقف الاتصال المستقل$", 40)
+    time.sleep(3)
+    air = [loop(u, "through the link over Wi-Fi") for _ in range(3)]
+    check("every visit over Wi-Fi arrives", all(air) or not direct, air)
+    fresh(u)
+    tab("العنوان")
+    top()
+    tap("^أوقف الاتصال المستقل$", 8, 2)
+    time.sleep(3)
+
+
 def insidewifi():
     say("== the space on a Wi-Fi link of its own")
     u = (spaces() or [""])[0]
@@ -751,7 +806,7 @@ def arabic():
         say("  wireless:", on_screen(1500))
 
 
-ALL = [first, web, wifi, picks, nodata, create, copy, lock, freeze, insidewifi, wipe, wireless, taken, night, arabic]
+ALL = [first, web, wifi, picks, nodata, create, copy, lock, freeze, steady, insidewifi, wipe, wireless, taken, night, arabic]
 adb("wait-for-device")
 sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; svc power stayon true; input keyevent 82")
 sh("settings put secure show_ime_with_hard_keyboard 0; settings put system screen_off_timeout 1800000")

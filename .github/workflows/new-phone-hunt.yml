@@ -31,25 +31,6 @@ jobs:
         run: set -o pipefail; cd core && go vet . && sudo -E env "PATH=$PATH" go test -count=1 -v . | grep -vE '^=== '
       - name: App, its unit tests and lint
         run: ./gradlew --console=plain :app:assembleDebug :app:assembleRelease :app:assembleTrial :app:testDebugUnitTest :app:lintDebug :probe:assembleDebug
-      - name: What a 64-bit ARM processor lets an app read
-        run: |
-          cat > /tmp/reads.c <<'C'
-          #include <stdio.h>
-          #include <string.h>
-          #include <sys/auxv.h>
-          #define READ(name, code) if (!strcmp(v[1], name)) { unsigned long x = 0; __asm__ volatile(code : "=r"(x)); printf("%s: read, %lx\n", name, x); return 0; }
-          int main(int c, char **v) {
-              if (c < 2) { printf("hwcap %lx, hwcap2 %lx\n", getauxval(AT_HWCAP), getauxval(AT_HWCAP2)); return 0; }
-              READ("dczid_el0", "mrs %0, dczid_el0")
-              READ("cntvct_el0", "mrs %0, cntvct_el0")
-              READ("cntfrq_el0", "mrs %0, cntfrq_el0")
-              READ("isb", "isb\n mov %0, #1")
-              READ("yield", "yield\n mov %0, #1")
-              return 1;
-          }
-          C
-          $(ls -d $ANDROID_HOME/ndk/*/toolchains/llvm/prebuilt/*/bin | tail -1)/aarch64-linux-android28-clang -static -o apks-reads /tmp/reads.c
-          mkdir -p app/build/outputs/apk/reads && mv apks-reads app/build/outputs/apk/reads/app-reads.apk && file app/build/outputs/apk/reads/app-reads.apk
       - uses: actions/upload-artifact@v7
         with:
           name: apks
@@ -65,15 +46,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: updates, android: '29', build: debug, steps: prepare create copy sim updates}
-          - {what: updates, android: '31', build: debug, steps: prepare create copy sim updates}
-          - {what: updates, android: '33', build: debug, steps: prepare create copy sim updates}
-          - {what: updates, android: '34', build: debug, steps: prepare create copy sim updates}
-          - {what: updates, android: '35', build: debug, steps: prepare create copy sim updates}
-          - {what: updates, android: '36', build: trial, steps: prepare create copy sim updates}
-          - {what: "a VPN app's updates", android: '34', build: debug, steps: prepare create copy file carrier_updates}
-          - {what: "a VPN app's updates", android: '35', build: debug, steps: prepare create copy file carrier_updates}
-          - {what: "a VPN app's updates", android: '36', build: trial, steps: prepare create copy file carrier_updates}
+          - {what: restarts, android: '28', build: release, steps: prepare create copy sim starts}
+          - {what: restarts, android: '29', build: debug, steps: prepare create copy sim starts}
+          - {what: restarts, android: '30', build: debug, steps: prepare create copy sim starts}
+          - {what: restarts, android: '31', build: debug, steps: prepare create copy sim starts}
+          - {what: restarts, android: '33', build: debug, steps: prepare create copy sim starts}
+          - {what: restarts, android: '34', build: debug, steps: prepare create copy sim starts}
+          - {what: restarts, android: '35', build: debug, steps: prepare create copy sim starts}
+          - {what: restarts, android: '36', build: trial, steps: prepare create copy sim starts}
+          - {what: restarts, android: '37.0', build: debug, steps: prepare create copy sim starts}
+          - {what: restarts, android: '37.2', build: debug, steps: prepare create copy sim starts}
+          - {what: the 64-bit ARM core on a translator, android: '34', build: debug, abi: arm64-v8a, steps: prepare create copy sim server server_lost}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7
@@ -105,11 +88,6 @@ jobs:
               sleep 1
           done
           $ANDROID_HOME/platform-tools/adb shell getprop ro.build.fingerprint || { tail -50 /tmp/emulator.log; exit 1; }
-      - name: What the translator lets an app read
-        if: matrix.abi == 'arm64-v8a'
-        run: |
-          adb push apks/app/build/outputs/apk/reads/app-reads.apk /data/local/tmp/reads && adb shell chmod 755 /data/local/tmp/reads
-          for r in '' dczid_el0 isb yield cntvct_el0 cntfrq_el0; do echo "== $r"; adb shell "/data/local/tmp/reads $r; echo ended with \$?"; done
       - name: Try it out
         run: |
           sleep 15
@@ -150,7 +128,8 @@ jobs:
       - name: Android
         run: |
           uname -r; sudo apt-get update -q > /dev/null
-          sudo apt-get install -y -q "linux-modules-extra-$(uname -r)" 2>&1 | tail -2; sudo apt-get install -y -q adb 2>&1 | tail -1
+          sudo apt-get install -y -q adb 2>&1 | tail -1
+          sudo modprobe tun; ls -l /dev/net/tun
           sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; lsmod | grep binder; grep binder /proc/filesystems; grep -i -E 'binder|ashmem|memfd' /boot/config-$(uname -r)
           for f in managed_users device_admin; do
               echo "<permissions><feature name=\"android.software.$f\" /></permissions>" > /tmp/android.software.$f.xml; chmod 644 /tmp/android.software.$f.xml
@@ -166,6 +145,8 @@ jobs:
               sleep 2
           done
           docker ps -a; docker logs phone 2>&1 | tail -20
+          # What a container does not have by itself, and every phone has: the device a VPN is made of.
+          docker exec phone sh -c 'ls -l /dev/tun /dev/net/tun; [ -e /dev/tun ] || { mknod /dev/tun c 10 200 && chown system:vpn /dev/tun && chmod 660 /dev/tun; }; ls -l /dev/tun'
           adb devices; adb shell 'getprop ro.build.fingerprint; getprop ro.product.cpu.abilist; getenforce; id; pm list users'
           adb shell pm list features | grep -E 'managed|admin|wifi|ethernet|telephony'
           adb shell pm list packages | grep -iE 'provision|settings|documentsui|packageinstaller|launcher|webview|browser'
@@ -173,9 +154,7 @@ jobs:
       - name: Try it out
         run: |
           sed -i 's/10\.0\.2\.2/172.17.0.1/' /tmp/server.conf
-          adb push apks/app/build/outputs/apk/reads/app-reads.apk /data/local/tmp/reads && adb shell chmod 755 /data/local/tmp/reads
-          for r in '' dczid_el0 isb yield cntvct_el0 cntfrq_el0; do adb shell "/data/local/tmp/reads $r; echo ended with \$?"; done
-          timeout 1800 python3 -u trial/trial.py --app apks/app/build/outputs/apk/debug/app-debug.apk \
+          timeout 1800 python3 -u trial/trial.py --app apks/app/build/outputs/apk/release/app-release.apk \
               --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
               --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on' \
               prepare create copy locked server server_lost

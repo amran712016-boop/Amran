@@ -77,8 +77,9 @@ final class AddressCard {
         Address.Source s = Address.source(screen);
         boolean none = s == Address.Source.NONE, on = connected();
         String now = s + Address.detail(screen) + Lookup.ofApps(networks) + Lookup.ofModem(networks) + Tunnel.times;
-        long fresh = ours == null ? NO_ANSWER : s == Address.Source.APP ? FRESH_OF_AN_APP : FRESH;
-        if (on && !asking && (!now.equals(askedFor) || SystemClock.elapsedRealtime() - asked > fresh)) ask(now);
+        // Before a source is chosen there is only the modem's to know: the one this phone is not to have.
+        long fresh = (none ? modem : ours) == null ? NO_ANSWER : s == Address.Source.APP ? FRESH_OF_AN_APP : FRESH;
+        if ((on || none) && !asking && (!now.equals(askedFor) || SystemClock.elapsedRealtime() - asked > fresh)) ask(now, s);
         Lookup.Answer a = on && now.equals(askedFor) ? ours : null, m = now.equals(askedFor) ? modem : null;
         boolean same = a != null && m != null && a.ip().equals(m.ip());
 
@@ -92,7 +93,7 @@ final class AddressCard {
         screen.text(R.id.about, about(s, none, on, a, same));
         screen.show(R.id.about, screen.<TextView>findViewById(R.id.about).length() > 0);
         screen.show(R.id.choose, none && !(screen instanceof AddressActivity));
-        screen.show(R.id.modem_row, a != null && m != null);
+        screen.show(R.id.modem_row, m != null && (none || a != null));
         screen.text(R.id.verdict, a == null || m == null ? "" : screen.getString(same ? R.string.address_same : R.string.address_other));
         if (m != null) screen.text(R.id.modem, m.ip());
     }
@@ -110,6 +111,8 @@ final class AddressCard {
     private String about(Address.Source s, boolean none, boolean on, Lookup.Answer a, boolean same) {
         if (none) return screen.getString(Address.locked(screen) ? R.string.address_locked_text : R.string.address_unlocked_text);
         if (same && s == Address.Source.SIM) return screen.getString(modemIsSim ? R.string.address_same_text : R.string.address_same_shared);
+        // (some VPN apps only block advertisements, and a server may be behind that very modem)
+        if (same) return screen.getString(R.string.address_same_source, s == Address.Source.APP ? name(Address.detail(screen)) : Address.detail(screen));
         String via = via(s);
         // Connected, and yet no answer: with a SIM that is nearly always the balance.
         if (on && a == null && !asking && s == Address.Source.SIM) return screen.getString(R.string.sim_no_internet);
@@ -131,11 +134,12 @@ final class AddressCard {
         }
     }
 
-    private void ask(String what) {
+    private void ask(String what, Address.Source s) {
         asking = true;
+        boolean none = s == Address.Source.NONE;
         App.io.execute(() -> {
-            Network here = Lookup.ofApps(networks), there = Lookup.ofModem(networks);
-            Lookup.Answer a = here == null ? null : Lookup.ask(here), m = there == null ? null : Lookup.ask(there);
+            Network here = none ? null : Lookup.ofApps(networks), there = Lookup.ofModem(networks);
+            Lookup.Answer a = here == null ? null : Lookup.ask(here), m = Modem.ask(screen, there, s != Address.Source.APP);
             boolean sim = Lookup.isSim(networks, there);
             App.ui.post(() -> {
                 ours = a;
@@ -145,7 +149,7 @@ final class AddressCard {
                 asked = SystemClock.elapsedRealtime();
                 asking = false;
                 show();
-                if (a == null && watching != null) App.ui.postDelayed(changed, NO_ANSWER + 1_000);
+                if ((none ? m : a) == null && watching != null) App.ui.postDelayed(changed, NO_ANSWER + 1_000);
             });
         });
     }

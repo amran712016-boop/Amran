@@ -24,6 +24,7 @@ a.add_argument("steps", nargs="*")
 args = a.parse_args()
 os.makedirs(args.out, exist_ok=True)
 results, started = [], time.time()
+at_first = {"https": "?"}                                     # what the main phone could reach before anything was done
 
 
 # ---------------------------------------------------------------- the device
@@ -224,8 +225,8 @@ def prepare():
     abi = (re.search(r"primaryCpuAbi=(\S+)", sh(f"dumpsys package {US}")) or [0, ""])[1]
     say("device", sh("getprop ro.build.version.release"), sh("getprop ro.product.model"), "| networks", networks(), "| runs", sh("getprop ro.product.cpu.abilist"), "| core", abi)
     check("the network core of the kind asked for is used", not args.abi or abi == args.abi, abi)
-    r = probe(0, "net")
-    check("the main phone is online (before anything)", can(r, "https", "tcp"), r)
+    at_first.update(probe(0, "net"))
+    check("the main phone is online (before anything)", can(at_first, "https", "tcp"), at_first)
 
 
 # Phones differ: name, how to make this one into such a phone, and how to undo it.
@@ -351,6 +352,8 @@ def create():
     wait(lambda: find("choose"), 10)
     shot("new-phone")
     check("Android locks its internet from the start", carried_by() == (US, "1"), carried_by())
+    check("the card names the modem's address, the one to stay away from", wait(lambda: (find("modem") or {}).get("text") == at_first["https"].split()[-1], 30), words())
+    shot("new-phone-modem")
 
 
 def carried_by():
@@ -941,7 +944,7 @@ def real_vpn():
             say("  ", now[:500])
             shot("real")
         seen = now
-        if "VPN:" + app in sh("dumpsys connectivity | grep 'VPN CONNECTED'"):
+        if "ni{VPN CONNECTED" in sh("dumpsys connectivity | grep -o 'ni{VPN[^}]*}'"):
             time.sleep(5)
             shot("real-connected")
             break

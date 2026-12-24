@@ -104,8 +104,8 @@ public final class AddressActivity extends Screen {
         text(R.id.sim_text, getString(s == Address.Source.SIM && Tunnel.state == Tunnel.State.ON
                 ? R.string.source_sim_another : R.string.source_sim_text));
         // (the app itself may reach the internet before it is connected, the browser may not)
-        text(R.id.vpn_text, getString(s == Address.Source.APP && Address.locked(this) && !card.connected()
-                ? R.string.source_app_sign_in : R.string.source_app_text));
+        text(R.id.vpn_text, getString(s != Address.Source.APP ? R.string.source_app_text
+                : Address.locked(this) && !card.connected() ? R.string.source_app_sign_in : R.string.source_app_another));
 
         LinearLayout servers = findViewById(R.id.server_list);
         servers.removeAllViews();

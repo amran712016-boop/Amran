@@ -36,6 +36,7 @@
     <string name="address_same">العنوان نفسه</string>
     <string name="address_same_text">هاتفك الأساسي على الشريحة أيضًا، فالعنوان واحد. صِله بالواي فاي ليختلفا.</string>
     <string name="address_same_shared">المودم والشريحة يظهران الآن بعنوان واحد. شغّل وضع الطيران ثواني ثم أطفئه، وغالبًا يتغير عنوان الشريحة.</string>
+    <string name="address_same_source">‏«%s» لا يغيّر العنوان. اختر مصدرًا آخر.</string>
     <string name="via_sim">عبر الشريحة</string>
     <string name="via_server">عبر %s</string>
     <string name="first_app">اضغط + لتضيف أول تطبيق</string>
@@ -97,6 +98,7 @@
     <string name="source_server_text">عنوان الخادم الذي تملكه أو تشترك فيه، في أي بلد.</string>
     <string name="source_app">تطبيق VPN</string>
     <string name="source_app_text">مثل Riseup VPN، وهو مجاني وبلا حساب. انسخه من هاتفك إلى هنا ثم اختره.</string>
+    <string name="source_app_another">تريد عنوانًا آخر؟ افتح التطبيق وغيّر الخادم منه.</string>
     <string name="source_app_sign_in">إذا طلب تسجيل الدخول في المتصفح، فاختر الشريحة حتى تسجّل، ثم عد إلى هنا واختره.</string>
     <string name="battery_title">ليبقى متصلًا دائمًا</string>
     <string name="battery_text">اسمح له بالعمل في الخلفية، كي لا يوقفه هاتفك لتوفير البطارية.</string>

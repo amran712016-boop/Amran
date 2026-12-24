@@ -330,7 +330,7 @@ def by_hand(arabic=False):
             say("  Android's window:", now[:400])
             shot("by-hand")
         seen = now
-        if arabic and now not in read:
+        if arabic and asks() and now not in read:
             read.add(now)
             in_arabic()
             continue
@@ -359,7 +359,7 @@ def by_hand(arabic=False):
             sh(f"input tap {(x1 + x2) // 2} {y2 - 30 if y2 - y1 > 200 else (y1 + y2) // 2}")
             time.sleep(3)
             continue
-        for b in ("Settings", "SETTINGS", "Continue", "CONTINUE", "More details", "Install anyway", "Install", "INSTALL", "Don’t send", "Don't send"):
+        for b in ("Only this time", "Settings", "SETTINGS", "Continue", "CONTINUE", "More details", "Install anyway", "Install", "INSTALL", "Don’t send", "Don't send"):
             n = find(b, nodes)
             if n is not None and n["enabled"] == "true":
                 sh("input tap %d %d" % n.xy)

@@ -94,7 +94,12 @@ jobs:
               kill -0 $emulator || { cat /tmp/emulator.log; exit 1; }
               sleep 1
           done
-          $ANDROID_HOME/platform-tools/adb shell getprop ro.build.fingerprint || { tail -50 /tmp/emulator.log; exit 1; }
+          # (adb may lose the device again for a moment right after its start)
+          for i in $(seq 40); do
+              timeout 10 $ANDROID_HOME/platform-tools/adb shell getprop ro.build.fingerprint && exit 0
+              sleep 2
+          done
+          tail -50 /tmp/emulator.log; exit 1
       - name: A VPN app people use
         if: matrix.vpn
         run: |

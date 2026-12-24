@@ -3,6 +3,7 @@ package app.hatif.jadid;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Network;
@@ -13,11 +14,20 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.ParcelFileDescriptor;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
 
 /**
  * Carries all traffic of the new phone's apps to the source of its own address: the SIM, or a WireGuard server.
@@ -41,6 +51,8 @@ public final class Tunnel extends VpnService {
     static volatile String note = "";
     /** How many times it has connected. Each time may give another address. */
     static volatile int times;
+    /** Whether it stands in the place of the VPN app the user has chosen, and leads nowhere: see {@link Deaf}. */
+    static volatile boolean standsIn;
     private static volatile int core;
     private static final Set<Runnable> watchers = new CopyOnWriteArraySet<>();
 
@@ -81,13 +93,42 @@ public final class Tunnel extends VpnService {
     static void watch(Runnable r) {
         watchers.add(r);
         Tunnel t = running;
-        if (t != null) t.work.post(() -> {                // someone is looking now: do not let him wait for the next time
+        if (t != null) t.work.post(() -> {                // someone is looking now, and should not wait for the next time
             if (core != 0 && t.held < 0 && t.since > 0) t.look();
         });
     }
 
     static void unwatch(Runnable r) {
         watchers.remove(r);
+    }
+
+    /**
+     * What a web address answers through the tunnel, as the apps would get it. Android keeps this app itself out of it (see
+     * {@link #builder}), so it goes in by a door of the core's own. Not for the main thread.
+     */
+    static String fetch(URL url) throws IOException {
+        byte[] here = {127, 0, 0, 1};
+        try (Socket s = new Socket()) {
+            s.bind(new InetSocketAddress(InetAddress.getByAddress(here), 0));
+            int port = Core.door(core, s.getLocalPort(), url.getHost() + ":443");
+            if (port == 0) throw new IOException("no way to " + url.getHost());
+            s.setSoTimeout(7_000);
+            s.connect(new InetSocketAddress(InetAddress.getByAddress(here), port), 3_000);
+            try (SSLSocket t = (SSLSocket) HttpsURLConnection.getDefaultSSLSocketFactory().createSocket(s, url.getHost(), 443, true)) {
+                SSLParameters p = t.getSSLParameters();
+                p.setEndpointIdentificationAlgorithm("HTTPS");          // it has to be that very site
+                t.setSSLParameters(p);
+                t.getOutputStream().write(("GET " + url.getFile() + " HTTP/1.1\r\nHost: " + url.getHost()
+                        + "\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                InputStream in = t.getInputStream();
+                byte[] b = new byte[1024];
+                for (int n; (n = in.read(b)) > 0 && out.size() < 16_384; ) out.write(b, 0, n);
+                String[] parts = out.toString(StandardCharsets.UTF_8.name()).split("\r\n\r\n", 2);
+                if (parts.length < 2 || !parts[0].matches("(?s)HTTP/1\\.[01] 200\\b.*")) throw new IOException(parts[0].split("\r\n", 2)[0]);
+                return parts[1];
+            }
+        }
     }
 
     static String describe() {
@@ -148,22 +189,18 @@ public final class Tunnel extends VpnService {
 
     private void connect() {
         forget();
-        long wait = Deaf.wait(this);
-        if (wait > 0) {
-            set(State.WAITING, "");
-            work.postDelayed(this::connect, LATER, Math.min(wait, 1_000));
-            return;
-        }
         int id = started, oldCore = core, oldHeld = held;
         core = 0;
         held = -1;
+        standsIn = false;
         switch (Phone.off(this) ? Address.Source.NONE : Address.source(this)) {
             case SIM -> sim();
             case SERVER -> server();
-            case APP -> {                               // for a moment, in that app's place: see Deaf
+            case APP -> {                               // for a moment, in that app's place
                 held = establish(plain());
                 set(State.OFF, "");
-                if (held < 0) stopSelf(id);
+                standsIn = held >= 0;
+                if (!standsIn) stopSelf(id);
             }
             case NONE -> {
                 set(State.OFF, "");
@@ -180,6 +217,7 @@ public final class Tunnel extends VpnService {
         int oldCore = core, oldHeld = held;
         core = 0;
         held = -1;
+        standsIn = false;
         close(oldCore, oldHeld);
     }
 
@@ -206,6 +244,12 @@ public final class Tunnel extends VpnService {
                         new Intent(this, AddressActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                         PendingIntent.FLAG_IMMUTABLE));
         if (Build.VERSION.SDK_INT >= 29) b.setMetered(false);    // (it still counts as metered over the SIM)
+        try {
+            // Its own traffic is what carries the tunnel. And inside it, this app might be deaf after an update: see Deaf.
+            b.addDisallowedApplication(getPackageName());
+        } catch (PackageManager.NameNotFoundException e) {
+            throw new IllegalStateException(e);
+        }
         return b;
     }
 
@@ -298,13 +342,13 @@ public final class Tunnel extends VpnService {
     }
 
     private int establish(WgConfig config) {
-        Builder b = builder(config.mtu > 0 ? config.mtu : 1280);
+        Builder b = builder(config.mtu());
         try {
             for (String a : config.addresses) {
                 String[] p = a.split("/");
                 b.addAddress(p[0], Integer.parseInt(p[1]));
             }
-            for (String a : config.dns) if (config.six() || !a.contains(":")) b.addDnsServer(a);
+            for (String a : config.servers()) b.addDnsServer(a);
             b.addRoute("0.0.0.0", 0);
             if (config.six()) b.addRoute("::", 0);      // also when the server does not carry it: better lost than leaked
         } catch (IllegalArgumentException e) {          // an address Android does not take
@@ -325,7 +369,8 @@ public final class Tunnel extends VpnService {
         }
         int fd = held;
         held = -1;
-        core = Core.startWireGuard(this, fd, config.settings(ip));
+        core = Core.startWireGuard(this, fd, config.mtu(), String.join(" ", config.addresses), String.join(" ", config.servers()),
+                config.settings(ip));
         if (core == 0) {
             set(State.OFF, getString(R.string.tunnel_failed));
             return;

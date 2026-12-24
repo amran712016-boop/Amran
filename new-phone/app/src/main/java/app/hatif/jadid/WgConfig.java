@@ -105,6 +105,17 @@ final class WgConfig {
         }
     }
 
+    int mtu() {
+        return mtu > 0 ? mtu : 1280;
+    }
+
+    /** The DNS servers that can be reached from the addresses it has. */
+    List<String> servers() {
+        List<String> l = new ArrayList<>();
+        for (String s : dns) if (six() || !s.contains(":")) l.add(s);
+        return l;
+    }
+
     boolean six() {
         for (String a : addresses) if (a.contains(":")) return true;
         return false;

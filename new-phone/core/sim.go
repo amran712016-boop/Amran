@@ -219,6 +219,13 @@ func (m *sim) control(u *uplink) func(string, string, syscall.RawConn) error {
 	}
 }
 
+func (m *sim) reach(ctx context.Context, to string) (net.Conn, error) {
+	u := m.up.Load()
+	return dialer(func(ctx context.Context, network string, to netip.AddrPort) (net.Conn, error) {
+		return m.dialer(u).DialContext(ctx, network, to.String())
+	}).reach(ctx, "ip4", u.dns, to)
+}
+
 // ---------------------------------------------------------------- TCP
 
 type tcpPair struct {

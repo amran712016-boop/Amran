@@ -414,3 +414,99 @@ func TestDNSGoesToTheSIMsServers(t *testing.T) {
 		t.Fatal("nothing should listen for encrypted DNS")
 	}
 }
+
+// names is a DNS server that knows one address, and answers every question with it.
+func names(t *testing.T, c net.PacketConn, ip string) {
+	go func() {
+		b := make([]byte, 512)
+		for {
+			n, from, err := c.ReadFrom(b)
+			if err != nil {
+				return
+			}
+			end := 12
+			for end < n && b[end] != 0 {
+				end += int(b[end]) + 1
+			}
+			a := append([]byte{b[0], b[1], 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0}, b[12:end+5]...)
+			a = append(a, 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4)
+			a = append(a, netip.MustParseAddr(ip).AsSlice()...)
+			c.WriteTo(a, from)
+		}
+	}()
+	t.Cleanup(func() { c.Close() })
+}
+
+// through asks url by way of the door of tunnel, as the app does: from a port it already holds.
+func through(t *testing.T, w tunnel, url, to string) (string, error) {
+	t.Helper()
+	free, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := free.Addr().(*net.TCPAddr)
+	free.Close()
+	port, err := door(w, from.Port, to)
+	if err != nil {
+		return "", err
+	}
+	// Another app is quicker, and gets nothing.
+	if c, err := net.Dial("tcp4", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+		c.SetDeadline(time.Now().Add(3 * time.Second))
+		fmt.Fprintf(c, "GET / HTTP/1.0\r\n\r\n")
+		if b, _ := io.ReadAll(c); len(b) > 0 {
+			t.Fatalf("another app got through the door: %q", b)
+		}
+		c.Close()
+	}
+	d := net.Dialer{LocalAddr: from, Timeout: time.Second}
+	c := http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
+		Dial: func(string, string) (net.Conn, error) { return d.Dial("tcp4", fmt.Sprintf("127.0.0.1:%d", port)) }}}
+	r, err := c.Get(url)
+	if err != nil {
+		return "", err
+	}
+	defer r.Body.Close()
+	b, err := io.ReadAll(r.Body)
+	return string(b), err
+}
+
+// What this app asks for itself uses the SIM and the SIM's DNS servers, and nothing else.
+func TestDoorThroughTheSIM(t *testing.T) {
+	var tied atomic.Int32
+	p := newPhone(t, func(h uint64, _ int) error {
+		if h != 7 {
+			t.Errorf("tied to network %d", h)
+		}
+		tied.Add(1)
+		return nil
+	})
+	host := hostAddress(t)
+	l, err := net.Listen("tcp4", host+":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "seen "+r.Host) }))
+	port := l.Addr().(*net.TCPAddr).Port
+	if _, err := through(t, p.sim, "http://which.example/", fmt.Sprintf("which.example:%d", port)); err == nil {
+		t.Fatal("it got out before there was a network")
+	}
+	silent, _ := net.ListenPacket("udp4", "127.0.0.1:0")
+	defer silent.Close()
+	server, _ := net.ListenPacket("udp4", "127.0.0.1:0")
+	names(t, server, host)
+	p.sim.setUplink(7, []netip.AddrPort{
+		netip.MustParseAddrPort(silent.LocalAddr().String()), netip.MustParseAddrPort(server.LocalAddr().String())})
+	start := time.Now()
+	if got, err := through(t, p.sim, "http://which.example/", fmt.Sprintf("which.example:%d", port)); err != nil || got != "seen which.example" {
+		t.Fatalf("%q, %v", got, err)
+	}
+	if d := time.Since(start); d > time.Second || tied.Load() < 3 {
+		t.Fatalf("it took %v with %d sockets tied to the SIM", d, tied.Load())
+	}
+	p.sim.setUplink(0, nil)
+	if _, err := through(t, p.sim, "http://which.example/", fmt.Sprintf("%s:%d", host, port)); err == nil {
+		t.Fatal("it got out without the SIM")
+	}
+}

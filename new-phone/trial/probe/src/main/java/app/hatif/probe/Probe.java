@@ -70,6 +70,7 @@ public final class Probe extends Activity {
                 case "self" -> self(r);
                 case "copy" -> getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", with));
                 case "write" -> write(r, with);
+                case "work" -> Dawn.Work.begin(this);
                 default -> r.put("error", "what?");
             }
             String json = new JSONObject(r).toString();

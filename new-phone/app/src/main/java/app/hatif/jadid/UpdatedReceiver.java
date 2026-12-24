@@ -11,7 +11,6 @@ public final class UpdatedReceiver extends BroadcastReceiver {
     public void onReceive(Context c, Intent i) {
         if (!Intent.ACTION_MY_PACKAGE_REPLACED.equals(i.getAction())) return;
         Log.i("NewPhone", "updated to " + BuildConfig.VERSION_NAME);
-        Deaf.told();
         if (!Phone.owner(c) || Address.source(c) == Address.Source.APP) return;
         // Android starts the tunnel again, unless it has not even noticed yet that it was gone.
         PendingResult busy = goAsync();

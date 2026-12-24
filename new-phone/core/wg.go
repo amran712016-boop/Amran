@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -13,7 +16,11 @@ import (
 
 // wireguard carries the traffic of the new phone's apps to a WireGuard server, whose address the internet then sees.
 type wireguard struct {
-	dev *device.Device
+	dev       *device.Device
+	apps      *shared
+	addresses []netip.Addr
+	dns       []netip.AddrPort
+	mtu       int
 }
 
 // sockets is what WireGuard's sockets offer on Android only, for the reason they are needed here.
@@ -52,14 +59,15 @@ func (o *outside) each(do func(fd int)) {
 }
 
 // startWireGuard takes over fd. settings are in WireGuard's own "uapi" form; addresses in them are already resolved.
-// protect is only called before startWireGuard returns.
-func startWireGuard(fd int, settings string, protect func(fd int)) (*wireguard, error) {
+// addresses, dns and mtu are those of the interface. protect is only called before startWireGuard returns.
+func startWireGuard(fd, mtu int, addresses, dns, settings string, protect func(fd int)) (*wireguard, error) {
 	t, _, err := tun.CreateUnmonitoredTUNFromFD(fd)
 	if err != nil {
 		unix.Close(fd)
 		return nil, err
 	}
-	dev := device.NewDevice(t, &outside{conn.NewStdNetBind(), protect}, &device.Logger{Verbosef: device.DiscardLogf, Errorf: logf})
+	apps := share(t)
+	dev := device.NewDevice(apps, &outside{conn.NewStdNetBind(), protect}, &device.Logger{Verbosef: device.DiscardLogf, Errorf: logf})
 	if err = dev.IpcSet(settings); err == nil {
 		dev.DisableSomeRoamingForBrokenMobileSemantics()
 		err = dev.Up()
@@ -68,7 +76,27 @@ func startWireGuard(fd int, settings string, protect func(fd int)) (*wireguard, 
 		dev.Close()
 		return nil, err
 	}
-	return &wireguard{dev}, nil
+	w := &wireguard{dev: dev, apps: apps, dns: servers(dns), mtu: mtu}
+	for _, a := range strings.Fields(addresses) {
+		if p, err := netip.ParsePrefix(a); err == nil {
+			w.addresses = append(w.addresses, p.Addr())
+		}
+	}
+	return w, nil
+}
+
+// servers reads addresses with spaces between them, as DNS servers.
+func servers(text string) (all []netip.AddrPort) {
+	for _, s := range strings.Fields(text) {
+		if a, err := netip.ParseAddr(s); err == nil {
+			all = append(all, netip.AddrPortFrom(a, 53))
+		}
+	}
+	return
+}
+
+func (w *wireguard) reach(ctx context.Context, to string) (net.Conn, error) {
+	return w.apps.reach(ctx, w.addresses, w.dns, w.mtu, to)
 }
 
 // stats is "last handshake (unix seconds, 0 for never), bytes sent, bytes received".
@@ -101,5 +129,7 @@ func (m *sim) stats() string {
 
 type tunnel interface {
 	stats() string
+	// reach connects to an address outside through this tunnel, as the apps' own connections do.
+	reach(ctx context.Context, to string) (net.Conn, error)
 	close()
 }

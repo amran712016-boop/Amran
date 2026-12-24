@@ -26,11 +26,20 @@ final class Lookup {
 
     private Lookup() {}
 
-    /** Null when nobody answered. Not for the main thread. */
+    /** How a question gets out: over a network of Android's, or through this app's own tunnel ({@link Tunnel#fetch}). */
+    interface Way {
+        String get(URL url) throws IOException;
+    }
+
     static Answer ask(Network n) {
+        return ask(url -> get(n, url));
+    }
+
+    /** Null when nobody answered. Not for the main thread. */
+    static Answer ask(Way way) {
         for (String url : ASK) {
             try {
-                Answer a = read(get(n, new URL(url)));
+                Answer a = read(way.get(new URL(url)));
                 if (a != null) return a;
             } catch (IOException | SecurityException e) {
                 continue;
@@ -69,7 +78,10 @@ final class Lookup {
         }
     }
 
-    /** The network the new phone's apps use now, or null while their internet is blocked. */
+    /**
+     * The network of the VPN app that carries the new phone's apps, or null while it is not connected. This app's own tunnel
+     * is not seen here, because this app itself stays outside of it.
+     */
     static Network ofApps(ConnectivityManager m) {
         Network n = m.getActiveNetwork();
         NetworkCapabilities c = n == null ? null : m.getNetworkCapabilities(n);

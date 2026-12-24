@@ -48,7 +48,7 @@ final class Phone {
 
     /**
      * True in any phone-within-the-phone: the one we created, or one that came with the device (Samsung's Secure
-     * Folder, Xiaomi's Second Space, Android 15's Private Space) where the user installed this app himself.
+     * Folder, Xiaomi's Second Space, Android 15's Private Space) where the user has installed this app.
      */
     static boolean inside(Context c) {
         if (Process.myUid() / 100_000 != 0 || owner(c)) return true;

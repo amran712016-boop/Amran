@@ -59,9 +59,8 @@ jobs:
           - {android: '36', build: trial}
           - {android: '37.0', build: debug}
           - {android: '37.2', build: debug}
-          # The network cores of real phones, which these images can run too
+          # The network core of older phones, which this image can run too
           - {android: '30', build: release, abi: armeabi-v7a}
-          - {android: '34', build: release, abi: arm64-v8a}
           - {android: '34', build: debug, vpn: ch.protonvpn.android}
           - {android: '34', build: debug, vpn: se.leap.riseupvpn}
     continue-on-error: ${{ matrix.vpn != null }}
@@ -131,3 +130,65 @@ jobs:
         with:
           name: trial-${{ matrix.android }}${{ matrix.vpn && '-' }}${{ matrix.vpn }}${{ matrix.abi && '-' }}${{ matrix.abi }}
           path: /tmp/shots
+
+  # The processor nearly every phone has. The emulator only imitates it, and badly, so here Android runs in a container.
+  arm:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: {android: ['12.0.0_64only', '14.0.0_64only']}
+    name: A real 64-bit ARM processor, Android ${{ matrix.android }}, release build
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: {go-version-file: new-phone/core/go.mod, cache: false}
+      - name: Network core, tested on a real tun interface
+        run: set -o pipefail; cd core && sudo -E env "PATH=$PATH" go test -count=1 -v . | grep -vE '^=== '
+      - uses: actions/download-artifact@v8
+        with: {name: apks, path: new-phone/apks}
+      - name: WireGuard server
+        run: |
+          sudo apt-get install -y -q wireguard-tools imagemagick > /dev/null 2>&1
+          trial/server.sh up /tmp/server.conf && sudo wg show wg-trial && curl -sS --retry 20 --retry-connrefused --retry-delay 1 -m 40 http://10.66.66.1:8080/
+          sed -i 's/10\.0\.2\.2/172.17.0.1/' /tmp/server.conf      # (this machine, as a container sees it)
+      - name: Android
+        run: |
+          sudo apt-get update -q > /dev/null && sudo apt-get install -y -q adb 2>&1 | tail -1
+          sudo modprobe tun && sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          # Every phone has these two, and this image does not say so.
+          for f in managed_users device_admin; do
+              echo "<permissions><feature name=\"android.software.$f\" /></permissions>" > /tmp/android.software.$f.xml; chmod 644 /tmp/android.software.$f.xml
+          done
+          docker run -d --privileged --name phone -p 127.0.0.1:7555:5555 \
+              -v /tmp/android.software.managed_users.xml:/vendor/etc/permissions/android.software.managed_users.xml:ro \
+              -v /tmp/android.software.device_admin.xml:/vendor/etc/permissions/android.software.device_admin.xml:ro \
+              redroid/redroid:${{ matrix.android }}-latest androidboot.redroid_width=1080 androidboot.redroid_height=2340 androidboot.redroid_dpi=440 androidboot.redroid_gpu_mode=guest
+          adb start-server
+          for i in $(seq 90); do
+              adb connect localhost:7555 > /dev/null
+              [ "$(timeout 5 adb shell getprop sys.boot_completed 2> /dev/null)" = 1 ] && break
+              sleep 2
+          done
+          # What a VPN is made of: a container has it under another name.
+          docker exec phone sh -c '[ -e /dev/tun ] || { mknod /dev/tun c 10 200 && chown system:vpn /dev/tun && chmod 660 /dev/tun; }; ls -l /dev/tun'
+          adb shell 'getprop ro.build.fingerprint; getprop ro.product.cpu.abilist' || { docker logs phone 2>&1 | tail -50; exit 1; }
+      - name: Try it out
+        run: |
+          app=apks/app/build/outputs/apk/release/app-release.apk
+          if [ -f release/new-phone.apk ]; then app=release/new-phone.apk; fi
+          sha256sum $app
+          # (it has neither a SIM nor Android's own file list)
+          timeout 1800 python3 -u trial/trial.py --app $app \
+              --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
+              --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on' \
+              prepare create copy locked server server_lost
+      - name: Screens
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p /tmp/shots; timeout 30 adb logcat -d > /tmp/shots/log.txt || true
+          for f in /tmp/shots/*.png; do
+              convert "$f" -resize 540x -quality 72 "${f%.png}.jpg" 2> /dev/null && base64 -w 3000 "${f%.png}.jpg" | sed "s|^|SHOT $(basename "$f" .png) |"
+          done
+          grep -E "app.hatif|NewPhone|ManagedProvisioning|ActivityManager: (Killing|Process).*hatif|Vpn( |:)|AndroidRuntime" /tmp/shots/log.txt | tail -n 400 | cut -c1-260

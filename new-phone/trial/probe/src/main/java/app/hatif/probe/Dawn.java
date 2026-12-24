@@ -1,6 +1,11 @@
 package app.hatif.probe;
 
+import android.app.job.JobInfo;
+import android.app.job.JobParameters;
+import android.app.job.JobScheduler;
+import android.app.job.JobService;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.net.ConnectivityManager;
@@ -17,29 +22,51 @@ import java.net.SocketTimeoutException;
 
 /**
  * An app that is awake from the first moment in which Android lets any app run after a restart, and tries at once and
- * without a pause to get out: over whatever Android gives it, and over each network by name. It logs every change.
+ * without a pause to get out: over whatever Android gives it, and over each network by name. It logs every change: as
+ * "dawn" in the new phone, and as "main" in the main phone, to compare.
  */
 public final class Dawn extends BroadcastReceiver {
+    private static final String WHERE = Process.myUid() / 100_000 == 0 ? "main " : "dawn ";
     private static boolean running;
 
     @Override
     public void onReceive(Context c, Intent i) {
-        if (Process.myUid() / 100_000 == 0) return;              // only what is in the new phone
-        Log.i("PROBE", "dawn " + SystemClock.elapsedRealtime() + " told " + i.getAction());
+        begin(c, i.getAction());
+    }
+
+    static synchronized void begin(Context c, String who) {
+        Log.i("PROBE", WHERE + SystemClock.elapsedRealtime() + " told by " + who);
         if (running) return;
         running = true;
-        PendingResult busy = goAsync();
         Context app = c.getApplicationContext();
         long end = SystemClock.elapsedRealtime() + 40_000;
         new Thread(() -> {
             watch(app, false, end);
-            Log.i("PROBE", "dawn " + SystemClock.elapsedRealtime() + " over");
+            Log.i("PROBE", WHERE + SystemClock.elapsedRealtime() + " over");
         }).start();
         new Thread(() -> watch(app, true, end)).start();
-        new Thread(() -> {
-            SystemClock.sleep(8_000);
-            busy.finish();
-        }).start();
+    }
+
+    /**
+     * Work that was going on when the device went down. Android lets it go on as soon as it is up again, long before it
+     * tells the apps that it is.
+     */
+    public static final class Work extends JobService {
+        static void begin(Context c) {
+            c.getSystemService(JobScheduler.class).schedule(new JobInfo.Builder(1, new ComponentName(c, Work.class))
+                    .setPersisted(true).setOverrideDeadline(0).build());
+        }
+
+        @Override
+        public boolean onStartJob(JobParameters p) {
+            Dawn.begin(this, "its work");
+            return true;                                         // (and it never says that it is done)
+        }
+
+        @Override
+        public boolean onStopJob(JobParameters p) {
+            return true;
+        }
     }
 
     private static void watch(Context c, boolean around, long end) {
@@ -56,7 +83,7 @@ public final class Dawn extends BroadcastReceiver {
                     if (!t.contains("vpn")) s.append("around by ").append(t).append(": ").append(question(n)).append("; ");
                 }
             }
-            if (!s.toString().equals(last)) Log.i("PROBE", "dawn " + at + " " + s);
+            if (!s.toString().equals(last)) Log.i("PROBE", WHERE + at + " " + s);
             last = s.toString();
             SystemClock.sleep(40);
         }

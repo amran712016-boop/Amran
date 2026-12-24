@@ -67,9 +67,11 @@ final class AddressCard {
     }
 
     boolean connected() {
-        Address.Source s = Address.source(screen);
-        if (s == Address.Source.NONE || Address.curing() || Lookup.ofApps(networks) == null) return false;
-        return s == Address.Source.APP || Tunnel.state == Tunnel.State.ON;
+        return switch (Address.source(screen)) {
+            case NONE -> false;
+            case SIM, SERVER -> Tunnel.state == Tunnel.State.ON;
+            case APP -> !Address.curing() && Lookup.ofApps(networks) != null;
+        };
     }
 
     private void show() {
@@ -138,8 +140,9 @@ final class AddressCard {
         asking = true;
         boolean none = s == Address.Source.NONE;
         App.io.execute(() -> {
-            Network here = none ? null : Lookup.ofApps(networks), there = Lookup.ofModem(networks);
-            Lookup.Answer a = here == null ? null : Lookup.ask(here), m = Modem.ask(screen, there, s != Address.Source.APP);
+            Network its = s == Address.Source.APP ? Lookup.ofApps(networks) : null, there = Lookup.ofModem(networks);
+            Lookup.Answer a = none ? null : s != Address.Source.APP ? Lookup.ask(Tunnel::fetch) : its == null ? null : Lookup.ask(its);
+            Lookup.Answer m = Modem.ask(screen, there, s != Address.Source.APP);
             boolean sim = Lookup.isSim(networks, there);
             App.ui.post(() -> {
                 ours = a;

@@ -29,15 +29,20 @@ public final class InstallActivity extends Screen {
     private String pkg;
     private String[] files;
     private Uri file;
-    private boolean system, started;
-    private boolean asked;                                       // whether the user has been to Android's switch
+    private boolean system, started, inFront;
     private int session = -1;
+    private Intent question;                                     // Android's own window, until it can be shown
+    private boolean asked;                                       // whether it has been, and nothing is known since
+    private final Runnable unanswered = this::unanswered;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         setContentView(R.layout.install);
-        tap(R.id.close, this::finish);
+        tap(R.id.close, () -> {
+            abandon();
+            finish();
+        });
         open = this;
         take(getIntent());
     }
@@ -45,7 +50,8 @@ public final class InstallActivity extends Screen {
     @Override
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
-        if (started && session >= 0) return;                      // one at a time: this one first
+        if (started && session >= 0 && !asked) return;            // one at a time: this one first
+        abandon();
         take(i);
         begin();
     }
@@ -53,7 +59,17 @@ public final class InstallActivity extends Screen {
     @Override
     protected void onResume() {
         super.onResume();
+        inFront = true;
         if (!started) begin();
+        else if (question != null) put();
+        else if (asked) App.ui.postDelayed(unanswered, 2_500);
+    }
+
+    @Override
+    protected void onPause() {
+        inFront = false;
+        App.ui.removeCallbacks(unanswered);
+        super.onPause();
     }
 
     @Override
@@ -63,7 +79,8 @@ public final class InstallActivity extends Screen {
     }
 
     private void take(Intent i) {
-        started = false;
+        started = asked = false;
+        question = null;
         system = i.getBooleanExtra("system", false);
         pkg = i.getStringExtra("package");
         files = i.getStringArrayExtra("files");
@@ -100,7 +117,7 @@ public final class InstallActivity extends Screen {
             finish();
             return;
         }
-        if (!asked && !getPackageManager().canRequestPackageInstalls()) {
+        if (!getPackageManager().canRequestPackageInstalls()) {
             permit();
             return;
         }
@@ -133,16 +150,11 @@ public final class InstallActivity extends Screen {
         });
     }
 
-    /**
-     * Android's own switch, once: this app may offer apps for installing. Whoever leaves it as it was is not sent there
-     * again: newer versions then ask before each app, and the others say themselves what is missing.
-     */
+    /** Android's own switch, once: this app may offer apps for installing. Nothing can be installed before. */
     private void permit() {
         status(R.string.install_permit, false);
-        button(R.string.install_permit_button, () -> {
-            asked = true;
-            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", getPackageName(), null)));
-        });
+        button(R.string.install_permit_button, () -> startActivity(
+                new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", getPackageName(), null))));
     }
 
     private void copy() {
@@ -214,10 +226,12 @@ public final class InstallActivity extends Screen {
             int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
             if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 a.status(R.string.install_confirm, true);
-                a.startActivity(i.<Intent>getParcelableExtra(Intent.EXTRA_INTENT));
+                a.question = i.getParcelableExtra(Intent.EXTRA_INTENT);
+                if (a.inFront) a.put();                           // (Android shows no window for an app that is not)
                 return;
             }
             a.session = -1;
+            a.asked = false;
             if (status == PackageInstaller.STATUS_SUCCESS) {
                 a.pkg = i.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME);
                 a.done();
@@ -226,6 +240,35 @@ public final class InstallActivity extends Screen {
                 a.failed(status);
             }
         }
+    }
+
+    private void put() {
+        Intent i = question;
+        question = null;
+        asked = true;
+        startActivity(i);
+    }
+
+    /**
+     * Android's window is gone, and nobody has said what the user chose. Some never do, such as the one that only explains
+     * that it is forbidden. (If it is installed after all, the sheet still says so.)
+     */
+    private void unanswered() {
+        PackageInstaller.SessionInfo s = getPackageManager().getPackageInstaller().getSessionInfo(session);
+        if (s == null) return;                                    // the answer is on its way
+        if (s.isActive() || s.getProgress() > 0) {                // it was a yes, and Android is at it
+            App.ui.postDelayed(unanswered, 1_000);
+            return;
+        }
+        App.note("install " + pkg, new IOException("Android's window has closed without an answer"));
+        failed(PackageInstaller.STATUS_FAILURE_ABORTED);
+    }
+
+    /** What has been copied for an installation that will not happen now. */
+    private void abandon() {
+        int old = session;
+        session = -1;
+        if (old >= 0) Phone.attempt("abandon", () -> getPackageManager().getPackageInstaller().abandonSession(old));
     }
 
     private void done() {
@@ -263,6 +306,7 @@ public final class InstallActivity extends Screen {
             default -> R.string.install_bad_file;
         }, false);
         button(R.string.setup_again, () -> {
+            abandon();
             started = asked = false;
             begin();
         });

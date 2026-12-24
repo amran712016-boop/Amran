@@ -25,8 +25,6 @@ import "C"
 
 import (
 	"fmt"
-	"net/netip"
-	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -95,20 +93,15 @@ func Java_app_hatif_jadid_Core_setSim(env *C.JNIEnv, _ C.jclass, h C.jint, netwo
 	if !ok {
 		return
 	}
-	var servers []netip.AddrPort
-	for _, s := range strings.Fields(text(env, dns)) {
-		if a, err := netip.ParseAddr(s); err == nil {
-			servers = append(servers, netip.AddrPortFrom(a, 53))
-		}
-	}
-	m.setUplink(uint64(network), servers)
+	m.setUplink(uint64(network), servers(text(env, dns)))
 }
 
-// service is the VpnService, which can keep a socket out of the tunnel.
+// service is the VpnService, which can keep a socket out of the tunnel. addresses and dns have spaces between them.
 
 //export Java_app_hatif_jadid_Core_startWireGuard
-func Java_app_hatif_jadid_Core_startWireGuard(env *C.JNIEnv, _ C.jclass, service C.jobject, fd C.jint, settings C.jstring) C.jint {
-	w, err := startWireGuard(int(fd), text(env, settings), func(socket int) { C.protect(env, service, C.jint(socket)) })
+func Java_app_hatif_jadid_Core_startWireGuard(env *C.JNIEnv, _ C.jclass, service C.jobject, fd, mtu C.jint, addresses, dns, settings C.jstring) C.jint {
+	w, err := startWireGuard(int(fd), int(mtu), text(env, addresses), text(env, dns), text(env, settings),
+		func(socket int) { C.protect(env, service, C.jint(socket)) })
 	if err != nil {
 		logf("wireguard: %v", err)
 		return 0
@@ -125,6 +118,21 @@ func Java_app_hatif_jadid_Core_stats(env *C.JNIEnv, _ C.jclass, h C.jint) C.jstr
 	c := C.CString(s)
 	defer C.free(unsafe.Pointer(c))
 	return C.text(env, c)
+}
+
+// door gives the port of this device through which a connection from its port `from` reaches `to` inside the tunnel, or 0.
+
+//export Java_app_hatif_jadid_Core_door
+func Java_app_hatif_jadid_Core_door(env *C.JNIEnv, _ C.jclass, h, from C.jint, to C.jstring) C.jint {
+	t := find(h)
+	if t == nil {
+		return 0
+	}
+	port, err := door(t, int(from), text(env, to))
+	if err != nil {
+		return 0
+	}
+	return C.jint(port)
 }
 
 //export Java_app_hatif_jadid_Core_stop

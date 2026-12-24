@@ -1,6 +1,8 @@
 package app.hatif.jadid;
 
+import android.annotation.TargetApi;
 import android.app.admin.DevicePolicyManager;
+import android.app.admin.PreferentialNetworkServiceConfig;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -11,6 +13,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.VpnService;
 import android.os.Build;
+import android.os.Process;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -73,6 +76,7 @@ final class Address {
         if (!Phone.owner(c)) return;                          // Android lets only the owner of a profile decide this
         String us = c.getPackageName(), carrier = source(c) == Source.APP && !Phone.off(c) ? detail(c) : us;
         String before = Phone.policy(c).getAlwaysOnVpnPackage(Phone.admin(c));
+        if (Build.VERSION.SDK_INT >= 34) Phone.attempt("lock the start", () -> lockStart(c, carrier));
         if (carrier.equals(before) && Build.VERSION.SDK_INT >= 29 && locked(c)) return;
         try {
             // Android lifts the block when the carrier is removed, so it cannot be removed while it is the carrier.
@@ -91,6 +95,23 @@ final class Address {
 
     private static void lock(Context c, String carrier) throws PackageManager.NameNotFoundException {
         Phone.policy(c).setAlwaysOnVpnPackage(Phone.admin(c), carrier, true);
+    }
+
+    /**
+     * A second lock, for the first moments after a restart. Android's service for VPNs learns of the first one only when it
+     * is told that the new phone has started, and on a busy device the apps may be quicker. This one is there before them:
+     * the only network for them is one that companies can rent from their operator, and that does not exist. The tunnel goes
+     * before it. Only this app, and the VPN app that is the carrier, can still use the main phone's networks.
+     */
+    @TargetApi(34)
+    private static void lockStart(Context c, String carrier) throws PackageManager.NameNotFoundException {
+        int us = Process.myUid(), its = c.getPackageManager().getPackageUid(carrier, 0);
+        List<PreferentialNetworkServiceConfig> only = List.of(new PreferentialNetworkServiceConfig.Builder().setEnabled(true)
+                .setNetworkId(PreferentialNetworkServiceConfig.PREFERENTIAL_NETWORK_ID_5)
+                .setFallbackToDefaultConnectionAllowed(false).setShouldBlockNonMatchingNetworks(true)
+                .setExcludedUids(us == its ? new int[]{us} : new int[]{us, its}).build());
+        DevicePolicyManager d = Phone.policy(c);
+        if (!only.equals(d.getPreferentialNetworkServiceConfigs())) d.setPreferentialNetworkServiceConfigs(only);
     }
 
     private static void removable(Context c, String app, boolean yes) {
@@ -116,16 +137,18 @@ final class Address {
         try {
             enforce(c);
             if (Phone.off(c) || s == Source.NONE) return;
-            if (s != Source.APP && Tunnel.state != Tunnel.State.OFF) return;        // (it waits for the SIM or the server)
+            if (s != Source.APP) {
+                if (Tunnel.state == Tunnel.State.OFF) lock(c, c.getPackageName());
+                return;
+            }
             Network n = Lookup.ofApps(c.getSystemService(ConnectivityManager.class));
             if (n != null) {
                 prefs(c).edit().putBoolean("worked", true).apply();
-                if (s == Source.APP && Deaf.possible(c, detail(c)) && Lookup.ask(n) == null) cure(c);
-                return;
+                if (Deaf.possible(c, detail(c)) && Lookup.ask(n) == null) cure(c);
+            } else if (prefs(c).getBoolean("worked", false)) {
+                // (an app nobody has signed in to yet would only ask for that, four times an hour)
+                lock(c, detail(c));
             }
-            // (an app nobody has signed in to yet would only ask for that, four times an hour)
-            if (s == Source.APP && !prefs(c).getBoolean("worked", false)) return;
-            lock(c, s == Source.APP ? detail(c) : c.getPackageName());
         } catch (PackageManager.NameNotFoundException | RuntimeException e) {
             App.note("start the carrier again", e);
             Phone.attempt("lock the internet", () -> enforce(c));
@@ -146,9 +169,8 @@ final class Address {
         String app = detail(c);
         if (source(c) != Source.APP || Phone.off(c) || !Deaf.possible(c, app) || !curing.compareAndSet(false, true)) return;
         try {
-            Network its = Lookup.ofApps(c.getSystemService(ConnectivityManager.class));
             lock(c, c.getPackageName());
-            Deaf.waitForOurs(c, its, app);
+            Deaf.waitForOurs(c, app);
         } catch (PackageManager.NameNotFoundException | RuntimeException e) {
             App.note("cure " + app, e);
         }

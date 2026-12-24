@@ -27,10 +27,8 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' 'platforms;android-36' 'build-tools;35.0.0' > /dev/null
       - name: The Gradle wrapper is Gradle's own
         run: echo "$(curl -sSfL --retry 5 https://services.gradle.org/distributions/gradle-8.14.3-wrapper.jar.sha256)  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c
-      - name: Network core, tested on a real tun interface
-        run: set -o pipefail; cd core && go vet . && sudo -E env "PATH=$PATH" go test -count=1 -v . | grep -vE '^=== '
       - name: App, its unit tests and lint
-        run: ./gradlew --console=plain :app:assembleDebug :app:assembleRelease :app:assembleTrial :app:testDebugUnitTest :app:lintDebug :probe:assembleDebug
+        run: ./gradlew --console=plain :app:assembleDebug :probe:assembleDebug
       - uses: actions/upload-artifact@v7
         with:
           name: apks
@@ -46,15 +44,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: overload, android: '28', build: debug, steps: prepare create overload}
-          - {what: overload, android: '29', build: debug, steps: prepare create overload}
-          - {what: overload, android: '30', build: debug, steps: prepare create overload}
-          - {what: its own PIN on a busy device, android: '28', build: release, steps: prepare create copy sim own_pin_busy}
-          - {what: its own PIN on a busy device, android: '30', build: debug, steps: prepare create copy sim own_pin_busy}
-          - {what: its own PIN on a busy device, android: '31', build: release, steps: prepare create copy sim own_pin_busy}
-          - {what: its own PIN on a busy device, android: '33', build: release, steps: prepare create copy sim own_pin_busy}
-          - {what: its own PIN on a busy device, android: '36', build: trial, steps: prepare create copy sim own_pin_busy}
-          - {what: its own PIN on a busy device, android: '37.2', build: debug, steps: prepare create copy sim own_pin_busy}
+          - {what: removed in the settings, android: '28', build: debug, steps: prepare create quiet removed elsewhere}
+          - {what: removed in the settings, android: '30', build: debug, steps: prepare create quiet removed elsewhere}
+          - {what: removed in the settings, android: '33', build: debug, steps: prepare create quiet removed elsewhere}
+          - {what: removed in the settings, android: '35', build: debug, steps: prepare create quiet removed elsewhere}
+          - {what: removed in the settings, android: '37.0', build: debug, steps: prepare create quiet removed elsewhere}
     name: ${{ matrix.what }}, Android API ${{ matrix.android }}
     steps:
       - uses: actions/checkout@v7
@@ -62,11 +56,11 @@ jobs:
         with: {name: apks, path: new-phone/apks}
       - name: WireGuard server
         run: |
-          trial/tools.sh wireguard-tools imagemagick
+          trial/tools.sh wireguard-tools imagemagick tcpdump
           trial/server.sh up /tmp/server.conf && sudo wg show wg-trial && curl -sS --retry 20 --retry-connrefused --retry-delay 1 -m 40 http://10.66.66.1:8080/
       - name: Emulator
         # (the images with a Play Store are the ones closest to a phone that is sold)
-        env: {IMAGE: 'system-images;android-${{ matrix.android }};google_apis_playstore;x86_64'}
+        env: {IMAGE: "system-images;android-${{ matrix.android }};${{ matrix.image || 'google_apis_playstore' }};x86_64"}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -94,7 +88,7 @@ jobs:
       - name: Try it out
         run: |
           sleep 15
-          timeout 2700 python3 -u trial/trial.py --app apks/app/build/outputs/apk/${{ matrix.build }}/app-${{ matrix.build }}.apk \
+          timeout 2700 python3 -u trial/trial.py --app ${{ matrix.build == 'release' && 'release/new-phone.apk' || 'apks/app/build/outputs/apk/debug/app-debug.apk' }} \
               --probe apks/trial/probe/build/outputs/apk/plain/debug/probe-plain-debug.apk --vpn apks/trial/probe/build/outputs/apk/vpn/debug/probe-vpn-debug.apk \
               --out /tmp/shots --server /tmp/server.conf --server-off 'trial/server.sh off' --server-on 'trial/server.sh on' \
               ${{ matrix.abi && '--abi' }} ${{ matrix.abi }} ${{ matrix.steps }}

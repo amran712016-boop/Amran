@@ -766,7 +766,15 @@ def by_removal():
     """What Android has left behind will never start, and no app can see or remove it. The user does what this app says."""
     if not check("the user is told what was left, and where to remove it", find("~وبقي منه ملف ناقص"), words()):
         return
-    take_away()
+    if int(sh("getprop ro.build.version.sdk")) < 37:
+        return take_away()
+    # Android 17 has a page for it no more, until it is one that works.
+    for name in turned_into(SMALL):
+        check(f"{name}: so much to say fits too", wait(lambda: find("~وإذا لم تجد قسم العمل"), 100) and fits("title", "create"), fits.last + " " + words())
+        shot(f"{name}-left-behind")
+    check("and what to do when it is not to be found there", wait(lambda: find("~وإذا لم تجد قسم العمل"), 100), words())
+    shot("left-behind")
+    elsewhere(PRIVATE)
 
 
 def take_away():
@@ -2065,11 +2073,15 @@ def delete():
     check("the main phone's apps are still there", PROBE in sh("pm list packages --user 0"))
 
 
-def elsewhere():
+PRIVATE = "--user-type android.os.usertype.profile.PRIVATE"
+
+
+def elsewhere(kind="--managed"):
     """In a space that this app did not create, such as Samsung's Secure Folder: Android asks the user, and the address differs too."""
-    made = sh("pm create-user --profileOf 0 --managed Folder")
+    what, before = "in Android's private space" if kind == PRIVATE else "elsewhere", user()
+    made = sh(f"pm create-user --profileOf 0 {kind} Folder")
     u = user()
-    if u is None:
+    if u == before:
         return say("  this Android makes no such space:", made)
     sh(f"am start-user {u}")                                  # (Android 9 knows no "-w" here)
     if not wait(lambda: "RUNNING_UNLOCKED" in sh(f"am get-started-user-state {u}"), 60):
@@ -2079,7 +2091,7 @@ def elsewhere():
     sh("input keyevent KEYCODE_HOME")
     time.sleep(1.5)
     sh(f"am start --user {u} -n {US}/.MainActivity")
-    if not check("elsewhere: the home screen opens", wait(lambda: find("dock"), 40), top() + " " + words()):
+    if not check(f"{what}: the home screen opens", wait(lambda: find("dock"), 40), top() + " " + words()):
         return
     shot("elsewhere")
     tap("choose")
@@ -2088,18 +2100,24 @@ def elsewhere():
     shot("elsewhere-address")
     tap("sim")
     tap("OK", "Allow", "Connect", timeout=20)                 # (Android's own question, once)
-    check("elsewhere: the SIM is connected and its address is shown", wait(shown, 60), words())
+    check(f"{what}: the SIM is connected and its address is shown", wait(shown, 60), words())
     shot("elsewhere-sim")
-    check("elsewhere: it says how to lock it", find("vpn_settings"), words())
+    check(f"{what}: it says how to lock it", find("vpn_settings"), words())
     r = probe(u, "net")
-    check("elsewhere: apps are online on that address", can(r, "https", "names") and "vpn" in r.get("active", ""), r)
+    check(f"{what}: apps are online on that address", can(r, "https", "names") and "vpn" in r.get("active", ""), r)
     home_again = sh(f"am start --user {u} -n {US}/.MainActivity")
     wait(lambda: find("dock"), 20)
     tap("أضف تطبيقًا")
-    check("elsewhere: apps are added from a file or the store", wait(lambda: find("file"), 10) and not find("copy"), home_again + " " + words())
+    check(f"{what}: apps are added from a file or the store", wait(lambda: find("file"), 10) and not find("copy"), home_again + " " + words())
     shot("elsewhere-add")
     sh("input keyevent KEYCODE_BACK")
     sh(f"pm remove-user {u}")
+
+
+def private_space():
+    """The same in the space of its own that Android has from 15 on. This app sends its user there when it cannot create one."""
+    if int(sh("getprop ro.build.version.sdk")) >= 35:
+        elsewhere(PRIVATE)
 
 
 def real_vpn():
@@ -2163,7 +2181,7 @@ def real_vpn():
     shot("real-home")
 
 
-everything = [prepare, by_hand, given_up, cut_short, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, by_android, quiet, update, taken_away, delete, elsewhere]
+everything = [prepare, by_hand, given_up, cut_short, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, by_android, quiet, update, taken_away, delete, elsewhere, private_space]
 only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, broken, removed, cut_and_look, pages, steady, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
 known = {s.__name__: s for s in everything + only_if_asked}
 for step in [known[s] for s in args.steps] or everything:

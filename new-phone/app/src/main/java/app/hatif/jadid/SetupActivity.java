@@ -214,10 +214,10 @@ public final class SetupActivity extends Screen {
         String maker = Build.MANUFACTURER.toLowerCase(Locale.ROOT);
         int instead = maker.contains("samsung") ? R.string.refused_samsung
                 : maker.contains("xiaomi") ? R.string.refused_xiaomi
-                : Build.VERSION.SDK_INT >= 35 ? R.string.refused_private : 0;
+                : Build.VERSION.SDK_INT < 35 ? 0
+                : left ? R.string.left_private : R.string.refused_private;       // (Android 17 shows nowhere what was left)
         text(R.id.title, getString(left ? R.string.setup_title : R.string.refused_title));
         text(R.id.text, getString(why));
-        if (left) instead = 0;
         findViewById(R.id.note).setVisibility(instead == 0 ? View.GONE : View.VISIBLE);
         if (instead != 0) text(R.id.note, getString(instead));
         text(R.id.create, getString(left ? R.string.accounts : R.string.setup_again));

@@ -122,7 +122,7 @@ jobs:
           sha256sum $app
           case '${{ matrix.part }}' in
               'apps and address') steps='prepare by_hand given_up cut_short create store copy locked file sim sim_lost crash server server_lost switching carrier remove reboot update delete';;
-              'everyday life') steps='prepare create copy sim isolation savers main_vpn sharing arabic looks power pin own_pin pause by_android quiet taken_away removed elsewhere';;
+              'everyday life') steps='prepare create copy sim isolation savers main_vpn sharing arabic looks power pin own_pin pause by_android quiet taken_away removed elsewhere private_space';;
               'the core of older phones') steps='--abi ${{ matrix.abi }} prepare create copy locked sim sim_lost crash server server_lost switching reboot update';;
               *) steps='--real-vpn /tmp/vpn.apk prepare create real_vpn';;
           esac

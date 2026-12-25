@@ -318,6 +318,7 @@ def prepare():
     for s in ("settings put global hide_error_dialogs 1", "settings put global window_animation_scale 0",
               "settings put global transition_animation_scale 0", "settings put global animator_duration_scale 0",
               "settings put system screen_off_timeout 1800000", "svc power stayon true", "svc wifi enable", "svc data enable",
+              "settings put global heads_up_notifications_enabled 0",          # (one of Google's came down just where the next tap went)
               "input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard", "logcat -G 8M"):
         sh(s)
     if (not args.steps or "sim" in args.steps) and not wait(lambda: "CELLULAR" in networks(), 40, 2):
@@ -342,8 +343,14 @@ def prepare():
     if not wait(on_its_modem, 40, 2):
         say("  the emulator has come up without a Wi-Fi that works; again")
         start_again()
-        wait(on_its_modem, 90, 2)
-    check("the main phone is online (before anything)", can(at_first, "https", "tcp"), at_first)
+        for _ in range(4):
+            if wait(on_its_modem, 40, 2):
+                break
+            say("  still none:", networks(), "; off and on")
+            sh("svc wifi disable")
+            time.sleep(3)
+            sh("svc wifi enable")
+    check("the main phone is online over its Wi-Fi (before anything)", on_its_modem(), at_first)
 
 
 def google_asks():

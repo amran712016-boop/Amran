@@ -54,10 +54,15 @@
         android:theme="@style/Plain"
         tools:targetApi="31">
 
+        <!--
+            assetsPaths: Android takes up other colours, and does so by itself some seconds after each start. There are none of them
+            here, and a tap at the moment when it builds a screen anew would be lost.
+        -->
         <!-- The icon. In the main phone: creates the new phone, then opens it. In the new phone: its home screen. -->
         <activity
             android:name=".MainActivity"
             android:clearTaskOnLaunch="true"
+            android:configChanges="assetsPaths"
             android:exported="true"
             android:launchMode="singleTask"
             android:theme="@style/Dawn">
@@ -70,11 +75,13 @@
         <!-- In the main phone -->
         <activity
             android:name=".SetupActivity"
+            android:configChanges="assetsPaths"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/DawnOverSheet" />
         <activity
             android:name=".PickAppActivity"
+            android:configChanges="assetsPaths"
             android:excludeFromRecents="true"
             android:exported="true"
             android:permission="app.hatif.jadid.BRIDGE"
@@ -87,6 +94,7 @@
         </activity>
         <activity
             android:name=".PickFileActivity"
+            android:configChanges="assetsPaths"
             android:excludeFromRecents="true"
             android:exported="true"
             android:permission="app.hatif.jadid.BRIDGE"
@@ -102,6 +110,7 @@
         <!-- In the new phone -->
         <activity
             android:name=".AddressActivity"
+            android:configChanges="assetsPaths"
             android:exported="true"
             android:launchMode="singleTop"
             android:permission="app.hatif.jadid.BRIDGE"
@@ -113,7 +122,7 @@
         </activity>
         <activity
             android:name=".InstallActivity"
-            android:configChanges="density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:configChanges="assetsPaths|density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
             android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTop"
@@ -126,11 +135,13 @@
         </activity>
         <activity
             android:name=".SettingsActivity"
+            android:configChanges="assetsPaths"
             android:exported="false" />
 
         <!-- Android opens this in the new phone the moment it has been created. -->
         <activity
             android:name=".BornActivity"
+            android:configChanges="assetsPaths"
             android:exported="true"
             android:permission="android.permission.BIND_DEVICE_ADMIN"
             android:theme="@style/Dawn">

@@ -44,7 +44,11 @@ public final class MainActivity extends Screen {
         }
     }
 
+    /** What is on the home screen. */
+    private record Shown(List<Item> apps, String browser) {}
+
     private boolean home;
+    private Shown shown;
     private String docked;
     private AddressCard card;
     private LauncherApps launcher;
@@ -122,6 +126,13 @@ public final class MainActivity extends Screen {
         date();
         launcher.registerCallback(changes, App.ui);
         load();
+        if (getLastNonConfigurationInstance() instanceof Shown before) show(before);
+    }
+
+    /** For the home screen that takes the place of this one when the phone is turned on its side or gets dark: its apps are there at once. */
+    @Override
+    public Object onRetainNonConfigurationInstance() {
+        return shown;
     }
 
     @Override
@@ -195,7 +206,7 @@ public final class MainActivity extends Screen {
             Collator order = Collator.getInstance(new Locale("ar"));
             l.sort((x, y) -> order.compare(x.label, y.label));
             String browser = browser();
-            App.ui.post(() -> show(l, browser));
+            App.ui.post(() -> show(new Shown(l, browser)));
         });
     }
 
@@ -205,13 +216,15 @@ public final class MainActivity extends Screen {
         return r == null ? "" : r.activityInfo.packageName;
     }
 
-    private void show(List<Item> all, String browser) {
+    private void show(Shown all) {
         if (isDestroyed()) return;
+        shown = all;
+        String browser = all.browser;
         apps.clear();
         LinearLayout dock = findViewById(R.id.dock);
         boolean added = false;
         Item store = null, web = null;
-        for (Item a : all) {
+        for (Item a : all.apps) {
             added |= !a.system;
             if (a.pkg().equals("com.android.vending")) store = a;
             else if (web == null && a.system && (a.pkg().equals(browser) || browser.equals("android") && a.pkg().equals("com.android.chrome"))) web = a;

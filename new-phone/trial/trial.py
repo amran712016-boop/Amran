@@ -524,6 +524,34 @@ def looks():
             tap("no")
 
 
+def colours():
+    """
+    Android takes up other colours, as it does by itself some seconds after a start. The home screen is not built anew for it:
+    a tap at that moment got lost. (Another "overlay" of Android's own in the new phone does the same to its apps.)
+    """
+    u = user()
+    spare = re.findall(r"^\[ \] (\S+)", sh(f"cmd overlay list --user {u} android"), re.M)
+    spare = [o for o in spare if "cutout" in o] or spare
+    if int(sh("getprop ro.build.version.sdk")) < 31 or not spare:
+        return say("  this Android has only one set of colours")
+    home()
+    time.sleep(3)
+
+    def counted():
+        return [int(sh(f"logcat -d | grep -c '{what}'") or 0) for what in ("NewPhone: open", "ActivityTaskManager: Config changes=80000000")]
+    before = counted()
+    for on in "enable", "disable":
+        said = sh(f"cmd overlay {on} --user {u} {spare[0]}")
+        if said:
+            say("  ", said)
+        time.sleep(4)
+    built, told = (n - m for n, m in zip(counted(), before))
+    detail = f"{spare[0]}: built {built} times, told of {told} changes"
+    if args.first:
+        return say("  the first version:", detail)
+    check("Android takes up other colours, and the home screen stays as it is", built == 0 and find("dock"), detail)
+
+
 def given_up():
     """Android's own screens end without a new phone, as on a device that cannot do it. The user is not left alone with that."""
     icon()
@@ -2160,7 +2188,7 @@ def real_vpn():
     shot("real-home")
 
 
-everything = [prepare, by_hand, given_up, cut_short, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, power, reboot, pin, own_pin, pause, by_android, quiet, update, taken_away, delete, elsewhere, private_space]
+everything = [prepare, by_hand, given_up, cut_short, create, store, copy, locked, file, sim, sim_lost, crash, server, server_lost, switching, carrier, isolation, savers, main_vpn, sharing, remove, arabic, looks, colours, power, reboot, pin, own_pin, pause, by_android, quiet, update, taken_away, delete, elsewhere, private_space]
 only_if_asked = [by_hand_in_arabic, cut_at_once, cut_off, broken, removed, steady, real_vpn, births, overload, own_pin_busy, updates, carrier_updates, restarts, starts, carrier_starts]
 known = {s.__name__: s for s in everything + only_if_asked}
 for step in [known[s] for s in args.steps] or everything:

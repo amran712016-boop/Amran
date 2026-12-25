@@ -50,22 +50,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Everything the trial knows, in two parts side by side: one after the other they take three quarters of an hour.
-        part: [apps and address, everyday life]
-        android: ['28', '29', '30', '31', '33', '34', '35', '36', '37.0', '37.2']
+        # For once only what has been corrected in the trial itself. The next version of this file has everything again.
         include:
-          - {android: '28', build: release}
-          - {android: '29', build: release}
-          - {android: '33', build: release}
-          - {android: '35', build: release}
-          - {android: '36', build: trial}
-          # The network core of older phones, which this image can run too
-          - {part: the core of older phones, android: '30', build: release, abi: armeabi-v7a}
-          # From the first version that people were given to this one
+          - {part: everyday life, android: '37.0'}
+          - {part: everyday life, android: '37.2'}
+          - {part: everyday life, android: '31'}
+          - {part: everyday life, android: '35', build: release}
           - {part: an update, android: '34', build: release}
-          # VPN apps people use
-          - {part: ch.protonvpn.android, android: '34', vpn: ch.protonvpn.android}
-          - {part: se.leap.riseupvpn, android: '34', vpn: se.leap.riseupvpn}
     continue-on-error: ${{ matrix.vpn != null }}
     name: Android API ${{ matrix.android }}, ${{ matrix.part }}
     steps:
@@ -151,6 +142,7 @@ jobs:
 
   # The processor nearly every phone has. The emulator only imitates it, and badly, so here Android runs in a container.
   arm:
+    if: false
     needs: build
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45

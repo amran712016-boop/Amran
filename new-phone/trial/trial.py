@@ -107,12 +107,13 @@ def firewall(app):
 
 
 def shot(name):
+    """A picture of the screen, for later. Its size tells whether there was anything on it."""
     n = f"{len(os.listdir(args.out)):02d}-{name}.png"
     with open(os.path.join(args.out, n), "wb") as f:
         try:
-            f.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=40).stdout)
+            return f.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=40).stdout)
         except subprocess.TimeoutExpired:
-            pass
+            return 0
 
 
 class Node(dict):
@@ -534,22 +535,27 @@ def colours():
     spare = [o for o in spare if "cutout" in o] or spare
     if int(sh("getprop ro.build.version.sdk")) < 31 or not spare:
         return say("  this Android has only one set of colours")
-    home()
-    time.sleep(3)
 
-    def counted():
-        return [int(sh(f"logcat -d | grep -c '{what}'") or 0) for what in ("NewPhone: open", "ActivityTaskManager: Config changes=80000000")]
-    before = counted()
+    def told(since):
+        """What Android has said since then of its own changes and of screens that it built anew. (By tag: Android 17 logs this command too.)"""
+        return [line for line in sh(f"logcat -d -b main -b system -b events -T '{since}' -s NewPhone configuration_changed wm_relaunch_activity"
+                                    " wm_relaunch_resume_activity").splitlines() if "configuration_changed" in line or "open" in line or "hatif" in line]
+    home()
+    wait(lambda: not told(sh("date -d @$(($(date +%s) - 6)) '+%m-%d %H:%M:%S.000'")), 60)       # (it may still be at the last change)
+    since = sh("date '+%m-%d %H:%M:%S.000'")
     for on in "enable", "disable":
         said = sh(f"cmd overlay {on} --user {u} {spare[0]}")
         if said:
             say("  ", said)
         time.sleep(4)
-    built, told = (n - m for n, m in zip(counted(), before))
-    detail = f"{spare[0]}: built {built} times, told of {told} changes"
+    log = told(since)
+    for line in log:
+        say("  log:", line[:200])
+    built, changes = sum("NewPhone: open" in line for line in log), sum("configuration_changed" in line for line in log)
+    detail = f"{spare[0]}: built {built} times, told of {changes} changes"
     if args.first:
         return say("  the first version:", detail)
-    check("Android takes up other colours, and the home screen stays as it is", built == 0 and find("dock"), detail)
+    check("Android takes up other colours, and the home screen stays as it is", built == 0 and changes and find("dock"), detail)
 
 
 def given_up():
@@ -1929,18 +1935,24 @@ def pin():
         say("  before anybody enters it:", state(u))
         if "RUNNING_LOCKED" in state(u):
             dawn(leads=False)
-        for k in range(8):
-            if k == 4:
-                say("  Android's own lock screen stays black, as it does now and then on this one; the device once more")
-                start_again()
+        black = 0
+        for k in range(12):
             for c in ("input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard"):
                 sh(c)
             time.sleep(2)
-            shot("pin")
+            size = shot("pin")
             sh("input text 1234")
             sh("input keyevent KEYCODE_ENTER")
-            if wait(lambda: "RUNNING_UNLOCKED" in state(u), 20, 1):
+            if wait(lambda: "RUNNING_UNLOCKED" in state(u), 5 if black else 20, 1):
                 break
+            if size < 40_000:                                 # (as Android 17's own lock screen is now and then on this emulator)
+                black += 1
+                say(f"  Android's own lock screen is black: a picture of {size} bytes")
+                if black % 3:
+                    sh("input keyevent KEYCODE_SLEEP")
+                    time.sleep(3)
+                else:
+                    start_again()
         check("the PIN opens the new phone too", "RUNNING_UNLOCKED" in state(u), state(u))
         r = {}
 

@@ -10050,11 +10050,21 @@ def x_lets_again(response) -> float:
     return time.monotonic() + left + 3 if 0 < left < 86_400 else 0.0
 
 
+def security_test_answered(response) -> bool:
+    """Whether what came in place of X's answer is Cloudflare's security test (its page: security_test)."""
+    try:
+        return (str(response.headers.get("cf-mitigated") or "").lower() == "challenge"
+                or bool(re.search("/cdn-cgi/challenge-platform/|_cf_chl_opt|<title>Just a moment", response.text()[:60_000])))
+    except Exception:
+        return False
+
+
 def x_answer(request, bodies: dict | None = None) -> str:
     """"ok", "already", "limited", "blocked" (by the tweet's author), "duplicate" (a reply with the same words as one already posted), "dropped" (X took
     a new post's request but made no post: x_post_made), "error", "unreachable" (X's servers failed), or "" when
     there is no answer. bodies: X's answer is kept there too (under "body"), when it could be read; and when it takes such
-    presses again (under "lets"), when it refused this one and tells."""
+    presses again (under "lets"), when it refused this one and tells; and that a security test came in place of X's answer
+    (under "test"): the press was not taken, and is no refusal of X's, so it is "unreachable" too."""
     try:
         response = request.response()
     except Exception:
@@ -10093,6 +10103,10 @@ def x_answer(request, bodies: dict | None = None) -> str:
     if status >= 500:
         return "unreachable"                          # (X's own servers failed: not a refusal)
     if status >= 400:
+        if body is None and security_test_answered(response):
+            if bodies is not None:
+                bodies["test"] = True
+            return "unreachable"
         return "error"
     if x_post_made(body) == "":
         return "dropped"
@@ -10204,6 +10218,10 @@ class XAnswers:
                 self.bodies[index] = kept["body"]
             if "lets" in kept:
                 self.lets[index] = kept["lets"]
+            if "test" in kept:                      # (its page shows once X's is loaded in full: pass_security_test)
+                trace_click("أجاب Cloudflare باختبار أمني مكان جواب X: تُحمَّل الصفحة كاملة ليظهر، ثم يُعاد الزر")
+                state = _in_page_state(self.page)
+                state["since_full"] = state["full_at"]
 
     def _told(self, index: int) -> str:
         """What a request whose name does not say is, by X's answer to it (kept for its name from then on)."""
@@ -13539,7 +13557,7 @@ def _run_on_account_browser(auth_token: str, work):
     slot_name = acquire_profile_slot(folder)
     same_browser = signed_by_hand
     try:
-        state = {"context": None, "playwright": None, "page": None}
+        state = {"context": None, "playwright": None, "page": None, "folder": folder}
         working_pages[profile_key(auth_token)] = state      # (a question may be put in its page meanwhile: working_page)
 
         def keep(page) -> None:
@@ -13660,6 +13678,8 @@ def goto_x(page, url: str) -> None:
                 cdp.send("Network.setBypassServiceWorker", {"bypass": True})
                 cdp.send("Network.setCacheDisabled", {"cacheDisabled": True})
             page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+            if pass_security_test(page):
+                continue                            # (it came in the page's place: asked for again, now that it is gone)
             return
         except Exception as exc:
             if "Download is starting" not in str(exc):
@@ -14143,7 +14163,7 @@ def probe_session(page, stay: bool = False) -> tuple[str, str]:
                 goto_x(page, HOME_URL)
                 break
             except Exception as exc:
-                if browser_closed_error(exc):
+                if browser_closed_error(exc) or isinstance(exc, (SecurityTest, JobStopped)):
                     raise
                 trace_click("الجلسة: لم تُفتح صفحة X: " + (str(exc).splitlines() or [type(exc).__name__])[0][:120])
                 if attempt:
@@ -16877,6 +16897,126 @@ def net_probe(seconds: float | None = None) -> bool:
     return False
 
 
+# X's security test: Cloudflare's page («Just a moment…», «Verify you are human»), or X's own when it locks an account, comes
+# in place of what was asked for. It is the account's user who passes it, by hand: nothing here answers it. The task stands
+# still where it is, its user is told on the phone and shown the account's browser («المتصفح»), and once the test is gone the
+# work goes on from the same place, with nothing counted as failed.
+SECURITY_TEST_QUIET = 10            # (seconds) Cloudflare's page often lets the browser through by itself: told only after that
+SECURITY_TEST_WAIT = 60 * 60        # (seconds) not passed for so long: the task ends, and says why
+SECURITY_TEST_SAID = {"cloudflare": "اختبار أمني من Cloudflare", "account": "تحقق أمني من X"}
+SECURITY_TEST_JS = r"""
+() => {
+  const one = (marks) => document.querySelector(marks);
+  const page = (window._cf_chl_opt && typeof window._cf_chl_opt === "object") || /^just a moment/i.test(document.title)
+    || one('input[name="cf-turnstile-response"], script[src*="/cdn-cgi/challenge-platform/"][src*="/orchestrate/"], #challenge-form, #challenge-stage, #challenge-running, #challenge-error-text');
+  if (page && !one('#react-root, [data-testid]')) return "cloudflare";
+  if (/(^|\.)(x|twitter)\.com\/account\/access/.test(location.hostname + location.pathname)) return "account";
+  // (its box, in a page of X's, waiting for a touch)
+  const seen = (node) => {
+    const box = node && node.getBoundingClientRect();
+    return !!box && box.width > 120 && box.height > 45 && getComputedStyle(node).visibility !== "hidden";
+  };
+  const answers = [...document.querySelectorAll('input[name="cf-turnstile-response"]')];
+  if (answers.some((input) => input.value)) return "";
+  return [...answers.map((input) => input.parentElement), ...document.querySelectorAll('iframe[src*="challenges.cloudflare.com"]')].some(seen) ? "cloudflare" : "";
+}
+"""
+
+
+class SecurityTest(SessionUnanswered):
+    """A security test stands in the account's browser, and its user did not pass it."""
+
+
+def security_test(page) -> str:
+    """The security test that stands on this page now (a key of SECURITY_TEST_SAID), or ""."""
+    try:
+        said = page.evaluate(SECURITY_TEST_JS)
+    except Exception as exc:
+        if browser_closed_error(exc):
+            raise
+        return ""                                   # (between two pages)
+    return said if said in SECURITY_TEST_SAID else ""
+
+
+def tell_security_test(what: str) -> None:
+    """In the app: a phone notification, with the account's name (another one may be the one its panel shows)."""
+    if os.environ.get("GG_IN_APP") != "1":
+        return
+    try:
+        account = current_account()
+        with sessions_lock:
+            name = next((str(row.get("username") or "") for row in saved_sessions if profile_key(str(row.get("token") or "")) == account), "")
+        post_notice(f"security-{account[:12]}", what + (f": @{name}" if name else ""), "افتح تبويب «المتصفح» وأكمله بيدك، وبعدها يواصل العمل وحده.")
+    except Exception as exc:
+        trace_click(f"تنبيه الاختبار الأمني: {type(exc).__name__}: {exc}"[:300])
+
+
+def show_security_test() -> bool:
+    """In the app: «المتصفح» shows this account's browser, and lets its user touch it. (Once the app is on the screen.)"""
+    if not IN_APP or not app_on_screen():
+        return not IN_APP
+    try:
+        folder = (working_pages.get(current_account()) or {}).get("folder")
+        if folder:
+            show_account_browser(folder)
+            _prepare_manual_browser()
+    except Exception as exc:
+        trace_click(f"عرض المتصفح: {type(exc).__name__}: {exc}"[:300])
+    return True
+
+
+def pass_security_test(page) -> bool:
+    """Asked after a page was opened, or did not open. False: no security test is there. True: one was, and is gone now (what
+    was asked for is to be asked for again). In a task it is waited for here; an action that waits for its answer ends."""
+    kind = security_test(page)
+    if not kind:
+        return False
+    what, job_id = SECURITY_TEST_SAID[kind], getattr(live_task, "job_id", "")
+    trace_click(f"ظهر {what} مكان صفحة X: لا يُفتح ولا يُضغط شيء حتى يُكمله صاحب الحساب")
+    media = getattr(page.context, "_media_state", None) or {"allow": True}
+    blocked, message = not media["allow"], ""
+    allow_media(page)
+    began, clear, told, shown, spoke = time.monotonic(), 0, False, False, -5.0
+    try:
+        while clear < 3:                            # (gone for two seconds: not only between its page and the next)
+            if job_id and job_cancelled(job_id):
+                raise JobStopped
+            page.wait_for_timeout(700)
+            now = security_test(page)
+            clear = 0 if now else clear + 1
+            waited = time.monotonic() - began
+            if not now or waited < SECURITY_TEST_QUIET:
+                continue
+            if not job_id:
+                raise SecurityTest(f"ظهر {what} في حسابك. أكمله بيدك في تبويب «المتصفح»، ثم أعد المحاولة.")
+            if waited >= SECURITY_TEST_WAIT or getattr(page, "_test_left", "") == job_id:
+                page._test_left = job_id            # (what this task asks again in this page is told soon)
+                raise SecurityTest(f"ظهر {what} في حسابك ولم يُكمَل، فتوقف العمل. أكمله بيدك في تبويب «المتصفح»، ثم شغّله من جديد.")
+            if not told:
+                told = True
+                with jobs_lock:
+                    message = str((jobs.get(job_id) or {}).get("message") or "")
+                tell_security_test(what)
+            shown = shown or show_security_test()
+            if waited - spoke >= 5:
+                spoke = waited
+                publish_job(job_id, message=f"ظهر {what} في حسابك. افتح تبويب «المتصفح» وأكمله بيدك، وبعدها أواصل من حيث وقفت (منذ {int(waited) // 60}:{int(waited) % 60:02d}).")
+    finally:
+        if blocked:
+            media["allow"] = False
+            if media.get("fast"):
+                try:
+                    page.context.set_media_blocked(True)
+                except Exception:
+                    pass
+        if shown and IN_APP:
+            show_active_browser()
+    trace_click(f"انتهى الاختبار الأمني بعد {time.monotonic() - began:.0f} ث" + ("" if told else " وحده") + ": المتابعة من الموضع نفسه")
+    if told:
+        publish_job(job_id, message=message or "أواصل من حيث وقفت…")
+    return True
+
+
 def net_down() -> bool:
     """Whether the internet is gone now (asked after something did not work)."""
     if net_probe():
@@ -16944,6 +17084,10 @@ def open_task_tweet(page, url: str, skip_if_on, patience: float = 1.0, should_st
     if patience > 1:
         trace_click(f"التغريدة السابقة لم تُفتح: انتظار هذه التغريدة {patience:g} أضعاف المعتاد (قد يكون الإنترنت ضعف لحظيًا)")
     opened, reason = open_status_page(page, url, skip_if_on, patience)
+    for _ in range(3):
+        if opened or reason in TWEET_SKIPPED or not pass_security_test(page):
+            break
+        opened, reason = open_status_page(page, url, skip_if_on, patience)          # (the test is gone: the same tweet)
     if not opened and reason not in TWEET_SKIPPED:
         if net_down():
             return None, "offline"
@@ -18244,6 +18388,8 @@ CHAT_TOOLS_JS = r"""
         raw += decoder.decode(value, {stream: true});
       }
       try { out.body = JSON.parse(raw); } catch (error) {}
+      out.test = !out.body && (response.headers.get("cf-mitigated") === "challenge"
+        || (response.status === 403 && /\/cdn-cgi\/challenge-platform\/|_cf_chl_opt|<title>Just a moment/.test(raw)));
       const reset = Number(response.headers.get("x-rate-limit-reset")) || 0;
       out.now = Date.parse(response.headers.get("date") || "") || Date.now();
       if (reset) out.reset = Math.max(1, Math.ceil(reset - out.now / 1000));
@@ -18279,6 +18425,7 @@ CHAT_TOOLS_JS = r"""
       if (data) { job.at[what] = at; job.left = got.left; job.now = got.now; return {data, size: got.size}; }
       const {codes, said} = refusal(got);
       job.notes.push([what, got.status, at, said].join(" "));
+      if (got.test) throw new Stop("test", "security test");      // (not X's answer: see pass_security_test)
       if (got.status === 0 || got.status >= 500) {
         tries += 1;
         if (tries > 4) throw new Stop("net", said || got.status);
@@ -18312,6 +18459,7 @@ CHAT_TOOLS_JS = r"""
       if (data) { job.at[what] = at; job.now = got.now; return data; }
       const {codes, said} = refusal(got);
       job.notes.push([what, got.status, at, said].join(" "));
+      if (got.test) throw new Stop("test", "security test");      // (not X's answer: see pass_security_test)
       if (got.status === 0 || got.status >= 500) throw new Stop("net", said || got.status);
       if (got.status === 429) throw new Stop("limited", said, {reset: got.reset});
       if (got.status === 401 || codes.includes(32) || codes.includes(89)) {
@@ -19927,10 +20075,11 @@ class RoundGroup:
         minute = name_end_minute(self.name)
         return self.end or (clock_end(self.begun, minute) if minute is not None else self.begun + ROUND_USUAL)
 
-    def rank(self) -> tuple[int, int]:
-        """Its place among the groups: the one whose round began first has its tweets done first, the next ones' only while
-        none of its own is left. (So another's are done while it is on and waits for more; once it is over, all of its own.)"""
-        return self.begun, self.ends()
+    def rank(self) -> tuple[int, int, int]:
+        """Its place among the groups. One whose round is over comes before those still on, whichever of them began first:
+        the one that closed first is finished first. Then those still on, the one that began first before the others (the
+        next ones' tweets are done while none of its own is left)."""
+        return (0, self.end, self.begun) if self.end else (1, self.begun, self.ends())
 
 
 class GroupCollect:
@@ -19972,7 +20121,7 @@ class GroupCollect:
 
     def _run(self) -> None:
         self.begin()
-        tries = {"lost": 0, "net": 0, "limited": 0, "error": 0}
+        tries = {"lost": 0, "net": 0, "limited": 0, "error": 0, "test": 0}
         while True:
             if self.should_stop():
                 raise JobStopped
@@ -20014,9 +20163,11 @@ class GroupCollect:
                     self.task.hold = time.monotonic() + seconds + 2
                     raise ChatLater
                 self.pause(seconds + 2)
-            elif how in ("key", "routes", "refused", "out"):
+            elif how == "test" and tries["test"] < 4:
+                goto_x(self.page, HOME_URL)         # (it shows in X's page, and is waited for there: pass_security_test)
+            elif how in ("key", "routes", "refused", "out", "test"):
                 trace_click(f"الجمع المباشر: {how} {said.get('why') or ''}")
-                self.open_chat(how)
+                self.open_chat("refused" if how == "test" else how)
             elif how == "sealed":                   # (X sent this account no key of the group)
                 raise ChatProblem(CHAT_SAYS["sealed"])
             else:
@@ -20098,7 +20249,7 @@ class GroupCollect:
                 self.door.open(url)
                 return
             except Exception as exc:
-                if browser_closed_error(exc):
+                if browser_closed_error(exc) or isinstance(exc, (SecurityTest, JobStopped)):
                     raise
                 trace_click("الدردشة: لم تُفتح صفحتها: " + (str(exc).splitlines() or [type(exc).__name__])[0][:120])
                 if net_down():
@@ -20234,6 +20385,9 @@ class RoundRun:
         self.lost = 0                               # looks cut off by the page's moves, in a row
         self.hold = 0.0                             # no look before this moment
         self.offline = self.changed = self.closed = False
+        self.ordered: list[RoundGroup] = []         # the groups, as their tweets were last put in order
+        self.tested = False                         # a security test came in place of X's answer to a look
+        self.unheard, self.unheard_most = 0, 4      # looks X did not answer, in a row; so many: its page is loaded in full
         self.page = None                            # the one its loop works in now
         self.idle = 0.0                             # since when nothing but closed groups is awaited
         self.shown: tuple = ()
@@ -20450,20 +20604,24 @@ class RoundRun:
 
     # ---- between two tweets
 
+    def order(self) -> list[RoundGroup]:
+        return sorted((one for one in self.groups if one.state != "stop"), key=RoundGroup.rank)
+
     def arrange(self, index: int) -> None:
-        """The tweets still to come, anew from what the groups sent: first those of the round that began first, each group's
+        """The tweets still to come, anew from what the groups sent: the groups in their order (RoundGroup.rank), each one's
         oldest first. (Those gone through stay, and the next one, while something is asked for on it: its reply may be being
         written.)"""
         self.changed = False
         for group in self.groups:
             group.judge()
+        self.ordered = self.order()
         kept = min(index + 2, len(self.items))
         held: dict[str, list[dict]] = {}
         for item in self.items[:kept]:
             held.setdefault(tweet_status_id(item["url"]), []).append(item)
         waiting = self.items[index + 1] if kept == index + 2 else None
         rest: dict[str, dict] = {}
-        for group in sorted((one for one in self.groups if one.state != "stop"), key=RoundGroup.rank):
+        for group in self.ordered:
             for tweet, url in group.tweets.items():
                 asked = held.get(tweet, []) + ([rest[tweet]] if tweet in rest else [])
                 for item in asked:
@@ -20576,6 +20734,7 @@ class RoundRun:
         """A look is over: what is to be done about the groups it did not bring."""
         how = str(said["how"]) if said else "lost"
         self.lost = self.lost + 1 if how == "lost" else 0
+        self.unheard = self.unheard + 1 if how in ("net", "test") else 0 if how == "done" else self.unheard
         missing, self.watched = list(self.watched.values()), {}
         for group in missing:
             group.asked = 0.0                       # (asked for again as soon as it can be)
@@ -20587,6 +20746,11 @@ class RoundRun:
             self.hold, sure = time.monotonic() + min(seconds, CHAT_LIMIT_SECONDS) + 2, []
         elif how == "net":
             self.hold, self.offline, sure = time.monotonic() + 8, True, []
+        elif how == "test" and self.unheard < 4:    # (it shows in X's page: the next tweet's, or home when none is left now)
+            trace_click("متابعة القروبات: جاء اختبار أمني مكان جواب X")
+            self.tested, sure = True, []
+            moves = _in_page_state(page)
+            moves["since_full"] = moves["full_at"]
         else:                                       # (none of them could be asked for: the first one finds out how)
             trace_click(f"متابعة القروبات: {how} {said.get('why') or ''}")
             sure = missing[:1]
@@ -20609,7 +20773,7 @@ class RoundRun:
                 if self.watch is None:
                     self.admit(page)
                 self.news(page, index + 1 < len(self.items))
-                if self.changed:
+                if self.changed or self.order() != self.ordered:        # (one of them has closed, by the clock alone)
                     self.arrange(index)
                     self.keep_names()
                 self.settle()
@@ -20617,11 +20781,17 @@ class RoundRun:
                 if self.errand(page):
                     continue
                 if index + 1 < len(self.items):
-                    self.idle = 0.0
+                    self.idle, self.tested = 0.0, False         # (the next tweet's page shows the test too)
                     return True
                 if not self.awaited():
                     if self.asked.over():
                         return False
+                    continue
+                if self.tested or (self.offline and self.unheard >= self.unheard_most and not net_down()):
+                    # (X does not answer, though the internet is there: a security test may stand in its place)
+                    self.unheard_most *= 1 if self.tested else 2
+                    self.tested, self.unheard = False, 0
+                    self.go_home(page)
                     continue
                 if self.offline:
                     self.wait_net()
@@ -20653,15 +20823,18 @@ class RoundRun:
 
     def ready(self, page, busy: bool) -> bool:
         """Whether the page is one of X's, where it can be asked. (While tweets are being done, the next one brings it there.)"""
-        if on_x(page) or busy:
-            return on_x(page)
+        if not on_x(page) and not busy:
+            self.go_home(page)
+        return on_x(page)
+
+    def go_home(self, page) -> None:
+        """X's page, loaded in full. (A security test in its place is waited for there: goto_x.)"""
         try:
             goto_x(page, HOME_URL)
         except Exception as exc:
-            if browser_closed_error(exc):
+            if browser_closed_error(exc) or isinstance(exc, (SecurityTest, JobStopped)):
                 raise
             self.offline = True
-        return on_x(page)
 
     def late(self) -> bool:
         """Whether a group was not looked at for long (tweets passed over one after another, with none opened)."""
@@ -21068,7 +21241,7 @@ def fetch_group_names(auth_token: str, pin: str, settle: bool = False, settle_se
     except Exception as exc:
         with as_account(profile_key(auth_token)):
             trace_click("عرض القروبات: " + (str(exc).splitlines() or [type(exc).__name__])[0][:160])
-        return [], "تعذّر فتح المتصفح.", ""
+        return [], str(exc) if isinstance(exc, SecurityTest) else "تعذّر فتح المتصفح.", ""
 
 
 class JobStopped(Exception):
@@ -22803,7 +22976,7 @@ class BotRun(RoundRun):
     def room(self, group: RoundGroup) -> bool:
         """Whether the tweets of this group's round can be done in time beside those of the rounds it is in already: a group
         puts out a member who does not finish. (A tweet that several of them were sent is done once for all.)"""
-        rows = sorted([group, *(one for one in self.groups if one is not group and one.state in ("on", "over"))], key=RoundGroup.rank)
+        rows = sorted([group, *(one for one in self.groups if one is not group and one.state in ("on", "over"))], key=RoundGroup.ends)
         did: dict[str, set] = {}
         for item in self.items[:self.done]:
             did.setdefault(tweet_status_id(item["url"]), set()).update(item["only"])
@@ -23194,7 +23367,7 @@ class BotRun(RoundRun):
             return "unsent", BOT_FAILURES["4"][0]
         if how == "unsigned":                       # (its signing key is another by now)
             self.pen, self.pen_tries, self.pen_next = False, min(self.pen_tries, BOT_PEN[0] - 1), 0.0
-        elif how != "key":
+        elif how not in ("key", "test"):            # (a security test: nothing left. It is waited for as the group's page opens)
             self.straight_from = time.monotonic() + BOT_STRAIGHT_OFF
             self.note("miss", "لم يقبل X الإرسال المباشر، فأرسل من صفحة الدردشة")
         return "no", ""

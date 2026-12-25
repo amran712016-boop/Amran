@@ -2619,6 +2619,12 @@ def prune_support_pending() -> None:
             pass
 
 
+def day_and_time(at) -> str:
+    """A moment as the panel shows it in full: its date, and the time by the twelve-hour clock."""
+    when = time.localtime(int(at or 0))
+    return time.strftime("%Y-%m-%d ", when) + f"{when.tm_hour % 12 or 12}:{when.tm_min:02d} " + ("ص" if when.tm_hour < 12 else "م")
+
+
 def support_unread() -> int:
     return sum(1 for item in load_support()["items"] if not item.get("read"))
 
@@ -2634,14 +2640,14 @@ def support_rows(codes: list, only: int = 0) -> list:
         delta = now - int(item.get("at") or 0)
         ago = ("الآن" if delta < 60 else f"قبل {delta // 60} د" if delta < 3600
                else f"قبل {delta // 3600} س" if delta < 86400 else f"قبل {delta // 86400} يوم")
-        replies = [dict(r, when=time.strftime("%Y-%m-%d %H:%M", time.localtime(int(r.get("at") or 0))))
+        replies = [dict(r, when=day_and_time(r.get("at")))
                    for r in item.get("replies") or [] if isinstance(r, dict)]
         handled = item.get("handled") if isinstance(item.get("handled"), dict) else None
         rows.append(dict(item, replies=replies, who=code.get("label") or item.get("label") or "مستخدم محذوف",
                          topup=topup_request_of(item), handled=handled,
-                         handled_when=time.strftime("%Y-%m-%d %H:%M", time.localtime(int(handled.get("at") or 0))) if handled else "",
+                         handled_when=day_and_time(handled.get("at")) if handled else "",
                          code=code.get("code") or "", exists=bool(code), ago=ago,
-                         when=time.strftime("%Y-%m-%d %H:%M", time.localtime(int(item.get("at") or 0)))))
+                         when=day_and_time(item.get("at"))))
     return rows
 
 
@@ -2701,7 +2707,7 @@ def failure_rows(codes: list, only: int = 0) -> list:
         ago = ("الآن" if delta < 60 else f"قبل {delta // 60} د" if delta < 3600
                else f"قبل {delta // 3600} س" if delta < 86400 else f"قبل {delta // 86400} يوم")
         rows.append(dict(item, who=code.get("label") or item.get("label") or "مستخدم محذوف", code=code.get("code") or "",
-                         ago=ago, when=time.strftime("%Y-%m-%d %H:%M", time.localtime(int(item.get("at") or 0)))))
+                         ago=ago, when=day_and_time(item.get("at"))))
     return rows
 
 
@@ -5477,7 +5483,9 @@ if(then)then(j)}).catch(function(x){if(x!==0&&b)b.textContent='تعذّر الت
 /* «سجل الرصيد» on a user's card: loaded when opened (newest first), «المزيد» for older ones */
 var LW={like:'إعجاب',repost:'إعادة نشر',bookmark:'مرجعية',comment:'تعليق',topup:'شحن رصيد',add:'إضافة رصيد',fix:'خصم',gift:'رصيد تجريبي'};
 function usdText(v){v=Math.round(Number(v||0)*10000)/10000;var a=Math.abs(v),t=Math.abs(a*100-Math.round(a*100))<1e-6?a.toFixed(2):a.toFixed(4).replace(/0+$/,'');return '⁦'+(v<0?'−$':'$')+t+'⁩'}
-function whenText(at){var d=new Date(at*1000),n=new Date(),y=new Date(),p=function(x){return (x<10?'0':'')+x},t=p(d.getHours())+':'+p(d.getMinutes());y.setDate(n.getDate()-1);
+function h12(h,m){return '\u2067'+(h%12||12)+(m||'')+'\u00a0'+(h%24<12?'ص':'م')+'\u2069'}
+function t12(d){return h12(d.getHours(),':'+(d.getMinutes()<10?'0':'')+d.getMinutes())}
+function whenText(at){var d=new Date(at*1000),n=new Date(),y=new Date(),t=t12(d);y.setDate(n.getDate()-1);
 if(d.toDateString()===n.toDateString())return 'اليوم '+t;if(d.toDateString()===y.toDateString())return 'أمس '+t;
 return d.getDate()+'/'+(d.getMonth()+1)+(d.getFullYear()!==n.getFullYear()?'/'+d.getFullYear():'')+' '+t}
 function ledRow(e){var li=D.createElement('li'),k=e.kind==='service'?e.action:e.kind,b=D.createElement('b'),am=D.createElement('span'),s=D.createElement('small');
@@ -7143,13 +7151,14 @@ return s+'$'+a.toLocaleString('en-US',{minimumFractionDigits:a>=1e5?0:2,maximumF
 function tick(v,step,money){if(!money)return compact(v);var a=Math.abs(v);if(a>=1e4)return '$'+one(v/1e3)+'K';
 var d=0,f;while(d<6&&Math.abs(Math.round(f=step*Math.pow(10,d))-f)>1e-9*Math.pow(10,d))d++;   /* (the step's own decimals: 0.25 → $0.25) */
 return '$'+v.toFixed(d?Math.max(2,d):0)}
-function pad(n){return (n<10?'0':'')+n}
 function share(part,whole){var p=whole>0?part/whole*100:0;return p>0&&p<0.5?'<1%':Math.round(p)+'%'}
 function day(t){return new Date(t*1000+43200000)}   /* (midday of a day bucket: its date, whatever the clock change) */
-function shortLabel(kind,t){var d=new Date(t*1000);if(kind==='hour')return pad(d.getHours())+':00';d=day(t);
+function h12(h,m){return '\u2067'+(h%12||12)+(m||'')+'\u00a0'+(h%24<12?'ص':'م')+'\u2069'}
+function t12(d){return h12(d.getHours(),':'+(d.getMinutes()<10?'0':'')+d.getMinutes())}
+function shortLabel(kind,t){var d=new Date(t*1000);if(kind==='hour')return h12(d.getHours());d=day(t);
 if(kind==='month')return MONTHS[d.getMonth()];return d.getDate()+'/'+(d.getMonth()+1)}
 function longLabel(kind,i,e){var a=new Date(e[i]*1000);
-if(kind==='hour')return 'الساعة '+pad(a.getHours())+':00 – '+pad((a.getHours()+1)%24)+':00';a=day(e[i]);
+if(kind==='hour')return 'الساعة '+h12(a.getHours())+' – '+h12(a.getHours()+1);a=day(e[i]);
 if(kind==='day')return WD[a.getDay()]+' '+a.getDate()+'/'+(a.getMonth()+1)+'/'+a.getFullYear();
 if(kind==='week'){var b=new Date(e[i+1]*1000-43200000);return a.getDate()+'/'+(a.getMonth()+1)+' – '+b.getDate()+'/'+(b.getMonth()+1)}
 return MONTHS[a.getMonth()]+' '+a.getFullYear()}
@@ -7251,10 +7260,10 @@ var b=el('span','b'),f=el('i');f.style.setProperty('--c',x.s.c);f.style.setPrope
 li.append(nm,v,b);box.append(li)})}
 
 function hours(){var d=st.data,v=d.hours,peak=-1,sum=0;v.forEach(function(x,i){sum+=x;if(x>0&&(peak<0||x>v[peak]))peak=i});
-$('s-hours').textContent='مجموع الخدمات في كل ساعة من اليوم خلال هذه المدة، بتوقيت جهازك.'+(peak<0?'':' أكثر ساعة نشاطًا: '+pad(peak)+':00.');
-columns($('p-hours'),{kind:'hour',h:200,anchor:'start',labels:v.map(function(x,i){return pad(i)+':00'}),series:[{k:'act',n:'خدمة',c:'var(--c-act)',v:v}],mark:peak<0?null:peak,
-markText:peak<0?'':num(v[peak]),title:'أوقات النشاط',empty:'لا نشاط في هذه المدة.',tipTitle:function(i){return 'الساعة '+pad(i)+':00 – '+pad((i+1)%24)+':00'}});
-table($('t-hours'),['الساعة','الخدمات'],v.map(function(x,i){return [pad(i)+':00',num(x)]}))}
+$('s-hours').textContent='مجموع الخدمات في كل ساعة من اليوم خلال هذه المدة، بتوقيت جهازك.'+(peak<0?'':' أكثر ساعة نشاطًا: '+h12(peak)+'.');
+columns($('p-hours'),{kind:'hour',h:200,anchor:'start',labels:v.map(function(x,i){return h12(i)}),series:[{k:'act',n:'خدمة',c:'var(--c-act)',v:v}],mark:peak<0?null:peak,
+markText:peak<0?'':num(v[peak]),title:'أوقات النشاط',empty:'لا نشاط في هذه المدة.',tipTitle:function(i){return 'الساعة '+h12(i)+' – '+h12(i+1)}});
+table($('t-hours'),['الساعة','الخدمات'],v.map(function(x,i){return [h12(i),num(x)]}))}
 
 function counts(u){var c=el('span','uc');SV.forEach(function(s){if(!u[s.k])return;var x=el('span'),k=el('i');k.style.setProperty('--c',s.c);
 x.append(k,D.createTextNode(num(u[s.k])+' '+ONE[s.k]));c.append(x)});return c}
@@ -7286,7 +7295,7 @@ function scope(){var d=st.data,s=(d.user?'«'+(d.user.name||'بدون اسم')+'
 if(d.before)s+='، والأسهم ▲▼ مقارنةً '+PREV[d.range];$('scope').textContent=s+' · بتوقيت جهازك.';
 var f=[];if(d.live_since)f.push('يُسجَّل نشاط كل مستخدم ودخله ساعةً بساعة منذ '+dateText(d.live_since)+(d.first&&d.first<d.live_since?'، وما قبل ذلك من «سجل الرصيد» والرسم البياني السابق':'')+'.');
 f.push('«الدخل»: ما صرفه المستخدمون على الخدمات المدفوعة، كما في «إجمالي الدخل». «الشحن»: ما شحنوه من رصيد (Binance، والطلبات المؤكدة، وما تضيفه أنت).');
-$('foot').textContent=f.join(' ');var n=new Date(d.now*1000);$('upd').textContent='حُدِّث '+pad(n.getHours())+':'+pad(n.getMinutes())}
+$('foot').textContent=f.join(' ');var n=new Date(d.now*1000);$('upd').textContent='حُدِّث '+t12(n)}
 
 function render(){if(!st.data)return;hideTip();scope();kpis();userCard();income();services();split();hours();users()}
 function charts(){if(!st.data)return;hideTip();income();services();hours()}
@@ -7475,8 +7484,9 @@ dialog h3{font-size:16px;font-weight:600}dialog p{margin-top:6px;font-size:14px;
 'use strict';
 var D=document,$=function(id){return D.getElementById(id)},all=function(s){return [].slice.call(D.querySelectorAll(s))};
 var toastAt=0;function toast(text){var t=$('toast');t.textContent=text;t.hidden=false;clearTimeout(toastAt);toastAt=setTimeout(function(){t.hidden=true},3200)}
-function pad(n){return (n<10?'0':'')+n}
-function when(at){var d=new Date(at),n=new Date(),y=new Date(),t=pad(d.getHours())+':'+pad(d.getMinutes());y.setDate(n.getDate()-1);
+function h12(h,m){return '\u2067'+(h%12||12)+(m||'')+'\u00a0'+(h%24<12?'ص':'م')+'\u2069'}
+function t12(d){return h12(d.getHours(),':'+(d.getMinutes()<10?'0':'')+d.getMinutes())}
+function when(at){var d=new Date(at),n=new Date(),y=new Date(),t=t12(d);y.setDate(n.getDate()-1);
 if(d.toDateString()===n.toDateString())return 'اليوم '+t;if(d.toDateString()===y.toDateString())return 'أمس '+t;
 return d.getDate()+'/'+(d.getMonth()+1)+(d.getFullYear()!==n.getFullYear()?'/'+d.getFullYear():'')+' '+t}
 all('[data-at]').forEach(function(e){e.textContent=when(+e.dataset.at)});

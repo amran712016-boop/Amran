@@ -3643,9 +3643,14 @@ EMBEDDED_PAGE = r'''<!doctype html>
 
   // A task on several groups: where each stands, when its support began and ended, and its tweets gone through.
   const GROUP_STATES = {look: "يبحث عن البداية", on: "مفتوح", over: "أُغلق، يُكمل الباقي", done: "اكتمل", wait: "ينتظر الفتح", skip: "تُرك", stop: "توقف"};
+  // The time of day by the twelve-hour clock, «8:15 م», and a whole hour of it, «8 م». (Kept in its own order wherever it is put:
+  // the marks around it are not seen.)
+  function hourOf(hour, minutes = "") {
+    return "\u2067" + (hour % 12 || 12) + minutes + "\u00a0" + (hour % 24 < 12 ? "ص" : "م") + "\u2069";
+  }
   function clockOf(at) {
     const when = new Date(Number(at));
-    return String(when.getHours()).padStart(2, "0") + ":" + String(when.getMinutes()).padStart(2, "0");
+    return hourOf(when.getHours(), ":" + String(when.getMinutes()).padStart(2, "0"));
   }
   function roundTime(group) {
     return group.begun ? "من " + clockOf(group.begun) + (group.end ? " إلى " + clockOf(group.end) : "") : "";
@@ -4590,8 +4595,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     const now = new Date();
     const yesterday = new Date();
     yesterday.setDate(now.getDate() - 1);
-    const pad = (n) => String(n).padStart(2, "0");
-    const time = pad(when.getHours()) + ":" + pad(when.getMinutes());
+    const time = clockOf(when);
     if (when.toDateString() === now.toDateString()) return "اليوم " + time;
     if (when.toDateString() === yesterday.toDateString()) return "أمس " + time;
     return when.getDate() + "/" + (when.getMonth() + 1) + (when.getFullYear() !== now.getFullYear() ? "/" + when.getFullYear() : "") + " " + time;
@@ -6124,7 +6128,6 @@ EMBEDDED_PAGE = r'''<!doctype html>
       const a = Math.abs(value);
       return a >= 1e6 ? tenth(value / 1e6) + "M" : a >= 1e4 ? tenth(value / 1e3) + "K" : num(value);
     };
-    const pad = (n) => (n < 10 ? "0" : "") + n;
     function usd(value) {
       value = Number(value) || 0;
       const a = Math.abs(value), sign = value < 0 ? "−" : "";
@@ -6137,14 +6140,14 @@ EMBEDDED_PAGE = r'''<!doctype html>
     const many = (n, one, two, few, lots) => (n === 1 ? one : n === 2 ? two : n <= 10 ? n + " " + few : n + " " + lots);
     const day = (t) => new Date(t * 1000 + 43200000);      // (the middle of a day's bucket: its date, whatever the clock change)
     function shortLabel(kind, t) {
-      if (kind === "hour") return pad(new Date(t * 1000).getHours()) + ":00";
+      if (kind === "hour") return hourOf(new Date(t * 1000).getHours());
       const d = day(t);
       return kind === "month" ? MONTHS[d.getMonth()] : d.getDate() + "/" + (d.getMonth() + 1);
     }
     function longLabel(kind, i, edges) {
       if (kind === "hour") {
         const h = new Date(edges[i] * 1000).getHours();
-        return "الساعة " + pad(h) + ":00 – " + pad((h + 1) % 24) + ":00";
+        return "الساعة " + hourOf(h) + " – " + hourOf(h + 1);
       }
       const a = day(edges[i]);
       if (kind === "day") return WD[a.getDay()] + " " + a.getDate() + "/" + (a.getMonth() + 1);
@@ -6155,7 +6158,6 @@ EMBEDDED_PAGE = r'''<!doctype html>
       return MONTHS[a.getMonth()] + " " + a.getFullYear();
     }
     const dateText = (t) => { const d = new Date(t * 1000); return d.getDate() + "/" + (d.getMonth() + 1) + "/" + d.getFullYear(); };
-    const clock = (ms) => { const d = new Date(ms); return pad(d.getHours()) + ":" + pad(d.getMinutes()); };
     function ago(t) {
       const s = Date.now() / 1000 - t;
       if (s < 90) return "الآن";
@@ -6412,11 +6414,11 @@ EMBEDDED_PAGE = r'''<!doctype html>
     function hours() {
       const d = st.data, v = d.hours, peak = peakOf(v);
       $("st-c-hours").hidden = false;
-      $("st-s-hours").textContent = "ما نفّذته في كل ساعة من اليوم خلال هذه المدة، بتوقيت جهازك." + (peak < 0 ? "" : " أكثر ساعة: " + pad(peak) + ":00.");
-      columns($("st-p-hours"), {kind: "hour", h: 180, anchor: "start", labels: v.map((_, i) => pad(i) + ":00"),
+      $("st-s-hours").textContent = "ما نفّذته في كل ساعة من اليوم خلال هذه المدة، بتوقيت جهازك." + (peak < 0 ? "" : " أكثر ساعة: " + hourOf(peak) + ".");
+      columns($("st-p-hours"), {kind: "hour", h: 180, anchor: "start", labels: v.map((_, i) => hourOf(i)),
         series: [{k: "act", n: "إجراء", c: "var(--brand)", v}], mark: peak < 0 ? null : peak, markText: peak < 0 ? "" : num(v[peak]),
-        title: "أوقات نشاطك", empty: "لا نشاط في هذه المدة.", tipTitle: (i) => "الساعة " + pad(i) + ":00 – " + pad((i + 1) % 24) + ":00"});
-      table($("st-t-hours"), ["الساعة", "الإجراءات"], v.map((x, i) => [pad(i) + ":00", num(x)]));
+        title: "أوقات نشاطك", empty: "لا نشاط في هذه المدة.", tipTitle: (i) => "الساعة " + hourOf(i) + " – " + hourOf(i + 1)});
+      table($("st-t-hours"), ["الساعة", "الإجراءات"], v.map((x, i) => [hourOf(i), num(x)]));
     }
     // Each X account: what it did in all (its bar: its share against the busiest one, split by service) and,
     // on this phone, today.
@@ -6488,7 +6490,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     function render() {
       hideTip();
       note(st.message);
-      $("st-upd").textContent = st.at ? "حُدِّث " + clock(st.at) : "";
+      $("st-upd").textContent = st.at ? "حُدِّث " + clockOf(st.at) : "";
       if (!st.data) { renderLocal(); return; }
       const d = st.data;
       $("st-seg").hidden = false;
@@ -6673,9 +6675,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
     };
     const nodes = new Map();                  // what the list shows, by key: {node, sig}
     const norm = (text) => String(text || "").replace(/\s+/g, " ").trim();
-    const pad = (n) => String(n).padStart(2, "0");
     const serverNow = () => Date.now() + c.skew;
-    const clock = (seconds) => { const when = new Date(seconds * 1000); return pad(when.getHours()) + ":" + pad(when.getMinutes()); };
+    const clock = (seconds) => clockOf(seconds * 1000);
     const dayOf = (ms) => { const when = new Date(ms); return when.getFullYear() + "-" + (when.getMonth() + 1) + "-" + when.getDate(); };
     function dayLabel(ms) {
       const now = new Date(serverNow());
@@ -7697,7 +7698,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     const button = (name, words, press) => { const node = make("button", name, words); node.type = "button"; node.addEventListener("click", press); return node; };
     const press = (node, on) => { node.setAttribute("aria-pressed", on ? "true" : "false"); return node; };
     const face = () => head.firstElementChild.cloneNode(true);
-    const clock = (at) => { const when = new Date(Number(at) || 0); return String(when.getHours()).padStart(2, "0") + ":" + String(when.getMinutes()).padStart(2, "0"); };
+    const clock = clockOf;
     const running = () => !!b.job && b.job.status === "running";
     const parting = () => !!(b.job && b.job.bot && b.job.bot.leaves);          // (it was told to stop once the rounds it is in are done…
     const leaves = () => running() && parting();                            // …and they are not yet)
@@ -17359,9 +17360,15 @@ def what_counts(item: dict, refused: RefusedButtons, notes: dict) -> dict:
     return {action: note for action, note in notes.items() if action in refused.off} if item.get("again") else notes
 
 
+def clock_of(at: float) -> str:
+    """A moment (seconds, as time.time() tells it) by the twelve-hour clock of the user's phone: «2:35 م»."""
+    when = time.localtime(at)
+    return f"{when.tm_hour % 12 or 12}:{when.tm_min:02d} " + ("ص" if when.tm_hour < 12 else "م")
+
+
 def clock_words(moment: float) -> str:
-    """A moment of time.monotonic(), as the user's clock shows it: «14:35»."""
-    return time.strftime("%H:%M", time.localtime(time.time() + moment - time.monotonic()))
+    """A moment of time.monotonic(), as clock_of says it."""
+    return clock_of(time.time() + moment - time.monotonic())
 
 
 def buttons_after(refused: RefusedButtons, limited: LimitedTweets, notes: dict) -> bool:
@@ -23600,7 +23607,7 @@ class BotRun(RoundRun):
             return f"أكملتُ {name}، وأنتظر وقت «تم»."
         if rests := [group for group in self.groups if group.state == "over" and group.till]:
             shut = " و".join(BUTTON_WORDS[action] for action in self.refused.off if self.refused.is_off(action))
-            return f"رفض X {shut or 'التفاعل'} مؤقتًا. أكمل ما بقي من {self.named(rests)} الساعة {time.strftime('%H:%M', time.localtime(min(group.till for group in rests) / 1000))}."
+            return f"رفض X {shut or 'التفاعل'} مؤقتًا. أكمل ما بقي من {self.named(rests)} الساعة {clock_of(min(group.till for group in rests) / 1000)}."
         if name := self.names("over"):
             return f"أُغلق {name}: نظرة أخيرة على ما أُرسل في آخر لحظة…"
         if name := self.names("open"):

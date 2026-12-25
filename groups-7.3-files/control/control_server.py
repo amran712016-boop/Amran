@@ -313,13 +313,13 @@ def republish_moves_in_background() -> None:
 # ---- «نسخة احتياطية»: everything this server keeps, in one file, encrypted with the control panel's password ----
 # All of data/ goes in it: the users with their balances and every line of «سجل الرصيد», the keys (the writers' and
 # Binance's) and the transfers used already, the settings, «التحليلات», the chat, the users' messages with their
-# pictures and videos, the failures, the groups' messages, the published script and APK, and the server's own secrets
-# and certificate. A file added to data/ later goes in by itself (every .json there, and the folders named here).
+# pictures and videos, the failures, the groups' messages and the bot's log, the published script and APK, and the
+# server's own secrets and certificate. A file added to data/ later goes in by itself (every .json there, and the folders named here).
 # The file (GGBAK2): its mark, a salt and a nonce; a tar of those files, encrypted as it is written, so a big one is
 # never in memory; and a seal over all of it (HMAC), checked before anything in it is read. The older backups (GGBAK1,
 # one JSON of the small files, without Binance's keys) are restored as they always were.
 BACKUP_MAGIC, BACKUP_MAGIC_OLD, BACKUP_MAGIC_PART = b"GGBAK2", b"GGBAK1", b"GGPART"
-BACKUP_FOLDERS = ("ledger", "analytics", "reports", "failures", "support", "group-messages", "script", "app")
+BACKUP_FOLDERS = ("ledger", "analytics", "reports", "failures", "support", "group-messages", "bot-log", "script", "app")
 BACKUP_NAME = re.compile(r"(?:(?:" + "|".join(BACKUP_FOLDERS) + r")/(?:[0-9A-Za-z_][0-9A-Za-z._-]{0,99}/){0,2}"
                          r"[0-9A-Za-z_][0-9A-Za-z._-]{0,99}|[0-9A-Za-z_-]{1,60}\.json|server\.(?:crt|key))")
 BACKUP_NOT = re.compile(r"support/pending/.*|.*\.(?:tmp|part|restore)")       # (what is on its way in, not kept yet)
@@ -3629,6 +3629,7 @@ def groups_sweeper() -> None:
     while True:
         try:
             groups_sweep()
+            botlog_sweep()
         except Exception as exc:
             print(f"رسائل القروبات: تعذّر حذف القديم ({exc})", flush=True)
         time.sleep(3600)
@@ -3663,8 +3664,8 @@ def counted(n: int, one: str, two: str, few: str, many: str) -> str:
 
 def groups_panel() -> dict:
     """The panel's card that opens the page: how much is kept, and since when nothing came."""
-    rows = groups_rows()
-    return {"on": groups_on(), "groups": counted(len(rows), "قروب واحد", "قروبان", "قروبات", "قروبًا") if rows else "",
+    rows, runs = groups_rows(), sum(row["runs"] for row in botlog_rows())
+    return {"on": groups_on(), "groups": counted(len(rows), "قروب واحد", "قروبان", "قروبات", "قروبًا") if rows else "", "runs": botlog_counted(runs) if runs else "",
             "messages": counted(sum(row["messages"] for row in rows), "رسالة واحدة", "رسالتان", "رسائل", "رسالة"),
             "when": seen_text({"last_seen": max((row["at"] for row in rows), default=0)})}
 
@@ -3717,6 +3718,7 @@ def group_text(gid: str, since: int, tz: int):
     yield f"قروب: {group_name(gid, state)}\n"
     if len(state["names"]) > 1:
         yield "أسماء سابقة: " + "، ".join(f"{name}" for _, name in state["names"][:-1]) + "\n"
+    yield f"رقم القروب: {gid[-6:]}\n"
     if not first:
         yield "لا رسائل محفوظة في هذه المدة.\n"
         return
@@ -3815,6 +3817,170 @@ def group_text(gid: str, since: int, tz: int):
             out.append(line + "\n")
         yield "".join(out)
     yield "".join(dated(moment) + f"{clock(moment)} {text}\n" for moment, text in reversed(marks))
+
+
+# ----------------------------------------------------------------------------- «سجل عمل البوت»
+# What the bot did in the users' apps, kept beside the groups' messages and under the same switch, from the users who agreed
+# to it: a text file that tells whether it worked as it should. An app writes the lines ready to be read (BotLog in the
+# script), with no name, account, PIN or key in them; here they are only kept, and given in the time of whoever reads
+# them (⟨ms⟩ in a line is a moment). In the file a user is a number («مستخدم 3»): the name the owner gave is on the
+# panel's page alone.
+# In data/bot-log/: users.json (each user's number), and <user>/<run>.jsonl: a line for each piece that came, {"n": its
+# number, "at", "to": the moments of its first and last lines (ms), "end": 1 when the run ended with it, "z": the piece
+# itself, compressed}. After GROUP_KEEP, or when all of it passes BOTLOG_SIZE_MAX, the oldest runs go.
+BOTLOG_DIR = DATA_DIR / "bot-log"
+BOTLOG_USERS = BOTLOG_DIR / "users.json"
+BOTLOG_SIZE_MAX = 60 * 1024 * 1024
+BOTLOG_SENT_MAX = 1024 * 1024                  # one piece, as it comes
+BOTLOG_ROWS_MAX = 2000
+BOTLOG_LINE_MAX = 1200
+BOTLOG_PIECES_MAX = 2000                       # of one run
+BOTLOG_SENDS_PER_HOUR = 600                    # of one user (what waited on a phone for days comes at once)
+BOTLOG_RUN = re.compile(r"[0-9]{10}-[0-9a-f]{8}")
+BOTLOG_AT = re.compile(r"⟨([0-9]{13})⟩")
+BOTLOG_LOCK = threading.Lock()                 # (never held together with LOCK)
+_botlog_held: dict | None = None
+_botlog_sends: dict[str, list] = {}
+
+
+def _botlog_user(code_id) -> str:
+    return re.sub(r"[^0-9A-Za-z_-]", "", str(code_id or ""))[:64]
+
+
+def _botlog_seen(user: str, run: str, piece: dict, size: int) -> None:
+    state = _botlog_held.setdefault(user, {}).setdefault(run, {"n": set(), "at": 0, "to": 0, "end": False, "size": 0})
+    at, to = _whole(piece.get("at")), _whole(piece.get("to"))
+    state["n"].add(_whole(piece.get("n")))
+    state.update(at=min(state["at"] or at, at or state["at"]), to=max(state["to"], to), end=state["end"] or bool(piece.get("end")), size=size)
+
+
+def _botlog() -> dict:
+    """(Under BOTLOG_LOCK.) What is kept: {user: {run: {"n": the numbers of its pieces, "at", "to", "end", "size"}}}."""
+    global _botlog_held
+    if _botlog_held is None:
+        _botlog_held = {}
+        for path in sorted(BOTLOG_DIR.glob("*/*.jsonl")) if BOTLOG_DIR.is_dir() else []:
+            if BOTLOG_RUN.fullmatch(path.stem):
+                for piece in _group_lines(path):
+                    _botlog_seen(path.parent.name, path.stem, piece, path.stat().st_size)
+    return _botlog_held
+
+
+def _botlog_numbers() -> dict:
+    """(Under BOTLOG_LOCK.) {user: number}. A number is one user's for good."""
+    given = (read_private_json(BOTLOG_USERS) or {}).get("users")
+    return {str(user): _whole(number) for user, number in given.items()} if isinstance(given, dict) else {}
+
+
+def botlog_take(code_id: str, run: str, number: int, given: dict) -> None:
+    """A piece of a run's log, as its app sent it. One that came before is not kept twice."""
+    rows = []
+    for row in (given["rows"] if isinstance(given.get("rows"), list) else [])[:BOTLOG_ROWS_MAX]:
+        if isinstance(row, list) and len(row) == 3 and 1577836800000 <= _whole(row[0]) < 4102444800000:
+            where = str(row[1])
+            rows.append([_whole(row[0]), where if re.fullmatch(r"[0-9 ]{6,450}", where) else "", " ".join(str(row[2]).split())[:BOTLOG_LINE_MAX]])
+    head = [" ".join(str(line).split())[:BOTLOG_LINE_MAX] for line in given["head"][:100]] if isinstance(given.get("head"), list) else []
+    end = bool(given.get("end"))
+    if not (rows or end):
+        return
+    user, begun = _botlog_user(code_id), int(run[:10]) * 1000
+    piece = {"n": number, "at": min((row[0] for row in rows), default=begun), "to": max((row[0] for row in rows), default=begun), **({"end": 1} if end else {}),
+             "z": base64.b64encode(zlib.compress(json.dumps({**({"head": head} if head else {}), "rows": rows}, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 9)).decode("ascii")}
+    with BOTLOG_LOCK:
+        kept = _botlog().get(user, {}).get(run)
+        if kept and (number in kept["n"] or len(kept["n"]) >= BOTLOG_PIECES_MAX):
+            return
+        for place in (BOTLOG_DIR, BOTLOG_DIR / user):
+            place.mkdir(mode=0o700, parents=True, exist_ok=True)
+        numbers = _botlog_numbers()
+        if user not in numbers:
+            numbers[user] = max(numbers.values(), default=0) + 1
+            write_private_json(BOTLOG_USERS, {"version": 1, "users": numbers})
+        path = BOTLOG_DIR / user / f"{run}.jsonl"
+        _group_append(path, [json.dumps(piece, separators=(",", ":"))])
+        _botlog_seen(user, run, piece, path.stat().st_size)
+
+
+def botlog_sweep() -> None:
+    """The runs older than GROUP_KEEP go, then the oldest while all of it is over BOTLOG_SIZE_MAX."""
+    with BOTLOG_LOCK:
+        runs = sorted((state["to"], user, run, state["size"]) for user, kept in _botlog().items() for run, state in kept.items())
+        total, edge = sum(size for _, _, _, size in runs), (int(time.time()) - GROUP_KEEP) * 1000
+        for to, user, run, size in runs:
+            if to >= edge and total <= BOTLOG_SIZE_MAX:
+                break
+            (BOTLOG_DIR / user / f"{run}.jsonl").unlink(missing_ok=True)
+            del _botlog()[user][run]
+            total -= size
+        for user in [user for user, kept in _botlog().items() if not kept]:
+            shutil.rmtree(BOTLOG_DIR / user, ignore_errors=True)
+            del _botlog()[user]
+
+
+def botlog_delete(user: str = "") -> None:
+    """What is kept of one user's bot goes, or of all of them. (Their numbers stay.)"""
+    with BOTLOG_LOCK:
+        for one in [user] if user else list(_botlog()):
+            if one in _botlog():
+                shutil.rmtree(BOTLOG_DIR / one, ignore_errors=True)
+                del _botlog()[one]
+
+
+def botlog_rows() -> list[dict]:
+    """Each user whose bot's log is kept, for the panel: the latest one first."""
+    with BOTLOG_LOCK:
+        numbers = _botlog_numbers()
+        rows = [{"id": user, "number": numbers.get(user, 0), "runs": len(kept), "at": min(state["at"] for state in kept.values()), "to": max(state["to"] for state in kept.values())}
+                for user, kept in _botlog().items() if kept]
+    return sorted(rows, key=lambda row: -row["to"])
+
+
+def botlog_counted(runs: int) -> str:
+    return counted(runs, "تشغيل واحد", "تشغيلان", "تشغيلات", "تشغيلًا")
+
+
+BOTLOG_GUIDE = ("كل سطر يبدأ بوقته، وبعده بين قوسين رقم القروب (آخر ستة أرقام منه، وهو مكتوب في أول ملف رسائله أيضًا).\n"
+                "العلامات: «»» ما ظهر للمستخدم، و«·» ما فعله المحرك أو ردّ به X، و«··» خطوات تغريدة فشلت أو طالت، وما بلا علامة وصف لما يجري. وفي التغريدات: ✓ نُفّذ، ✗ فشل، – لم يلزم.\n"
+                "لا أسماء هنا ولا حسابات: المستخدم برقمه في لوحة التحكم، والحساب بعلامة ثابتة له.")
+
+
+def botlog_text(user: str, since: int, tz: int):
+    """The bot's log as text (user: one's; "": every one's), from `since` (ms; 0: all of it): run by run, the oldest first, in the
+    time of whoever reads it (tz: minutes east of UTC). Given as it is read, a run at a time."""
+    with BOTLOG_LOCK:
+        numbers = _botlog_numbers()
+        runs = sorted((numbers.get(one, 0), state["at"], one, run, state["to"], state["end"]) for one, kept in _botlog().items() if user in ("", one)
+                      for run, state in kept.items() if state["to"] >= since)
+    local = lambda at: time.gmtime(at / 1000 + tz * 60)
+    clock = lambda at: time.strftime("%H:%M:%S", local(at))
+    date = lambda at: time.strftime("%Y-%m-%d", local(at))
+    span = lambda ms: f"{ms // 3600000}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d}"
+    zone = f"UTC{'+' if tz >= 0 else '-'}{abs(tz) // 60}" + (f":{abs(tz) % 60:02d}" if tz % 60 else "")
+    yield f"سجل عمل البوت (التوقيت {zone})\n" + (f"مرات التشغيل: {len(runs):,}\n{BOTLOG_GUIDE}\n" if runs else "لا سجل محفوظ في هذه المدة.\n")
+    for number, at, one, run, to, end in runs:
+        pieces = {}
+        for piece in _group_lines(BOTLOG_DIR / one / f"{run}.jsonl"):
+            pieces.setdefault(_whole(piece.get("n")), piece)
+        head, body, shown, before = [], [], "", 0
+        for place in sorted(pieces):
+            try:
+                given = group_unpack(pieces[place].get("z"))
+            except ValueError:
+                continue
+            head = given.get("head") or head
+            rows = [row for row in given.get("rows") or [] if row[0] >= since]
+            if place != before + 1 and rows:
+                body.append("~ هنا جزء من السجل لم يصل\n")
+            before = place
+            for moment, where, words in rows:
+                if date(moment) != shown:
+                    shown = date(moment)
+                    body.append(f"\n===== {GROUP_WEEK[local(moment).tm_wday]} {shown} =====\n")
+                words = BOTLOG_AT.sub(lambda found: ("" if date(int(found[1])) == shown else date(int(found[1])) + " ") + clock(int(found[1])), words)
+                body.append(f"{clock(moment)} " + (f"[{where}] " if where else "") + words + "\n")
+        yield (f"\n\n{'═' * 60}\nمستخدم {number} · تشغيل من {date(at)} {clock(at)} إلى " + ("" if date(at) == date(to) else date(to) + " ") + f"{clock(to)} (المدة {span(max(0, to - at))})\n"
+               + "".join(line + "\n" for line in head)
+               + ("" if end else "لم يصل آخر هذا التشغيل: البوت ما زال يعمل، أو أُغلق التطبيق (أو الهاتف) قبل أن ينتهي.\n") + "".join(body))
 
 
 # ----------------------------------------------------------------------------- writing one reply (ported from the app)
@@ -5482,7 +5648,7 @@ PANEL_MACROS = r"""{% macro usd(v) %}{% set r = (v or 0)|float|round(4) %}{% set
 PANEL_USERS = r"""{% if codes %}<div class="note" id="nokey" role="status"{% if not nokey %} hidden{% endif %}>{{ic('alert')}}<p>لا يوجد مفتاح للكاتب الحالي، فلن تُكتب أي تعليقات. <button type="button" data-t="keys">أضف المفتاح</button></p></div>{% endif %}
 {% if codes %}
 <div data-b="sum">{{ sum|safe }}</div>
-<a class="card prc grl" href="/{{admin}}/groups"><span class="prc-h">{{ic('msg')}}<b>رسائل القروبات</b></span><span class="prc-s">{% if not grp.on %}<span>الحفظ متوقف</span>{% endif %}{% if grp.groups %}<span>{{grp.groups}}</span><span>{{grp.messages}}</span><span>آخرها {{grp.when}}</span>{% elif grp.on %}<span>لا رسائل محفوظة بعد</span>{% endif %}</span>{{ic('chev')}}</a>
+<a class="card prc grl" href="/{{admin}}/groups"><span class="prc-h">{{ic('msg')}}<b>رسائل القروبات وسجل البوت</b></span><span class="prc-s">{% if not grp.on %}<span>الحفظ متوقف</span>{% endif %}{% if grp.groups %}<span>{{grp.groups}}</span><span>{{grp.messages}}</span><span>آخرها {{grp.when}}</span>{% elif grp.on %}<span>لا رسائل محفوظة بعد</span>{% endif %}{% if grp.runs %}<span>سجل البوت: {{grp.runs}}</span>{% endif %}</span>{{ic('chev')}}</a>
 <details class="card prc setg" id="setg"><summary><span class="prc-h">{{ic('sliders')}}<b>الإعدادات</b></span><span class="prc-s"><span>الأسعار</span><span>الدفع</span><span>سرعة التنفيذ</span><span>الأجهزة</span><span>البرومبت</span></span>{{ic('chev')}}</summary>
 <div class="setb" data-b="settings"></div></details>
 <div class="tb">
@@ -5801,7 +5967,7 @@ PANEL_LINK = r"""<div class="card pad"><h2>رابط التطبيق</h2><p class=
 <li>{{ic('alert')}}<span>من غير نسخة احتياطية: تنتقل التطبيقات، لكن رموز المستخدمين القديمة لا تعمل هنا، فيطلب التطبيق رمزًا جديدًا تنشئه لهم من «المستخدمون».</span></li></ul></div>
 
 <div class="card pad"><h2>النسخة الاحتياطية</h2>
-<p class="mut">ملف واحد فيه كل ما على هذا الخادم: المستخدمون وأرصدتهم وسجلهم كامل، والمفاتيح كلها (ومنها مفتاح Binance وسرّه)، والإعدادات والإحصاءات، والدردشة، ورسائل العملاء بصورها، والأعطال، ورسائل القروبات، والسكربت وملف التطبيق، وأسرار الخادم وشهادته. مشفّر بكلمة مرور لوحة التحكّم: لا يفتحه إلا من يعرفها، فلا تعطه أحدًا. احفظه خارج هذا الخادم (جوالك أو بريدك)، ونزّل نسخة جديدة كل فترة.</p>
+<p class="mut">ملف واحد فيه كل ما على هذا الخادم: المستخدمون وأرصدتهم وسجلهم كامل، والمفاتيح كلها (ومنها مفتاح Binance وسرّه)، والإعدادات والإحصاءات، والدردشة، ورسائل العملاء بصورها، والأعطال، ورسائل القروبات وسجل البوت، والسكربت وملف التطبيق، وأسرار الخادم وشهادته. مشفّر بكلمة مرور لوحة التحكّم: لا يفتحه إلا من يعرفها، فلا تعطه أحدًا. احفظه خارج هذا الخادم (جوالك أو بريدك)، ونزّل نسخة جديدة كل فترة.</p>
 <p class="bk{{ '' if backup_when else ' none' }}">{{ic('shield' if backup_when else 'alert')}}<span>{% if backup_when %}آخر نسخة نُزّلت {{backup_when}}.{% else %}لم تُنزَّل أي نسخة احتياطية بعد.{% endif %} حجمها الآن نحو {{backup_size}}.</span></p>
 <form method="post" action="/{{admin}}/backup" data-long><label class="l" for="bk-pw">كلمة مرور لوحة التحكّم</label>
 <div class="pw"><input id="bk-pw" type="password" name="password" required autocomplete="current-password"><button type="button" class="eye" data-eye aria-label="إظهار كلمة المرور" aria-pressed="false">{{ic('eye')}}</button></div>
@@ -6715,6 +6881,7 @@ def code_delete():
         save_codes([row for row in load_codes() if row.get("id") != code_id])
     ledger_forget(code_id)
     forget_activity(code_id)
+    botlog_delete(_botlog_user(code_id) or "-")
     reports = _reports_path(code_id)
     if reports:
         reports.unlink(missing_ok=True)
@@ -7179,7 +7346,7 @@ GROUPS_PAGE = r"""<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta name="format-detection" content="telephone=no">
-<title>رسائل القروبات</title>
+<title>رسائل القروبات وسجل البوت</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Readex+Pro:wght@300..700&display=swap" media="print" onload="this.media='all'">
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('th')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}catch(e){}</script>
@@ -7222,6 +7389,7 @@ main{padding-bottom:44px}
 .g{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--soft)}
 .g h3{font-size:15px;font-weight:600;line-height:1.5;overflow-wrap:anywhere}
 .g p{font-size:12.5px;color:var(--mut);line-height:1.7}
+.g h3 small{font-size:12px;font-weight:500;color:var(--mut);white-space:nowrap}
 .g .n{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 .ga{display:flex;gap:8px;align-items:center}
 .btn{display:inline-flex;gap:7px;align-items:center;justify-content:center;min-height:42px;padding:0 14px;border:0;border-radius:12px;font-weight:600;font-size:14px;white-space:nowrap;text-decoration:none;color:var(--prik);background:var(--pri)}
@@ -7254,26 +7422,41 @@ dialog h3{font-size:16px;font-weight:600}dialog p{margin-top:6px;font-size:14px;
 </defs></svg>
 <header class="bar"><div class="wrap barin">
 <a class="back" href="/{{admin}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><span>اللوحة</span></a>
-<h1>رسائل القروبات</h1>
+<h1>رسائل القروبات والبوت</h1>
 </div></header>
 <main class="wrap">
 {% if flash %}<p class="note" role="status">{{flash.text}}</p>{% endif %}
 <section class="card" aria-labelledby="h-keep">
-<div class="top"><h2 id="h-keep">حفظ رسائل القروبات</h2>
+<div class="top"><h2 id="h-keep">حفظ رسائل القروبات وسجل البوت</h2>
 <form method="post" action="/{{admin}}/groups/switch"><input type="hidden" name="on" value="{{ 0 if on else 1 }}"><button class="sw{{ ' on' if on }}" role="switch" aria-checked="{{ 'true' if on else 'false' }}" aria-labelledby="h-keep"><i></i></button></form></div>
-<p class="sub">{% if on %}عندما ينفّذ مستخدم على قروب تُحفظ هنا رسائل ذلك القروب: نص كل رسالة ووقتها، ومتى تغيّرت صلاحيات القروب أو اسمه أو أعضاؤه، ومتى بدأ التنفيذ. يُسأل كل مستخدم مرة واحدة في تطبيقه، ولا يُحفظ شيء ممن لم يوافق.{% else %}الحفظ متوقف: لا تُرسل التطبيقات أي رسالة، وما حُفظ من قبل باقٍ هنا.{% endif %}</p>
-<p class="facts"><span>وافق <b>{{yes}}</b></span><span>لم يوافق <b>{{no}}</b></span></p>
+<p class="sub">{% if on %}عندما ينفّذ مستخدم على قروب تُحفظ هنا رسائل ذلك القروب: نص كل رسالة ووقتها، ومتى تغيّرت صلاحيات القروب أو اسمه أو أعضاؤه، ومتى بدأ التنفيذ. وعندما يعمل البوت عند من فعّلته له يُحفظ سجل عمله. يُسأل المستخدم في تطبيقه عن كل واحد منهما مرة واحدة، ولا يُحفظ إلا ما وافق عليه.{% else %}الحفظ متوقف: لا تُرسل التطبيقات أي رسالة ولا سجل، وما حُفظ من قبل باقٍ هنا.{% endif %}</p>
+<p class="facts"><span>رسائل القروبات: وافق <b>{{yes}}</b></span><span>لم يوافق <b>{{no}}</b></span></p>
 </section>
-<section class="card" aria-labelledby="h-files">
-<h2 id="h-files">ملفات القروبات</h2>
-{% if groups %}<p class="sub">كل قروب في ملف نص مرتّب بالوقت. اختر المدة، ثم نزّل الملف.</p>
-<div class="seg" id="seg" role="radiogroup" aria-label="مدة الملف">
+{% if groups or runs %}<section class="card" aria-labelledby="h-span">
+<h2 id="h-span">مدة الملفات</h2>
+<p class="sub">اختر المدة، ثم نزّل الملف الذي تريده من الأسفل.</p>
+<div class="seg" id="seg" role="radiogroup" aria-labelledby="h-span">
 <button type="button" role="radio" data-d="1" aria-checked="false">24 ساعة</button>
 <button type="button" role="radio" data-d="7" aria-checked="false">7 أيام</button>
 <button type="button" role="radio" data-d="30" aria-checked="false">30 يومًا</button>
 <button type="button" role="radio" data-d="0" aria-checked="true">الكل</button>
 </div>
-<ul class="list">{% for g in groups %}
+</section>{% endif %}
+<section class="card" aria-labelledby="h-bot">
+<h2 id="h-bot">سجل عمل البوت</h2>
+{% if runs %}<p class="sub">كل ما فعله البوت بأوقاته: متى فُتح القروب ومتى شارك، ونتيجة كل تغريدة، ومتى أرسل «تم»، وأي خطأ وسببه.</p>
+<ul class="list" id="bots">{% for r in runs %}
+<li class="g"><div><h3><bdi>{{r.label}}</bdi> <small>مستخدم {{r.number}}</small></h3>
+<p><span class="n">{{r.count}}</span> · آخرها <span data-at="{{r.to}}"></span></p></div>
+<div class="ga"><a class="btn" href="/{{admin}}/groups/bot/{{r.id}}" data-file="{{r.file}}"><svg aria-hidden="true"><use href="#i-file"/></svg>ملف نص</a>
+<form method="post" action="/{{admin}}/groups/bot/delete" data-title="حذف سجل البوت لهذا المستخدم؟" data-confirm="يُحذف كل ما حُفظ من عمل البوت عند «&#x2068;{{r.label}}&#x2069;» من هذا الخادم. ما يعمله بعد ذلك يُحفظ من جديد."><input type="hidden" name="id" value="{{r.id}}"><button class="ib" aria-label="حذف سجل البوت عند {{r.label}}"><svg aria-hidden="true"><use href="#i-trash"/></svg></button></form></div></li>{% endfor %}</ul>
+{% if runs|length > 1 %}<a class="btn wide" href="/{{admin}}/groups/bot/all" data-file="{{runs_file}}"><svg aria-hidden="true"><use href="#i-file"/></svg>كل السجلات في ملف واحد</a>{% endif %}
+{% else %}<p class="empty"><b>لا سجل بعد</b>يصل مع أول تشغيل للبوت عند مستخدم فعّلته له ووافق على الحفظ في تطبيقه.</p>{% endif %}
+</section>
+<section class="card" aria-labelledby="h-files">
+<h2 id="h-files">ملفات القروبات</h2>
+{% if groups %}<p class="sub">رسائل كل قروب في ملف نص مرتّب بالوقت.</p>
+<ul class="list" id="groups">{% for g in groups %}
 <li class="g"><div><h3><bdi>{{g.name}}</bdi></h3>
 <p><span class="n">{{g.count}}</span> · من {{g.from}}</p>
 {% if g.last %}<p>من <span data-at="{{g.first}}"></span> إلى <span data-at="{{g.last}}"></span></p>{% endif %}</div>
@@ -7282,7 +7465,7 @@ dialog h3{font-size:16px;font-weight:600}dialog p{margin-top:6px;font-size:14px;
 {% if groups|length > 1 %}<a class="btn wide" href="/{{admin}}/groups/file/all" data-file="{{all_file}}"><svg aria-hidden="true"><use href="#i-file"/></svg>كل القروبات في ملف واحد</a>{% endif %}
 {% else %}<p class="empty"><b>لا رسائل محفوظة بعد</b>تصل مع أول تنفيذ على قروب عند مستخدم وافق على الحفظ.</p>{% endif %}
 </section>
-<p class="foot">لا تصل أسماء الأعضاء ولا حساباتهم: يظهر كل عضو برقم ثابت في قروبه، والمشرف باسم «مشرف»، وروابط التغريدات والإشارات (@) بلا اسم الحساب. ما يُحذف في القروب يُحذف نصه هنا، وكل رسالة تبقى {{keep}} يومًا ثم تُحذف وحدها. تدخل هذه الرسائل في النسخة الاحتياطية.</p>
+<p class="foot">لا تصل أسماء الأعضاء ولا حساباتهم: يظهر كل عضو برقم ثابت في قروبه، والمشرف باسم «مشرف»، وروابط التغريدات والإشارات (@) بلا اسم الحساب. وفي سجل البوت المستخدم برقمه، بلا اسمه ولا حسابه ولا رمزه. ما يُحذف في القروب يُحذف نصه هنا، وكل رسالة تبقى {{keep}} يومًا ثم تُحذف وحدها. تدخل هذه الرسائل في النسخة الاحتياطية.</p>
 {% if groups|length > 1 %}<form method="post" action="/{{admin}}/groups/delete" data-title="حذف رسائل كل القروبات؟" data-confirm="تُحذف كل الرسائل المحفوظة من كل القروبات من هذا الخادم. ما يُقرأ بعد ذلك يُحفظ من جديد."><input type="hidden" name="id" value="all"><button class="btn ghost wide del">حذف رسائل كل القروبات</button></form>{% endif %}
 </main>
 <dialog id="cf" aria-labelledby="cft"><h3 id="cft"></h3><p id="cfm"></p><div class="da"><button type="button" class="btn ghost" id="cfno">إلغاء</button><button type="button" class="btn danger" id="cfok">حذف</button></div></dialog>
@@ -7330,12 +7513,30 @@ def groups_page():
         return redirect(f"/{ADMIN}")
     setting, day = load_groups_setting(), time.strftime("%Y-%m-%d")
     said = list(setting["said"].values())
+    with LOCK:
+        labels = {_botlog_user(row.get("id")): str(row.get("label") or "") for row in load_codes()}
     return render_page(
         GROUPS_PAGE, admin=ADMIN, on=setting["on"], yes=said.count("yes"), no=said.count("no"), keep=GROUP_KEEP // 86400,
         groups=[{**row, "file": f"group-{row['id'][-6:]}-{day}.txt", "count": counted(row["messages"], "رسالة واحدة", "رسالتان", "رسائل", "رسالة"),
                  "from": counted(row["users"], "مستخدم واحد", "مستخدمين اثنين", "مستخدمين", "مستخدمًا")} for row in groups_rows()],
         all_file=f"groups-{day}.txt",
+        runs=[{**row, "label": labels.get(row["id"]) or "بلا اسم", "count": botlog_counted(row["runs"]), "file": f"bot-{row['number']}-{day}.txt"} for row in botlog_rows()],
+        runs_file=f"bot-{day}.txt",
         flash=session.pop("flash", None))
+
+
+def file_period() -> tuple[int, int]:
+    """(since when (ms; 0: all that is kept), the reader's time zone in minutes) of a text file, as the page asks for it."""
+    try:
+        days, tz = max(0, int(request.args.get("days") or 0)), max(-840, min(840, int(request.args.get("tz") or 0)))
+    except ValueError:
+        days, tz = 0, 0
+    return (int(time.time()) - days * 86400) * 1000 if days else 0, tz
+
+
+def text_file(text, name: str):
+    return app.response_class(text, mimetype="text/plain; charset=utf-8", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @app.get(f"/{ADMIN}/groups/file/<gid>")
@@ -7343,14 +7544,10 @@ def groups_file(gid: str):
     """A group's messages (or every group's: «all») as a text file, for the last days asked for (0: all that is kept)."""
     if not logged_in():
         return redirect(f"/{ADMIN}")
-    try:
-        days, tz = max(0, int(request.args.get("days") or 0)), max(-840, min(840, int(request.args.get("tz") or 0)))
-    except ValueError:
-        days, tz = 0, 0
+    since, tz = file_period()
     rows = [row for row in groups_rows() if gid in ("all", row["id"])]
     if not rows:
         return "لا رسائل محفوظة من هذا القروب.", 404
-    since = (int(time.time()) - days * 86400) * 1000 if days else 0
 
     def text():
         yield "\ufeff"
@@ -7359,9 +7556,33 @@ def groups_file(gid: str):
             yield from group_text(row["id"], since, tz)
 
     name = re.sub(r"[^\w.-]+", "-", rows[0]["name"]).strip("-")[:50] if gid != "all" else ""
-    name = f"رسائل-{name or gid if gid != 'all' else 'القروبات'}-{time.strftime('%Y-%m-%d')}.txt"
-    return app.response_class(text(), mimetype="text/plain; charset=utf-8", headers={
-        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+    return text_file(text(), f"رسائل-{name or gid if gid != 'all' else 'القروبات'}-{time.strftime('%Y-%m-%d')}.txt")
+
+
+@app.get(f"/{ADMIN}/groups/bot/<user>")
+def botlog_file(user: str):
+    """What the bot did for a user (or for every one: «all») as a text file, for the last days asked for."""
+    if not logged_in():
+        return redirect(f"/{ADMIN}")
+    since, tz = file_period()
+    rows = [row for row in botlog_rows() if user in ("all", row["id"])]
+    if not rows:
+        return "لا سجل محفوظ للبوت عند هذا المستخدم.", 404
+
+    def text():
+        yield "\ufeff"
+        yield from botlog_text("" if user == "all" else user, since, tz)
+
+    return text_file(text(), "سجل-البوت" + ("" if user == "all" else f"-مستخدم-{rows[0]['number']}") + f"-{time.strftime('%Y-%m-%d')}.txt")
+
+
+@app.post(f"/{ADMIN}/groups/bot/delete")
+def botlog_forget():
+    if not logged_in():
+        return redirect(f"/{ADMIN}")
+    botlog_delete(_botlog_user(request.form.get("id")) or "-")
+    flash("ok", "حُذف سجل البوت لهذا المستخدم.")
+    return redirect(f"/{ADMIN}/groups")
 
 
 @app.post(f"/{ADMIN}/groups/switch")
@@ -8863,7 +9084,7 @@ def api_usage():
         return api_err("انتهت صلاحية الدخول أو أوقِف الرمز أو نُقل لجهاز آخر. أعد إدخال الرمز.", 200)
     group_choice(row["id"], body.get("group_log"))
     return api_ok(**usage_by_account(row["id"], row), pay=pay_of(row), balance=round(balance_of(row), 4), payment=public_payment(),
-                  group_log=groups_on(), bot=bot_on(row))
+                  group_log=groups_on(), bot_log=True, bot=bot_on(row))
 
 
 @app.post(f"/{API}/topup")
@@ -8967,7 +9188,7 @@ def api_task_start():
     if pay_of(row) == PAY_PREPAID and paid and balance + 1e-9 < min(paid):
         return api_err(f"رصيدك {money(balance)} لا يكفي لبدء مهمة جديدة. قم بشحن رصيدك.")
     return api_ok(**{"pass": make_task_pass(row["id"]), "pay": pay_of(row), "balance": round(balance, 4), "prices": prices,
-                     "free": free_for_app(row, base), "pace": load_pace(), "group_log": groups_on(), "bot": bot_on(row)})
+                     "free": free_for_app(row, base), "pace": load_pace(), "group_log": groups_on(), "bot_log": True, "bot": bot_on(row)})
 
 
 @app.post(f"/{API}/charge")
@@ -9202,6 +9423,35 @@ def api_group_messages():
     except ValueError:
         return api_err("بيانات غير مفهومة.")
     return api_ok(on=True, kept=True, new=group_take(row["id"], gid, given))
+
+
+@app.post(f"/{API}/bot-log")
+def api_bot_log():
+    """«سجل عمل البوت»: a piece of what the bot did in an app (see botlog_take). on: false when the owner stopped it: the app
+    then drops what it has."""
+    if (request.content_length or 0) > BOTLOG_SENT_MAX:
+        return api_err("المرسل أكبر من المسموح.")
+    body = request.get_json(silent=True) or {}
+    row = code_from_token(body.get("token"))
+    if not row:
+        return api_err("انتهت صلاحية الدخول أو أوقِف الرمز أو نُقل لجهاز آخر. أعد إدخال الرمز.", 200)
+    run, number = str(body.get("run") or ""), _whole(body.get("n"))
+    if not BOTLOG_RUN.fullmatch(run) or not 0 < number <= BOTLOG_PIECES_MAX:
+        return api_err("سجل غير معروف.")
+    if not groups_on():
+        return api_ok(on=False)
+    now = time.time()
+    with BOTLOG_LOCK:
+        sends = [at for at in _botlog_sends.get(row["id"], []) if now - at < 3600]
+        if len(sends) >= BOTLOG_SENDS_PER_HOUR:
+            return api_ok(on=True, kept=False)          # (too many this hour: it comes again later)
+        _botlog_sends[row["id"]] = sends + [now]
+    try:
+        given = group_unpack(body.get("z"))
+    except ValueError:
+        return api_err("بيانات غير مفهومة.")
+    botlog_take(row["id"], run, number, given)
+    return api_ok(on=True, kept=True)
 
 
 @app.post(f"/{API}/script-latest")

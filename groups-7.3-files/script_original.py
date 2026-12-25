@@ -130,12 +130,17 @@ class as_account:
         return False
 
 
+_bot_logs: dict = {}                        # account -> the log of its bot's run, while one runs (BotLog)
+
+
 def trace_click(message: str) -> None:
     """One line in the account's click log (data/accounts/<key>/click-log.txt; data/click-log.txt for the
     program's own work) and in the app's «السجل», so a failed press can be read afterwards."""
     line = time.strftime("%H:%M:%S ") + str(message).replace("\n", " ")[:500]
     print("نقر: " + line, flush=True)
     key = current_account()
+    if key in _bot_logs:
+        _bot_logs[key].hear(str(message))
     path = account_dir(key) / "click-log.txt" if key else CLICK_LOG_PATH
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -3000,6 +3005,15 @@ EMBEDDED_PAGE = r'''<!doctype html>
       <button id="notes-yes" class="btn btn-pine" type="button">موافق</button>
     </div>
   </div>
+</div>
+<div id="log-box" class="pc-backdrop pc-center" hidden>
+  <div class="usage-sheet danger-box notes-box" role="alertdialog" aria-modal="true" aria-labelledby="log-title" tabindex="-1">
+    <b id="log-title" class="danger-title">السماح بحفظ سجل الأخطاء</b>
+    <div class="usage-foot">
+      <button id="log-no" class="btn btn-ghost" type="button">لا، شكرًا</button>
+      <button id="log-yes" class="btn btn-pine" type="button">موافق</button>
+    </div>
+  </div>
 </div>{% endif %}
 <div id="acts-box" class="pc-backdrop pc-center" hidden>
   <div class="usage-sheet danger-box acts-box" role="dialog" aria-modal="true" aria-labelledby="acts-title" aria-describedby="acts-who" tabindex="-1">
@@ -4536,28 +4550,28 @@ EMBEDDED_PAGE = r'''<!doctype html>
     } catch (_) {}
   }
   // «حفظ رسائل القروب»: while the control panel keeps them, the user is asked once, as a task on a group starts. The task
-  // goes on whichever is chosen, and nothing of it stays in the page.
-  const notesBox = document.getElementById("notes-box");
-  async function chooseNotes(choice) {
+  // goes on whichever is chosen, and nothing of it stays in the page. In the same way, in one line: «سجل الأخطاء», what the
+  // bot does and what goes wrong in it, as the bot starts.
+  async function chooseNotes(given) {
     try {
-      const data = await postJson("/group-notes", {choice});
+      const data = await postJson("/group-notes", given);
       if (data.success && usageData) usageData.notes = data.notes;
     } catch (_) {}
     loadCommentsUsage(true);
   }
-  function askNotes() {                      // (until one of the two is pressed)
-    const now = (usageData && usageData.notes) || {};
-    if (!notesBox || !now.on || now.choice) return null;
+  function askNotes(which) {                 // (until one of the two is pressed. which: "notes", or "log")
+    const box = document.getElementById(which + "-box"), now = (usageData && usageData.notes) || {};
+    if (!box || !(which === "log" ? now.log : now.on && !now.choice)) return null;
     return new Promise((done) => {
       const answer = async (choice) => {
-        notesBox.hidden = true;
-        await chooseNotes(choice);
+        box.hidden = true;
+        await chooseNotes(which === "log" ? {log: choice} : {choice});
         done();
       };
-      document.getElementById("notes-yes").onclick = () => answer("yes");
-      document.getElementById("notes-no").onclick = () => answer("no");
-      notesBox.hidden = false;
-      notesBox.firstElementChild.focus();
+      document.getElementById(which + "-yes").onclick = () => answer("yes");
+      document.getElementById(which + "-no").onclick = () => answer("no");
+      box.hidden = false;
+      box.firstElementChild.focus();
     });
   }
   // «سجل الرصيد» (from the control panel): every change to the balance, newest first: each paid service with its
@@ -5669,7 +5683,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       }
       rememberGeminiLocal();
     }
-    if (!byLinks) await askNotes();
+    if (!byLinks) await askNotes("notes");
     repostButton.disabled = true;
     try {
       const task = {
@@ -7930,6 +7944,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
       const rows = reach().filter((row) => known(row.id).length).slice(0, most());
       b.busy = "start"; b.wrong = "";
       paint();
+      await askNotes("log");
       let data = null;
       try {
         data = await postJson("/bot-run", {
@@ -19165,14 +19180,16 @@ _group_notes: dict = {}
 
 def _group_notes_kept() -> dict:
     """(Under _group_notes_lock.) on: the panel's word; choice: the user's ("yes", "no", or "" before being asked); groups:
-    what X's list said of them, {"g1890…": {"name", "admins": [marks]}}."""
+    what X's list said of them, {"g1890…": {"name", "admins": [marks]}}; bot: whether the panel takes the bot's log too; log:
+    the user's choice of that."""
     if not _group_notes:
         saved = read_private_json(GROUP_NOTES_PATH) or {}
         choice = saved["choice"] if saved.get("choice") in ("yes", "no") else ""
         if choice == "yes" and saved.get("notice") != GROUP_NOTES_NOTICE:       # (agreed to what an older notice said: asked anew)
             choice = ""
             shutil.rmtree(GROUP_NOTES_DIR, ignore_errors=True)
-        _group_notes.update(on=saved.get("on") is True, choice=choice,
+        _group_notes.update(on=saved.get("on") is True, choice=choice, bot=saved.get("bot") is True,
+                            log=saved["log"] if saved.get("log") in ("yes", "no") else "",
                             groups=saved["groups"] if isinstance(saved.get("groups"), dict) else {})
     return _group_notes
 
@@ -19186,6 +19203,8 @@ def _group_notes_set(**changes) -> None:
         if not (kept["on"] and kept["choice"] == "yes"):        # (stopped, here or in the panel: what waits goes)
             kept["groups"] = {}
             shutil.rmtree(GROUP_NOTES_DIR, ignore_errors=True)
+        if not bot_log_wanted():
+            shutil.rmtree(BOT_LOG_DIR, ignore_errors=True)
         try:
             write_private_json(GROUP_NOTES_PATH, {**kept, "notice": GROUP_NOTES_NOTICE})
         except OSError:
@@ -19197,19 +19216,30 @@ def group_notes_told(answer) -> None:
     answered for a keeping that is for a time: once the panel has stopped it, the answer is over with it, and another
     keeping asks anew."""
     word = answer.get("group_log") if isinstance(answer, dict) else None
-    _group_notes_set(on=word is True, **({"choice": ""} if word is False else {}))
+    changes = {"on": word is True, **({"choice": "", "log": ""} if word is False else {})}
+    if word is not True or "bot_log" in answer:     # (an answer that says nothing of the bot's log changes nothing of it)
+        changes["bot"] = word is True and answer["bot_log"] is True
+    _group_notes_set(**changes)
 
 
 def group_notes_page() -> dict:
-    """For the page: whether the user may be asked, and the answer."""
+    """For the page: whether the user may be asked, and the answer; log: whether one who has the bot is to be asked about its
+    log («سجل الأخطاء»: by itself, in one line)."""
     with _group_notes_lock:
         kept = _group_notes_kept()
-        return {"on": kept["on"] and control_configured(), "choice": kept["choice"]}
+        on = kept["on"] and control_configured()
+        return {"on": on, "choice": kept["choice"], "log": on and kept["bot"] and not kept["log"] and bot_allowed()}
 
 
 def group_notes_wanted() -> bool:
     now = group_notes_page()
     return now["on"] and now["choice"] == "yes"
+
+
+def bot_log_wanted() -> bool:
+    with _group_notes_lock:
+        kept = _group_notes_kept()
+        return kept["on"] and kept["bot"] and kept["log"] == "yes" and control_configured()
 
 
 def group_mark(group: str, user) -> str:
@@ -19370,19 +19400,53 @@ def send_group_notes(path: Path) -> None:
     trace_click(f"رسائل القروبات: أُرسل ما جُمع ({len(note['rows'])}، الجديد منه {new}، في {len(pieces) or 1})")
 
 
+# What the bot does (BotLog) waits here for the control server too, in numbered pieces: one that comes twice is kept once.
+BOT_LOG_DIR = DATA_DIR / "bot-log"
+BOT_LOG_WAITING = 400               # pieces waiting on the phone at most (the newest ones), for GROUP_NOTES_DAYS
+
+
+def bot_log_waiting() -> list[Path]:
+    """The pieces to be sent, the oldest first (not the one being written now); the too old, and the too many, go."""
+    files = sorted(BOT_LOG_DIR.glob("*.z")) if BOT_LOG_DIR.is_dir() else []
+    writing = {log.piece() for log in [*_bot_logs.values()]}
+    edge = f"{int(time.time() - GROUP_NOTES_DAYS * 86400)}"
+    kept = [path for path in files[-BOT_LOG_WAITING:] if path.name >= edge]
+    for path in set(files) - set(kept):
+        path.unlink(missing_ok=True)
+    return [path for path in kept if path.name not in writing]
+
+
+def send_bot_log(path: Path) -> None:
+    """One piece of the bot's log to the control server. RuntimeError when it could not go now."""
+    run, _, number = path.stem.rpartition("-")
+    try:
+        piece = base64.b64encode(path.read_bytes()).decode("ascii")
+    except OSError:
+        return
+    token = _current_token()
+    if not token:
+        raise RuntimeError("التطبيق غير مُفعّل.")
+    said = _control_request("bot-log", {"token": token, "run": run, "n": int(number), "z": piece}, seconds=30)
+    if said.get("on") is not True:
+        return group_notes_told({"group_log": said.get("on")})
+    if said.get("kept") is False:                   # (as many as it takes in an hour)
+        raise RuntimeError("later")
+
+
 def group_notes_sender() -> None:
-    """In the background: what the collectings noted goes to the control server; when it cannot, again later."""
+    """In the background: what the collectings noted, and the bot's log, go to the control server; when they cannot, again later."""
     tries, refused = 0, defaultdict(int)
-    for path in GROUP_NOTES_DIR.glob("*.tmp"):      # (cut short as it was written)
+    for path in [*GROUP_NOTES_DIR.glob("*.tmp"), *BOT_LOG_DIR.glob("*.tmp")]:       # (cut short as it was written)
         path.unlink(missing_ok=True)
     while True:
         _group_notes_wake.wait(min(600, 15 * 2 ** tries) if tries else None)
         _group_notes_wake.clear()
         time.sleep(2)
         try:
-            for path in group_notes_waiting() if group_notes_wanted() else []:
+            waiting = [(send_group_notes, path) for path in (group_notes_waiting() if group_notes_wanted() else [])]
+            for send, path in waiting + [(send_bot_log, path) for path in (bot_log_waiting() if bot_log_wanted() else [])]:
                 try:
-                    send_group_notes(path)
+                    send(path)
                 except _ControlNoRoute:             # (an older control server)
                     group_notes_told({})
                     break
@@ -21823,9 +21887,13 @@ class BotGroup(RoundGroup):
         self.hand = self.hand_told = 0              # when the user sent one by hand in the round now on (0: no); the last of these told of
         self.under: dict | None = None              # the message its «تم» answers
         self.unheeded: list[int] = []               # messages that came and were not looked at yet for what an admin says to the account (see called)
+        self.came: list[dict] | None = None         # what came since the bot's log last told of it (None: no log is kept)
 
     def hear(self, row: dict, now: int) -> None:
-        self.unheeded += [int(sign["s"]) for sign in row.get("signs") or [] if int(sign["s"]) not in self.rows]
+        new = [sign for sign in row.get("signs") or [] if int(sign["s"]) not in self.rows]
+        self.unheeded += [int(sign["s"]) for sign in new]
+        if self.came is not None:
+            self.came += new
         super().hear(row, now)
         self.hot, self.rests, self.reads = False, 0, self.reads + 1
         if self.state == "wait" and len(self.rows) > 1500:
@@ -22090,6 +22158,345 @@ class BotGroup(RoundGroup):
         self.judge()
 
 
+# «سجل عمل البوت»: what the bot does, written down as it happens for a user who agreed to it, and kept in the control panel as a
+# text file beside the groups' messages, for whoever is to see whether it worked as it should: when a group opened and how
+# soon that was known, what held the tweet back, what X said of each message, what was done on each tweet and, where
+# something failed, each step of it; how «تم» was told and after how many members; and when the phone slept, the internet
+# was gone, or something broke. No name, no account, no PIN and no key goes in it, and a group without a name of its own
+# goes by its number.
+BOT_LOG_BEAT = 20                   # (seconds) what is new goes to the phone's disk this often…
+BOT_LOG_SEND = 600                  # …and to the control server this often; and when nothing was written for so long, a line says that it is alive
+BOT_LOG_PIECE = 400                 # lines in one piece
+BOT_LOG_MOST = 20_000               # lines of one run; its tweets are not told one by one after that
+BOT_LOG_LINE = 900
+BOT_LOG_SLOW = 45                   # (seconds) a tweet that took longer is told step by step, as one that failed is
+BOT_LOG_STATES = {"look": "أقرأ رسائله", "wait": "مغلق، أنتظر فتحه", "open": "مفتوح، ولم أشارك فيه بعد", "on": "شاركتُ فيه، وأنفّذ تغريداته", "over": "أُغلق، وأُكمل تغريداته",
+                  "say": "اكتملت تغريداته، وأنتظر وقت «تم»", "done": "انتهى العمل فيه", "skip": "لا أعمل فيه", "stop": "أُوقف"}
+BOT_LOG_ENDS = {"name": "من اسمه", "lock": "قُفل الإرسال", "clock": "من الوقت المكتوب في اسمه", "done": "أرسل الأعضاء «تم»", "quiet": "توقفت التغريدات"}
+BOT_LOG_SENT = {"sent": "أخذها X", "unsure": "خرجت ولم يصل جواب", "unsent": "لم تخرج", "no": "غير متاح الآن"}
+# What is told at once while a tweet is being worked on. (The rest are its steps: of use only when it fails.)
+_BOT_LOG_AT_ONCE = re.compile(r"البوت|القروب|متابعة|طلب الدردشة|الدردشة|الجلسة|انقطع|عاد الإنترنت|لم يعد|X |\w+: رفضه X|التغريدة \d+")
+_BOT_LOG_TOLD = re.compile(r"واجهة X الجديدة \[|القروب \d+: (?:\d+ تغريدة جديدة|الفترة من|فُتحت فترة عند|اكتمل \()|رسائل القروبات:|فحص الإنترنت:")     # (told in its own words, or not the bot's)
+
+
+def _bot_log(method):
+    """(A line of the log never stands in the bot's way: where none is kept it is nothing, and a fault of its own is only printed.)"""
+    def safely(self, *given, **named) -> None:
+        if self.on:
+            try:
+                method(self, *given, **named)
+            except Exception as exc:
+                print(f"سجل البوت: {type(exc).__name__}: {exc}"[:300], flush=True)
+    return safely
+
+
+def bot_log_span(seconds: float) -> str:
+    seconds = int(max(0, seconds))
+    return f"{seconds} ث" if seconds < 60 else f"{seconds // 60}:{seconds % 60:02d} د" if seconds < 3600 else f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d} س"
+
+
+class BotLog:
+    """One run's log: lines, each [when (X's clock, ms), the last digits of its group (or of several), words]. A moment written
+    in the words, ⟨ms⟩, is shown in the time of whoever reads them. » begins what the user was told, · what the engine
+    did, ·· a step of a tweet that failed."""
+
+    def __init__(self, run: "BotRun"):
+        self.on, self.run = bot_log_wanted(), run
+        self.id, self.n = f"{int(time.time())}-{secrets.token_hex(4)}", 1        # (n: the piece being written)
+        self.lock, self.over = threading.RLock(), threading.Event()
+        self.rows: list[list] = []
+        self.kept = self.count = self.tweeted = 0   # lines of this piece that are on the disk; of the run; and its tweets told
+        self.at = self.passed = 0                   # the last line's moment; tweets passed over since, done before
+        self.head, self.head_sent = [], None        # what is written above its lines
+        self.since = self.last = time.monotonic()   # when this piece was begun; when a line was last written
+        self.busy = self.away = False               # a tweet is being worked on; another task of the account is
+        self.began = 0.0                            # …since when
+        self.steps: deque = deque(maxlen=40)        # what was done on that tweet
+        self.told = self.phased = ""                # the line said last by note(); what the loop waits for
+        self.known: dict[int, list] = {}            # of each group: [its state, its name, when its news were told, why it waits, when that was looked at]
+        self.nameless: dict[str, str] = {}          # shown by its members' names: that name -> the group's number
+        if self.on:
+            _bot_logs[run.account] = self
+            threading.Thread(target=self.beat, name="bot-log", daemon=True).start()
+
+    def piece(self) -> str:
+        return f"{self.id}-{self.n:04d}.z"
+
+    def clean(self, words: str) -> str:
+        words = re.sub(r"\s+", " ", str(words)).strip()
+        for shown, number in self.nameless.items():
+            words = words.replace(shown, number)
+        if name := str(account_names.get(self.run.account) or ""):
+            words = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", "…", words, flags=re.I)
+        return scrub(without_accounts(words))[:BOT_LOG_LINE]
+
+    def write(self, words: str, where: str = "", at: int = 0) -> None:
+        if self.passed:
+            passed, self.passed = self.passed, 0
+            self.write(f"مررتُ على {tweets_count(passed)} نُفّذت قبل ذلك")
+        row = [at or self.run.clock(), where, self.clean(words)]
+        with self.lock:
+            if 0 < self.at - row[0] < 5000 and not at:      # (X tells its clock in whole seconds: the lines do not go back for that)
+                row[0] = self.at
+            self.at = max(self.at, at) if at else row[0]
+            self.rows.append(row)
+            self.count, self.last = self.count + 1, time.monotonic()
+            full = len(self.rows) % BOT_LOG_PIECE == 0      # (what could not be written to the disk is tried again with the next)
+        if full:
+            self.save(True)
+
+    def save(self, whole: bool = False, end: bool = False) -> None:
+        """What is new goes to the phone's disk. whole: this piece is to be sent, and another begins."""
+        wanted = bot_log_wanted()
+        with self.lock:
+            if not wanted:                          # (stopped in the panel meanwhile)
+                self.on, self.rows = False, []
+                return
+            if len(self.rows) > self.kept or end:
+                head = {"head": self.head} if self.head != self.head_sent else {}
+                BOT_LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+                path = BOT_LOG_DIR / self.piece()
+                temporary = path.with_suffix(".tmp")
+                temporary.write_bytes(zlib.compress(json.dumps({**head, "rows": self.rows, **({"end": 1} if end else {})}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")))
+                temporary.replace(path)
+                self.kept = len(self.rows)
+            if whole and self.rows or end:
+                self.head_sent, self.rows, self.kept, self.n, self.since = self.head, [], 0, self.n + 1, time.monotonic()
+                _group_notes_wake.set()
+
+    def beat(self) -> None:
+        """(Its own thread.) What is new is kept; and what stopped the bot without its knowing is told."""
+        clocks = lambda: (time.monotonic(), time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic())
+        before = clocks()
+        while not self.over.wait(BOT_LOG_BEAT) and self.on:
+            now = clocks()
+            awake, slept = now[0] - before[0] - BOT_LOG_BEAT, (now[1] - before[1]) - (now[0] - before[0])
+            before = now
+            if slept > 30:
+                self.add(f"نام الهاتف {bot_log_span(slept)}، وتوقف كل شيء معه")
+            if awake > 40:
+                self.add(f"أوقف النظام التطبيق {bot_log_span(awake)}، ثم أكمل")
+            self.alive()
+            self.keep()
+
+    @_bot_log
+    def keep(self) -> None:
+        self.save(time.monotonic() - self.since >= BOT_LOG_SEND)
+
+    @_bot_log
+    def alive(self) -> None:
+        run = self.run
+        if time.monotonic() - self.last >= BOT_LOG_SEND:
+            self.write(f"ما زلتُ أعمل: {run.words} (نظرات آخر دقيقة: {len(run.looks)}، قناة X المباشرة {'مفتوحة' if run.live_since else 'مغلقة'}" + (f"، بقي من حد X {run.left}" if run.left is not None else "") + ")")
+
+    # ---- what is told of it
+
+    @_bot_log
+    def add(self, words: str, group: RoundGroup | None = None) -> None:
+        self.write(words, group.id[-6:] if group else "")
+
+    @_bot_log
+    def note(self, words: str, group: RoundGroup | None, line: str) -> None:
+        """What the user was told. (line: as the click log is about to get it)"""
+        self.told = line
+        self.write(f"» {words}", group.id[-6:] if group else "")
+
+    @_bot_log
+    def hear(self, line: str) -> None:
+        """A line of the click log, from this account's work."""
+        if self.away or line == self.told or _BOT_LOG_TOLD.match(line):
+            return
+        if self.busy and not _BOT_LOG_AT_ONCE.match(line):
+            self.steps.append((self.run.clock(), line))
+            return
+        of = re.match(r"القروب (\d{6}): (.+)", line, re.S)
+        self.write("· " + (of.group(2) if of else line.removeprefix("البوت: ")), of.group(1) if of else "")
+
+    @_bot_log
+    def meet(self) -> None:
+        """The groups it works in are known: what is written above the lines."""
+        run, now = self.run, time.localtime()
+        if len(self.known) == len(run.groups):
+            return
+        for group in run.groups:
+            if group.at not in self.known:
+                self.known[group.at], group.came = ["", group.name, 0.0, "", 0.0], []
+                if len(group.label) > 2 and not GroupNotes(group.id, group.label).name():
+                    self.nameless[group.label] = "قروب " + group.id[-6:]
+        zone = (now.tm_gmtoff or 0) // 60
+        speed = "، ".join(f"{words} {low:g}–{high:g}" for words, (low, high) in (("كتابة الرد", _pace["typing"]), ("بين زر وزر", _pace["gap"]), ("قبل أول زر", _pace["settle"])))
+        phone = _failure_base()
+        self.head = [self.clean(line) for line in (
+            " · ".join(part for part in (f"الإصدار {phone['version']}", phone["device"]) if part),
+            f"الحساب {hashlib.sha256(('bot-log:' + run.account).encode('utf-8')).hexdigest()[:4]} · التغريدة {extract_status_id(run.asked.tweet)} · فترات كل قروب حتى {run.asked.hours} · "
+            f"توقيت الهاتف UTC{'+' if zone >= 0 else '-'}{abs(zone) // 60}" + (f":{abs(zone) % 60:02d}" if zone % 60 else ""),
+            f"السرعة (ثوانٍ): {speed}",
+            *(f"[{group.id[-6:]}] {group.name} · " + "، ".join(BUTTON_WORDS[action] for action in group.actions) + (f" · طريقة «تم»: {group.way}" if group.way else "") for group in run.groups))]
+
+    @_bot_log
+    def groups(self) -> None:
+        """Where each group stands, when that has changed; and what its members wrote since."""
+        now = time.monotonic()
+        for group in self.run.groups:
+            known = self.known.get(group.at)
+            if known is None:
+                continue
+            turned, came = group.state != known[0], [sign for sign in group.came or [] if not group.mine(sign)]
+            if known[0] in ("", "look"):
+                group.came = []                     # (its past, read as the bot begins: its rounds tell of that)
+            elif came and (turned or now - known[2] >= BOT_LOG_SEND or any(sign["k"] in "nl" for sign in came)):
+                group.came, known[2] = [], now
+                self.news(group, came)
+            if group.name != known[1]:
+                known[1] = group.name
+                self.write(f"اسمه الآن «{group.name}»", group.id[-6:])
+            if turned:
+                before, known[0], known[3] = known[0], group.state, ""
+                if group.state != "look" and not (group.state == "stop" and before in ("look", "wait") and not group.note):
+                    self.write(self.stands(group, before), group.id[-6:])
+            if group.state in ("open", "say") and now - known[4] >= 5:
+                why, known[4] = self.held(group), now
+                if why != known[3]:
+                    known[3] = why
+                    if why:
+                        self.write(why, group.id[-6:])
+
+    def news(self, group: RoundGroup, came: list[dict]) -> None:
+        for sign in came:
+            if sign["k"] == "l":
+                self.write(f"{'قُفل الإرسال على الأعضاء' if sign['v'] else 'فُتح الإرسال للأعضاء'} ⟨{sign['at']}⟩", group.id[-6:])
+        tweets = [sign for sign in came if sign["k"] == "t"]
+        dones = sum(sign["k"] == "w" and is_done_word(sign["t"]) for sign in came)
+        counts = ((len({sign["u"] for sign in tweets}), "عدد من أرسل تغريدات"), (len(tweets), "التغريدات"), (dones, "«تم»"), (sum(sign["k"] == "r" and not sign["x"] for sign in came), FIRE),
+                  (sum(sign["k"] in "wfxz" for sign in came) - dones, "رسائل أخرى"), (sum(len(sign["d"]) for sign in came if sign["k"] == "d"), "المحذوف"))
+        said = "، ".join(f"{words}: {count}" for count, words in counts if count)
+        if said:
+            self.write(f"وصل من ⟨{min(sign['at'] for sign in came)}⟩ إلى ⟨{max(sign['at'] for sign in came)}⟩: {said}", group.id[-6:])
+
+    def stands(self, group: RoundGroup, before: str) -> str:
+        """Its state in words, with what tells whether that is right."""
+        clock, rounds = self.run.clock(), group.rounds() if group.rows else []
+        last, more = rounds[-1] if rounds else None, ""
+        why = BOT_LOG_ENDS.get(str(last["why"]), "") if last else ""
+        if group.state == "open" and last:
+            more = (f"بدأت الفترة ⟨{last['at']}⟩ وعُرفت بعد {bot_log_span((clock - last['at']) / 1000)}، وفيها تغريدات: {len(last['tweets'])}، من أعضاء: {len({row['u'] for row in last['tweets']})}"
+                    + (f"، والمعتاد فيه {group.usual}" if group.usual else ""))
+        elif group.state == "on":
+            shared = group.shared or group.put
+            more = f"بدأت الفترة ⟨{group.begun}⟩" + (f"، وشاركتُ بعد {bot_log_span((shared - group.begun) / 1000)} منها" if shared else "") + f"، وفيها الآن {tweets_count(len(group.tweets))}"
+        elif group.state == "over":
+            done, total = self.run.count(group)
+            more = f"انتهت الفترة ⟨{group.end}⟩ ({why or '؟'}) وعُرف بعد {bot_log_span((clock - group.end) / 1000)}، ونُفّذ {done} من {total}"
+        elif group.state == "say":
+            more = f"مرّ على الإغلاق {bot_log_span((clock - group.end) / 1000)}"
+        elif group.state in ("skip", "stop", "done"):
+            more = "" if group.note in self.told else group.note        # (not what the user was just told)
+        elif before == "open" and last and last["end"]:
+            more = f"انتهت الفترة ⟨{last['end']}⟩ ({why or '؟'}) قبل أن أشارك"
+        elif before in ("", "look") and rounds:
+            more = "آخر فتراته " + " ".join(f"⟨{one['at']}⟩–" + (f"⟨{one['end']}⟩" if one["end"] else "الآن") + f" ({len(one['tweets'])}، {BOT_LOG_ENDS.get(str(one['why']), 'مفتوحة')})" for one in rounds[-3:])
+        elif group.note:
+            more = group.note
+        return BOT_LOG_STATES.get(group.state, group.state) + (f": {more}" if more else "")
+
+    def held(self, group: BotGroup) -> str:
+        """(It is open and the tweet is not sent yet, or all is done and that is not told yet.) What is waited for."""
+        run, clock = self.run, self.run.clock()
+        if group.state == "open":
+            members = len({row["u"] for row in group.rounds()[-1]["tweets"] if not group.mine(row)}) if group.rounds() else 0
+            why = ((bool(run.broke), run.broke), (bool(group.note), group.note), (group.locked(), "الإرسال مقفل على الأعضاء"), (not group.joined_by_others(), f"شارك فيه {members} فقط حتى الآن" if members else "لم يشارك فيه أحد بعد"),
+                   (clock - group.looked > 90_000, "لم تصل رسائله منذ أكثر من دقيقة ونصف"), (group.two_each() is None, "بعضهم يرقّم تغريداته، فأتأكد"))
+        else:
+            told = len(group.tellers())
+            why = ((group.locked(), "الإرسال مقفل على الأعضاء"), (not group.sign()[0], f"أرسل «تم» {told} فقط حتى الآن" if told else "لم يرسل الأعضاء «تم» بعد"), (bool(group.videos()), "طلب المشرف فيديو"))
+        said = [words for on, words in ((*why, (time.monotonic() < group.next_try, f"أعيد المحاولة بعد قليل (فشلت {group.fails})"))) if on]
+        return "الانتظار: " + "، ".join(said) if said else ""
+
+    @_bot_log
+    def sent(self, group: RoundGroup, what: str, straight: bool, how: str, why: str, there) -> None:
+        """What came of a message it sent. (there: whether it was then seen in the group; None: that could not be read)"""
+        self.write(f"{what} {'مباشرة' if straight else 'من صفحة الدردشة'}: {BOT_LOG_SENT.get(how, how)}" + (f" ({why})" if why else "")
+                   + ("" if how in ("no", "unsent") else "، وظهرت في القروب" if there else "، ولم تظهر في القروب" if there is False else "، ولم يُعرف هل ظهرت"), group.id[-6:])
+
+    @_bot_log
+    def round(self, group: BotGroup, told: str) -> None:
+        """A round is dealt with. (Before its group turns to the next.)"""
+        done, total = self.run.count(group)
+        clock, shared = self.run.clock(), group.shared or group.put
+        after = bot_log_span((clock - group.end) / 1000)
+        members = len(max(group.fires().values(), key=len, default=())) if told == FIRE else len(group.tellers())
+        self.write(f"ملخص الفترة ⟨{group.begun}⟩–⟨{group.end}⟩ ({bot_log_span((group.end - group.begun) / 1000)}): " + (f"شاركتُ بعد {bot_log_span((shared - group.begun) / 1000)} من فتحها، " if shared else "")
+                   + f"نُفّذ {done} من {total}، وفشل {self.run.missed(group)}، " + (f"وأرسلتُ {'اسم الحساب' if told == '@' else told} بعد الإغلاق بـ {after}" if told else f"ولم أرسل «تم» (مرّ على الإغلاق {after})") + f"، وأرسلها {members} من الأعضاء", group.id[-6:])
+
+    @_bot_log
+    def tweet(self, on: bool) -> None:
+        """A tweet is handed to the loop, or (off) the loop is back for the next."""
+        self.busy, self.began, self.phased = on, time.monotonic(), ""
+        self.steps.clear()
+
+    @_bot_log
+    def tweets(self, results: list[dict]) -> None:
+        """What was done on each, as the loop tells it."""
+        if len(results) < self.tweeted:             # (the last ones would not open: they are tried again)
+            self.write(f"رجوع إلى التغريدة {len(results) + 1}")
+        for place, row in enumerate(results[self.tweeted:], self.tweeted + 1):
+            notes, took = row.get("actions") or {}, time.monotonic() - self.began
+            good = "، ".join(BUTTON_WORDS.get(action, action) for action, note in notes.items() if note == "تم التنفيذ")
+            rest = [f"{'✗' if action_failed(note) else '–'} {BUTTON_WORDS.get(action, action)} ({note})" for action, note in notes.items() if note != "تم التنفيذ"]
+            failed = {note for note in notes.values() if action_failed(note)}
+            if self.count > BOT_LOG_MOST and not failed:
+                continue
+            if notes and all(note.startswith("سبق التفاعل خلال") for note in notes.values()):
+                self.passed += 1
+                continue
+            for at, step in [*self.steps] if (failed - {BUTTON_OFF} or took > BOT_LOG_SLOW) and self.count <= BOT_LOG_MOST else []:
+                self.write("·· " + step[:300], at=at)
+            self.steps.clear()
+            self.write(f"تغريدة {place}/{len(self.run.items)} {tweet_status_id(str(row.get('url') or ''))}: " + " · ".join([f"✓ {good}"] * bool(good) + rest) + f" · {took:.1f} ث",
+                       " ".join(self.run.groups[at].id[-6:] for at in row.get("g") or () if at < len(self.run.groups)))
+        self.tweeted = len(results)
+
+    @_bot_log
+    def anew(self) -> None:
+        """The loop begins again, with a list of its own."""
+        self.tweeted = 0
+
+    @_bot_log
+    def phase(self, phase: str) -> None:
+        """What the loop waits for. (The internet, and what X refuses, are in the click log.)"""
+        if phase != self.phased:
+            self.phased = phase
+            if phase in ("pause", "pause_again"):
+                self.write("لم تُفتح تغريدتان متتاليتان: أُغلق المتصفح، وأنتظر قبل المحاولة من جديد" + (" (للمرة الثانية)" if phase == "pause_again" else ""))
+
+    @_bot_log
+    def stand_by(self, on: bool) -> None:
+        self.write("مهمة أخرى للحساب تعمل الآن، فأنتظر انتهاءها" if on else "عاد دوري بعد المهمة الأخرى")
+        self.away = on
+
+    @_bot_log
+    def fault(self, exc: BaseException) -> None:
+        cause = exc.__cause__ or exc
+        where = " ← ".join(f"{frame.name}:{frame.lineno}" for frame in reversed(traceback.extract_tb(cause.__traceback__)[-7:]))
+        self.write(f"خطأ {type(cause).__name__}: {str(cause)[:400]} | {where}")
+
+    @_bot_log
+    def end(self, success: bool, words: str) -> None:
+        self.busy = self.away = False
+        self.groups()
+        self.write(f"» {'انتهى العمل' if success else 'توقف العمل'}: {words}")
+
+    def close(self) -> None:
+        self.over.set()
+        self.finish()
+        if _bot_logs.get(self.run.account) is self:
+            del _bot_logs[self.run.account]
+
+    @_bot_log
+    def finish(self) -> None:
+        self.save(True, True)
+
+
 class BotRun(RoundRun):
     """The bot at work. Its loop is a task's (visit_and_apply, or the one with replies), which asks here for more between two
     tweets: what is to be sent in the groups is sent then, and while no round is on the next opening is awaited here."""
@@ -22126,6 +22533,7 @@ class BotRun(RoundRun):
         self.feed: list[dict] = []
         self.rounds_done = self.said_done = self.left_rounds = 0          # (left: to the user, who took part in them by hand)
         self.broke = ""                             # why it takes on no new round (its balance, or it was turned off)
+        self.log = BotLog(self)
 
     @property
     def asks(self) -> dict:
@@ -22138,7 +22546,9 @@ class BotRun(RoundRun):
         """A line of what it did, for the page. (quote: what somebody said in the group, after it; that does not go to the log.
         why: it tells of tweets not done, and tapping it shows why: see keep_unmet)"""
         self.feed = (self.feed + [{"at": self.clock(), "k": kind, "t": text + (f": «{quote}»" if quote else ""), **({"g": group.name} if group else {}), **({"why": why} if why else {})}])[-BOT_FEED:]
-        trace_click(f"البوت: {text}" + (f" ({group.id[-6:]})" if group else ""))
+        line = f"البوت: {text}" + (f" ({group.id[-6:]})" if group else "")
+        self.log.note(text + (f": «{quote}»" if quote else ""), group, line)
+        trace_click(line)
         self.tell()
 
     def tell(self) -> None:
@@ -22170,6 +22580,10 @@ class BotRun(RoundRun):
         self.keep_unmet(group)
         return {**super().line(group), "why": group.why, "till": group.till, "shared": group.shared, "told": group.told, "rounds": group.count_done, "way": group.way, "hand": bool(group.hand),
                 "sent": group.state == "open" and group.put > 0}
+
+    def show(self) -> None:
+        super().show()
+        self.log.groups()
 
     def seeking(self, group: RoundGroup | None) -> None:
         if not self.working:
@@ -22203,6 +22617,7 @@ class BotRun(RoundRun):
                 group.put = self.asked.sent.get(group.id, 0)
                 if group.id in self.asked.twice:
                     group.state, group.note = "skip", BOT_TWICE
+        self.log.meet()
 
     def begin(self, page) -> None:
         self.page, self.me = page, session_cookies(page)[1]
@@ -22231,6 +22646,7 @@ class BotRun(RoundRun):
         """Its next loop: only the rounds not told of yet are taken along. moved: in another page than the last one."""
         self.page = page
         self.items, self.results, self.redo, self.done = RoundItems(self), [], [], 0
+        self.log.anew()
         self.asked.turn = self.words = ""
         self.handed, self.shown, self.changed = 0.0, (), True
         for group in self.groups:
@@ -22346,6 +22762,7 @@ class BotRun(RoundRun):
             return
         if group.rests < len(BOT_RESTS):
             group.rest_until = time.monotonic() + BOT_RESTS[group.rests]
+            self.log.add(f"لا تصل رسائله ({why}): أتركه {bot_log_span(BOT_RESTS[group.rests])} ثم أعيد", group)
             group.rests, group.hot = group.rests + 1, group.state == "wait"
             self.opened_for.clear()                 # (the chat may be opened for it once more)
             return
@@ -22376,9 +22793,11 @@ class BotRun(RoundRun):
         if took > 0.5:                              # (not those passed over)
             self.pace = 0.9 * self.pace + 0.1 * min(60.0, took)
         self.page = page
+        self.log.tweet(False)
         self.tell_rests()
         got = super().more(index, page)
         self.handed = time.monotonic() if got else 0.0
+        self.log.tweet(got)
         return got
 
     def room(self, group: RoundGroup) -> bool:
@@ -22827,8 +23246,10 @@ class BotRun(RoundRun):
                     self.own_round(group, 0)        # (X did not take it: what the account sends there now is by the user's own hand)
                 if how != "no":
                     break
+                self.log.sent(group, "المشاركة", straight, how, why, None)
             group.sends += how == "unsure"
             got = there() or self.seen(page, group, there, 4.0 if why else BOT_SHOWS[not straight])
+            self.log.sent(group, "المشاركة", straight, how, why, got)
         finally:
             self.leave_chat(page)
         if there():
@@ -22931,6 +23352,7 @@ class BotRun(RoundRun):
                 how, why, count = self.tell_done(page, group, way, message, to)
                 group.sends += how == "unsure"
                 got = there() or self.seen(page, group, there, 4.0 if why else BOT_SHOWS[count > 1])
+                self.log.sent(group, way if way == FIRE else f"«{'اسم الحساب' if way.startswith('@') else way}»", count == 1, how, why, got)
             finally:
                 self.leave_chat(page)
         if there():
@@ -22953,6 +23375,7 @@ class BotRun(RoundRun):
         """That group's round is dealt with. told: how it was told there that all of it is done ("": it was not, and note says why;
         why: for its tweets that failed, see keep_unmet). The user is notified of it, whatever came of it. (head: of the
         notification, see notify_group; "": the user knows already)"""
+        self.log.round(group, told)
         total, failed = self.count(group)[1], self.failed_on(group)
         place = "" if told in ("", FIRE) or not group.under else " ردًا على تغريدتك" if group.under["k"] == "t" else " ردًا على المشرف" if ADMIN_SAYS.search(group.under["t"]) else " ردًا على رقمك"
         group.count_done += 1
@@ -23065,10 +23488,12 @@ def run_bot(job_id: str, auth_digest: str, auth_token: str, pin: str, task: BotT
         def end(success: bool, message: str) -> None:
             left = run.unfinished()
             run.close()
+            run.log.end(success, message + left)
             publish(status="done", success=success, message=message + left)
 
         def on_act(done: int, requested: int, phase: str) -> None:
             if phase != "act":
+                run.log.phase(phase)
                 on_progress(done, requested, phase)
             elif stopped():
                 raise JobStopped
@@ -23079,6 +23504,7 @@ def run_bot(job_id: str, auth_digest: str, auth_token: str, pin: str, task: BotT
 
         def snapshot(rows: list[dict]) -> None:
             run.results = list(rows)
+            run.log.tweets(run.results)
 
         def work(page) -> None:
             nonlocal begun
@@ -23137,13 +23563,17 @@ def run_bot(job_id: str, auth_digest: str, auth_token: str, pin: str, task: BotT
                         raise JobStopped
                     if not waits:
                         waits = True
+                        run.log.stand_by(True)
                         publish(phase="queue", message="أنتظر انتهاء مهمتك الأخرى على هذا الحساب، ثم أكمل.")
                     with account_turns:
                         account_turns.wait(1.0)
+                if waits:
+                    run.log.stand_by(False)
                 live_task.job_id = job_id
                 try:
                     run_on_fresh_browser(auth_token, work)
-                except BrowserClosed:
+                except BrowserClosed as exc:
+                    run.log.fault(exc)
                     now = time.monotonic()
                     if stopped() or not begun or (len(closed) == BOT_BROWSERS and now - closed[0] < 900):
                         raise
@@ -23162,6 +23592,7 @@ def run_bot(job_id: str, auth_digest: str, auth_token: str, pin: str, task: BotT
             end(False, "توقف البوت لأن المتصفح أُغلق.")
         except Exception as exc:
             app.logger.warning("bot failed")
+            run.log.fault(exc)
             end(False, "أُغلق المتصفح أثناء العمل، فتوقف البوت." if browser_closed_error(exc) else str(exc) or "تعذّر عمل البوت.")
         finally:
             with jobs_lock:
@@ -23169,6 +23600,7 @@ def run_bot(job_id: str, auth_digest: str, auth_token: str, pin: str, task: BotT
                 bot_tasks.pop(job_id, None)
             if left_open:                           # (whatever happened, it does not show as working for ever)
                 publish(status="done", success=False, message="توقف البوت.")
+            run.log.close()
             account_line_leave(auth_digest, job_id)
             task_finished(account)
             app_task_running(False)
@@ -25776,15 +26208,16 @@ def comments_usage_endpoint(access_path: str):
 
 @app.post("/<access_path>/group-notes")
 def group_notes_endpoint(access_path: str):
-    """The user's answer to «حفظ رسائل القروب» (see group_notes_page)."""
+    """The user's answer to «حفظ رسائل القروب», or to «سجل الأخطاء» (see group_notes_page)."""
     if not hmac.compare_digest(access_path, ACCESS_PATH):
         abort(404)
     data = request.get_json(silent=True) or {}
     if not csrf_ok(data):
         return jsonify(success=False, message="انتهت صلاحية الصفحة. أعد تحميلها ثم حاول مجددًا."), 400
-    if data.get("choice") not in ("yes", "no"):
+    given = {key: data[key] for key in ("choice", "log") if data.get(key) in ("yes", "no")}
+    if not given:
         return jsonify(success=False, message="اختيار غير معروف."), 400
-    _group_notes_set(choice=data["choice"])
+    _group_notes_set(**given)
     forget_comments_usage()                         # (the panel hears of it with the next look at the numbers)
     return jsonify(success=True, notes=group_notes_page())
 

@@ -30,6 +30,9 @@ at_first = {"https": "?"}                                     # what the main ph
 
 # ---------------------------------------------------------------- the device
 
+INSTALLING = 900                                              # (it waits for as long as Android is updating its own apps)
+
+
 def adb(*c, timeout=60, check=False):
     try:
         r = subprocess.run(["adb", *c], capture_output=True, timeout=timeout)
@@ -256,7 +259,7 @@ def networks():
 # ---------------------------------------------------------------- the steps
 
 def install():
-    adb("install", "-r", "-t", *(["--abi", args.abi] if args.abi else []), args.app, timeout=180, check=True)
+    adb("install", "-r", "-t", *(["--abi", args.abi] if args.abi else []), args.app, timeout=INSTALLING, check=True)
 
 
 crashed = []
@@ -314,10 +317,10 @@ def prepare():
     install()
     if args.part:                                             # as the Play Store installs an app, and claims it for itself
         claims = ["--update-ownership"] if int(sh("getprop ro.build.version.sdk")) >= 34 else []
-        adb("install-multiple", "-r", "-t", "-i", "com.android.vending", *claims, args.probe, args.part, timeout=180, check=True)
+        adb("install-multiple", "-r", "-t", "-i", "com.android.vending", *claims, args.probe, args.part, timeout=INSTALLING, check=True)
         say("  Probe is", sh(f"pm path {PROBE}").split(), sh(f"dumpsys package {PROBE} | grep -iE 'installerPackageName|updateOwner'").split())
     else:
-        adb("install", "-r", "-t", args.probe, timeout=180, check=True)
+        adb("install", "-r", "-t", args.probe, timeout=INSTALLING, check=True)
     roomy()
     abi = (re.search(r"primaryCpuAbi=(\S+)", sh(f"dumpsys package {US}")) or [0, ""])[1]
     say("device", sh("getprop ro.build.version.release"), sh("getprop ro.product.model"), "| networks", networks(), "| runs", sh("getprop ro.product.cpu.abilist"), "| core", abi)
@@ -1554,7 +1557,7 @@ def savers():
 def main_vpn():
     """The main phone has a VPN of its own, as many have. It has no part in the new phone, not even when it leads nowhere."""
     u = user()
-    adb("install", "-r", "-t", "--user", "0", args.vpn, timeout=180, check=True)
+    adb("install", "-r", "-t", "--user", "0", args.vpn, timeout=INSTALLING, check=True)
     for _ in range(3):                                        # (on a busy device Android may not know yet that it was allowed)
         sh(f"appops set --user 0 {VPN} ACTIVATE_VPN allow")
         sh(f"am start --user 0 -n {VPN}/{PROBE}.Probe --es id main_vpn --es do carry")
@@ -1648,7 +1651,7 @@ def remove():
     shot("refused-again")
     tap("أعد المحاولة")
     android_installs(answer=False)
-    said = adb("install", "-r", "-t", "--user", str(user()), args.probe, timeout=120)      # as an installer of the phone's maker does it
+    said = adb("install", "-r", "-t", "--user", str(user()), args.probe, timeout=INSTALLING)      # as an installer of the phone's maker does it
     tap("Cancel", "CANCEL")
     check("installed in another way meanwhile, it is not called refused", wait(lambda: find("ثُبّت في هاتفك الجديد"), 20), said[-200:] + " " + words())
     tap("close")
@@ -1657,7 +1660,7 @@ def remove():
     android_installs(answer=False)
     tap("Cancel", "CANCEL")
     wait(lambda: find("أعد المحاولة"), 20)
-    adb("install", "-r", "-t", "--user", str(user()), args.probe, timeout=120)
+    adb("install", "-r", "-t", "--user", str(user()), args.probe, timeout=INSTALLING)
     check("nor when it comes a little later than the answer", wait(lambda: find("ثُبّت في هاتفك الجديد"), 20), words())
     tap("close")
     sh(f"pm uninstall --user {user()} {PROBE}")
@@ -1951,7 +1954,7 @@ def taken_away():
     sh(f"pm uninstall --user 0 {US}", timeout=240)           # (Android's installer may be busy with other apps)
     check("the app is gone from the main phone", f"package:{US}" not in sh("pm list packages --user 0").split(), "")
     check("and the new phone goes on without it", wait(lambda: can(probe(u, "net"), "https"), 60, 2), f"user {user()}")
-    adb("install", "-r", "-t", "--user", "0", *(["--abi", args.abi] if args.abi else []), args.app, timeout=180, check=True)
+    adb("install", "-r", "-t", "--user", "0", *(["--abi", args.abi] if args.abi else []), args.app, timeout=INSTALLING, check=True)
     home()
     check("the same file opens the same new phone again", user() == u and wait(lambda: find("Probe"), 20), f"user {user()}, {words()}")
     check("and it is online by itself", wait(lambda: can(probe(u, "net"), "https"), 90, 2), "")
@@ -1986,7 +1989,7 @@ def carrier_updates():
         return
     for k in range(12):
         n = len(heard())
-        adb("install", "-r", "-t", args.vpn, timeout=180, check=True)
+        adb("install", "-r", "-t", args.vpn, timeout=INSTALLING, check=True)
         wait(lambda: len(heard()) > n, 60)
         say(f"  update {k + 1}:", (heard() or ["nothing"])[-1][-20:], "after", len(heard()) - n)
         firewall(VPN)
@@ -2075,7 +2078,7 @@ def private_space():
 def real_vpn():
     """A VPN app people use: from the main phone into the new one, and connected there without an account."""
     before = sh("pm list packages --user 0").split()
-    adb("install", "-r", "-g", "--user", "0", args.real_vpn, timeout=300, check=True)
+    adb("install", "-r", "-g", "--user", "0", args.real_vpn, timeout=INSTALLING, check=True)
     app = (set(sh("pm list packages --user 0").split()) - set(before)).pop().removeprefix("package:")
     sh(f"pm install-existing --user {user()} {PROBE}")
     address_screen()

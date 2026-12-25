@@ -486,15 +486,26 @@ func names(t *testing.T, c net.PacketConn, ip string) {
 }
 
 // through asks url by way of the door of tunnel, as the app does: from a port it already holds.
+//
+// It is the one to close the connection. A server that does so remembers the port for a minute, and the one of these tests
+// answers nothing that comes from there meanwhile: ports are chosen by chance, so sooner or later one comes twice.
 func through(t *testing.T, w tunnel, url, to string) (string, error) {
 	t.Helper()
-	free, err := net.Listen("tcp4", "127.0.0.1:0")
+	here := [4]byte{127, 0, 0, 1}
+	s, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	from := free.Addr().(*net.TCPAddr)
-	free.Close()
-	port, err := door(w, from.Port, to)
+	mine := os.NewFile(uintptr(s), "")
+	defer mine.Close()
+	if err := unix.Bind(s, &unix.SockaddrInet4{Addr: here}); err != nil {
+		t.Fatal(err)
+	}
+	from, err := unix.Getsockname(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := door(w, from.(*unix.SockaddrInet4).Port, to)
 	if err != nil {
 		return "", err
 	}
@@ -507,9 +518,13 @@ func through(t *testing.T, w tunnel, url, to string) (string, error) {
 		}
 		c.Close()
 	}
-	d := net.Dialer{LocalAddr: from, Timeout: time.Second}
-	c := http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
-		Dial: func(string, string) (net.Conn, error) { return d.Dial("tcp4", fmt.Sprintf("127.0.0.1:%d", port)) }}}
+	c := http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Dial: func(string, string) (net.Conn, error) {
+		if err := unix.Connect(s, &unix.SockaddrInet4{Port: port, Addr: here}); err != nil {
+			return nil, err
+		}
+		return net.FileConn(mine)
+	}}}
+	defer c.CloseIdleConnections()
 	r, err := c.Get(url)
 	if err != nil {
 		return "", err

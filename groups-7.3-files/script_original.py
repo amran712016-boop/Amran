@@ -7677,6 +7677,7 @@ EMBEDDED_PAGE = r'''<!doctype html>
     const body = byId("bot-body"), foot = byId("bot-foot"), sub = byId("bot-sub");
     const mainPage = document.querySelector("main.page"), ABOUT = sub.textContent;
     const HOURS = [1, 2, 3, 4, 5, 6, 8, 12];
+    const AGO_WORDS = (hours) => hours < 24 ? hours + " ساعة" : hours < 48 ? "يوم" : hours < 72 ? "يومين" : Math.floor(hours / 24) + (hours < 264 ? " أيام" : " يومًا");
     const HOUR_WORDS = (n) => n === 1 ? "فترة واحدة (ساعة)" : n === 2 ? "فترتين (ساعتين)" : n + (n <= 10 ? " فترات (" + n + " ساعات)" : " فترة (" + n + " ساعة)");
     const FEED_ICONS = {start: "eye", share: "send", done: "checks", told: "check", miss: "alert", skip: "info", bad: "alert"};
     // (every, picked, off: the groups it is to work in: all but those in off, or the picked ones; but: those left out are being
@@ -8177,7 +8178,8 @@ EMBEDDED_PAGE = r'''<!doctype html>
     function groupLine(row) {
       const rests = row.state === "over" && row.till && row.missed;
       const words = rests ? "بقي " + tweetsCount(row.missed) + " رفضها X مؤقتًا، أعيدها الساعة " + clock(row.till) : row.hand ? "شاركتَ فيه بنفسك" : row.sent ? "أرسل التغريدة فيه، وأتأكد من وصولها" : row.state === "open" ? "مفتوح" + (row.note ? "" : ": أتأكد أن الأعضاء يشاركون") : row.state === "on" ? (row.done < row.total ? "أنفّذ " + row.done + " من " + row.total : "نفّذتُ " + row.total + "، وأنتظر الجديد")
-        : row.state === "skip" ? "" : row.state === "done" && parting() ? "أكملتُه" : STATES[row.state] || "";
+        : row.state === "skip" ? "" : row.state === "done" && parting() ? "أكملتُه"
+        : (STATES[row.state] || "") + (row.silent ? ". لم تصل منه أي رسالة منذ " + AGO_WORDS(row.silent) + "، فتأكد أن حسابك ما زال فيه" : "");
       const name = make("b", "", row.name || row.label), lines = make("div", "", name);
       name.dir = "auto";
       if (!row.hand && ACTS_OPEN.concat("done").includes(row.state)) name.before(actsLine({id: b.kept.job_id, key: b.kept.job_key, token: b.token, over: true}, row, running() && ACTS_OPEN.includes(row.state), paint));
@@ -9677,9 +9679,13 @@ TAP_ARM_JS = r"""
       return top > 80 ? top : window.innerHeight;
     };
     const placed = () => { const r = button.getBoundingClientRect(); return r.top > 64 && r.bottom < barTop() - 64; };
-    if (!placed()) {
+    const center = () => {
       try { button.scrollIntoView({block: "center", inline: "nearest", behavior: "instant"}); }
       catch (error) { button.scrollIntoView({block: "center", inline: "nearest"}); }
+    };
+    if (!placed()) {
+      center();
+      if (button.getBoundingClientRect().bottom > barTop() - 8 && (window.__ggUi || {}).room) { window.__ggUi.room(); center(); }
     }
   }
   const r = button.getBoundingClientRect();
@@ -11616,7 +11622,9 @@ async ({statusId, testid, confirmOnly}) => {
     const delta = (r.top + r.height / 2) - (aboveBar() * 0.55);
     try { window.scrollBy(0, delta); } catch (error) {}
     if (document.scrollingElement) document.scrollingElement.scrollTop += delta;
-    try { button.scrollIntoView({block: "center", inline: "nearest"}); } catch (error) {}
+    const center = () => { try { button.scrollIntoView({block: "center", inline: "nearest"}); } catch (error) {} };
+    center();
+    if (!placed() && (window.__ggUi || {}).room) { window.__ggUi.room(); center(); }
   }
   if (!placed()) return {how: "offscreen"};
   const before = button.getAttribute("aria-label") || "";
@@ -12552,6 +12560,20 @@ def channel_not_installed(exc: Exception) -> bool:
 X_NEW_UI_JS = r"""(() => {
   if (window.__ggUi || window !== window.top || !/(^|\.)(x|twitter)\.com$/.test(location.hostname)) return;
   const ui = window.__ggUi = {kind: "", version: "", error: "", look() {}};      // kind: "new", "old", or "" (not known yet)
+  // A tweet at the end of a short page may lie beneath X's bar at the bottom, where the page scrolls no further: room is made
+  // below it, for as long as the page shows that tweet, so that its buttons can be brought to the middle of the screen.
+  ui.room = () => {
+    if (ui.below) return;
+    const page = document.scrollingElement || document.documentElement, at = location.pathname, below = ui.below = document.createElement("div");
+    below.style.cssText = "position:absolute;left:0;top:" + Math.round(page.scrollHeight + innerHeight * .6) + "px;width:1px;height:1px;visibility:hidden;pointer-events:none";
+    document.body.append(below);
+    const leave = () => {
+      if (location.pathname === at) return void setTimeout(leave, 2000);
+      below.remove();
+      ui.below = null;
+    };
+    setTimeout(leave, 2000);
+  };
 
   const PRESSABLE = "button, [role='button'], a[href]";
   const ACTS = '[data-engagement-action$="like"], [data-engagement-action$="retweet"], [data-engagement-action="reply"]';
@@ -13233,6 +13255,53 @@ def app_on_screen() -> bool:
         return True
 
 
+# The app opens a browser only while its own screen is there. Android closes that screen when the phone is short of memory, or its
+# user does: the browsers go with it, though the work goes on. Whatever needs a browser then waits here until the app is opened
+# again (its user is told once, on the phone), and the work goes on from where it was.
+APP_SHUT = "التطبيق ليس مفتوحًا على الشاشة"          # (how the app says it)
+APP_SHUT_WAIT = 3 * 60 * 60         # (seconds) not opened for so long: the task ends, and says why
+
+
+def tell_app_shut() -> None:
+    try:
+        post_notice(f"shut-{current_account()[:12]}", "العمل متوقف حتى تفتح التطبيق", "أُغلق التطبيق وهو يعمل. افتحه، وسيواصل وحده من حيث وقف.")
+    except Exception as exc:
+        trace_click(f"تنبيه إغلاق التطبيق: {type(exc).__name__}: {exc}"[:300])
+
+
+def open_in_app(open_it):
+    """open_it() opens a browser: in a task of the app's, once the app's screen is there."""
+    job_id, began, message = getattr(live_task, "job_id", ""), 0.0, ""
+    while True:
+        try:
+            got = open_it()
+        except Exception as exc:
+            if not IN_APP or APP_SHUT not in str(exc):
+                raise
+            if not job_id:
+                raise RuntimeError(APP_SHUT + ". افتحه ثم أعد المحاولة.") from exc
+        else:
+            if began:
+                live_task.app_shut = True
+                trace_click(f"فُتح التطبيق بعد {int(time.monotonic() - began)} ث: يُواصل العمل من حيث وقف")
+                publish_job(job_id, message=message)
+            return got
+        tried = time.monotonic()
+        if not began:
+            began = tried
+            trace_click("أُغلق التطبيق، والمتصفح لا يُفتح بدونه: يُنتظر فتحه")
+            with jobs_lock:
+                message = str((jobs.get(job_id) or {}).get("message") or "")
+            publish_job(job_id, message="أُغلق التطبيق أثناء العمل، وأواصل الآن من حيث وقفت…")      # (seen once it is opened)
+            tell_app_shut()
+        while time.monotonic() - tried < (1 if app_on_screen() else 20):
+            if job_cancelled(job_id):
+                raise JobStopped
+            if time.monotonic() - began >= APP_SHUT_WAIT:
+                raise RuntimeError(f"أُغلق التطبيق ولم يُفتح خلال {APP_SHUT_WAIT // 3600} ساعات، فتوقف العمل. شغّله من جديد.")
+            time.sleep(0.5)
+
+
 def _look_for_sign_in() -> None:
     """(On the login thread, every SIGN_IN_LOOK_SECONDS while the sign-in window is open.) Find the session the user
     signed in with there, and save its account. The window stays open after it (the chat may be opened in it yet);
@@ -13567,6 +13636,9 @@ def _run_on_account_browser(auth_token: str, work):
                                              "account": profile_key(auth_token), "idle_since": None}
 
         def open_saved(target):
+            return open_in_app(lambda: open_profile(target))
+
+        def open_profile(target):
             if same_browser:
                 trace_click("التنفيذ على متصفح هذا الحساب الذي سُجّل الدخول إليه")
                 return open_x_profile(
@@ -16097,6 +16169,29 @@ def tweet_flags_from_api(data, status_id: str) -> dict | None:
     return None
 
 
+def tweet_not_there(data) -> bool:
+    """Whether X's answer about a tweet says that there is none (it was deleted, or its author's account is gone)."""
+    if not isinstance(data, dict):
+        return False
+    errors = data.get("errors") if isinstance(data.get("errors"), list) else []
+    if any(isinstance(row, dict) and (row.get("code") == 144 or "no status found" in str(row.get("message") or "").lower()) for row in errors):
+        return True
+    inner = data.get("data")
+    return isinstance(inner, dict) and "tweetResult" in inner and not (inner["tweetResult"] or {}).get("result") and not errors
+
+
+def page_shows(page) -> str:
+    """(For the log.) What X's page has now: its address, its tweets, and its first words."""
+    try:
+        return str(page.evaluate("""() => {
+          const main = document.querySelector('[data-testid="primaryColumn"], main, #react-root') || document.body;
+          return [location.pathname, document.readyState, document.querySelectorAll("article").length + " article",
+            ((main && main.innerText) || "").replace(/\\s+/g, " ").trim().slice(0, 90)].join(" · ");
+        }"""))
+    except Exception as exc:
+        return type(exc).__name__
+
+
 # «الانتقال داخل الصفحة»: once the page is on a tweet, the next tweet is opened inside X's own page, as when a
 # person taps a tweet there (its address changes and X draws the tweet), instead of loading X anew for each one:
 # quicker, and lighter on the phone. It goes on only once the tweet before has left the page and the new one is
@@ -16404,6 +16499,7 @@ def reopen_in_page(page, status_id: str, path: str) -> bool:
 
 TWEET_SKIPPED = {"gone": "محذوفة — تم التخطي", "blocked": AUTHOR_BLOCKS}      # (it opened, as far as X lets it: nothing to try again)
 EDITS_FOLLOWED = 3
+ABSENT_SECONDS = 3                  # X said that there is no such tweet: its page has so long to say so itself
 
 
 def open_status_page(page, url: str, skip_if_on: list[str] | None = None, patience: float = 1.0) -> tuple[str | None, str]:
@@ -16484,6 +16580,8 @@ def _open_status_page(page, url: str, skip_if_on, note: dict, patience: float = 
     # time limit, so a reply that stalls halfway would freeze the task on this tweet.
     replies: list = []
     api_flags: dict | None = None
+    heard: list[str] = []                           # how X answered about it (for the log)…
+    absent: list[float] = []                        # …and when it said that there is no such tweet
 
     def on_finished(request):
         address = request.url
@@ -16496,7 +16594,11 @@ def _open_status_page(page, url: str, skip_if_on, note: dict, patience: float = 
             request = replies.pop(0)
             try:
                 response = request.response()
-                flags = tweet_flags_from_api(response.json(), status_id) if response else None
+                answer = response.json() if response else None
+                flags = tweet_flags_from_api(answer, status_id) if response else None
+                heard.append("yes" if flags else "none" if tweet_not_there(answer) else str(getattr(response, "status", "?")))
+                if heard[-1] == "none" and status_id in request.url:
+                    absent.append(time.monotonic())
             except Exception:
                 flags = None
             if flags is not None and os.environ.get("COLLECT_DEBUG"):
@@ -16538,6 +16640,8 @@ def _open_status_page(page, url: str, skip_if_on, note: dict, patience: float = 
                     if api_flags is not None and all(api_flags.get(name) for name in quick):
                         in_page_moved(page, True)
                         return there(canonical or f"/i/web/status/{status_id}", "already_on")
+                    if absent:                      # (asked for once more, by its page in full)
+                        break
                 try:
                     shown = page.evaluate(MOVED_STATE_JS, status_id) or ""
                 except Exception:
@@ -16552,10 +16656,12 @@ def _open_status_page(page, url: str, skip_if_on, note: dict, patience: float = 
             else:
                 note["fell_back"] = True
         if not moved:
+            absent.clear()
             try:
                 page.goto(target, wait_until="commit" if quick else "domcontentloaded", timeout=int(20_000 * patience))
-            except Exception:
+            except Exception as exc:
                 if not tweet_arriving(page, status_id):
+                    trace_click(f"لم تُفتح التغريدة {status_id}: {str(exc).splitlines()[0][:120] if str(exc) else type(exc).__name__}")
                     return None, "fail"
             in_page_loaded(page)
             note["loaded"] = target
@@ -16575,6 +16681,9 @@ def _open_status_page(page, url: str, skip_if_on, note: dict, patience: float = 
                     pass
             state = read_status_gate(page)
             if state == "gone":
+                return None, "gone"
+            if state == "wait" and absent and time.monotonic() - absent[0] > ABSENT_SECONDS:
+                trace_click(f"التغريدة {status_id}: قال X إنها غير موجودة، وصفحته لا تعرض شيئًا")
                 return None, "gone"
             if state == "tweet":
                 href = ""
@@ -16602,6 +16711,7 @@ def _open_status_page(page, url: str, skip_if_on, note: dict, patience: float = 
         if read_status_gate(page) == "gone":
             return None, "gone"
         sketch_page(page, "post")
+        trace_click(f"لم تُفتح التغريدة {status_id}: جواب X عنها {' '.join(heard) or 'لم يصل'}، والصفحة: {page_shows(page)}")
         return None, "fail"
     finally:
         if status_id:
@@ -18397,6 +18507,10 @@ CHAT_TOOLS_JS = r"""
       try { out.body = JSON.parse(raw); } catch (error) {}
       out.test = !out.body && (response.headers.get("cf-mitigated") === "challenge"
         || (response.status === 403 && /\/cdn-cgi\/challenge-platform\/|_cf_chl_opt|<title>Just a moment/.test(raw)));
+      if (out.body && Array.isArray(out.body.errors)) {            // («…this account is temporarily locked. Please log in to unlock it»: X's own test)
+        out.test = out.body.errors.some((row) => row && (Number(row.code || (row.extensions && row.extensions.code)) === 326
+          || /account is temporarily locked/i.test(String(row.message || ""))));
+      }
       const reset = Number(response.headers.get("x-rate-limit-reset")) || 0;
       out.now = Date.parse(response.headers.get("date") || "") || Date.now();
       if (reset) out.reset = Math.max(1, Math.ceil(reset - out.now / 1000));
@@ -20395,6 +20509,7 @@ class RoundRun:
         self.ordered: list[RoundGroup] = []         # the groups, as their tweets were last put in order
         self.tested = False                         # a security test came in place of X's answer to a look
         self.unheard, self.unheard_most = 0, 4      # looks X did not answer, in a row; so many: its page is loaded in full
+        self.locks = 0                              # …and looks a test (or a lock of the account) came in place of, with none that was answered since
         self.page = None                            # the one its loop works in now
         self.idle = 0.0                             # since when nothing but closed groups is awaited
         self.shown: tuple = ()
@@ -20742,6 +20857,7 @@ class RoundRun:
         how = str(said["how"]) if said else "lost"
         self.lost = self.lost + 1 if how == "lost" else 0
         self.unheard = self.unheard + 1 if how in ("net", "test") else 0 if how == "done" else self.unheard
+        self.locks = self.locks + 1 if how == "test" else 0 if how == "done" else self.locks
         missing, self.watched = list(self.watched.values()), {}
         for group in missing:
             group.asked = 0.0                       # (asked for again as soon as it can be)
@@ -20754,8 +20870,10 @@ class RoundRun:
         elif how == "net":
             self.hold, self.offline, sure = time.monotonic() + 8, True, []
         elif how == "test" and self.unheard < 4:    # (it shows in X's page: the next tweet's, or home when none is left now)
-            trace_click("متابعة القروبات: جاء اختبار أمني مكان جواب X")
+            trace_click("متابعة القروبات: جاء اختبار أمني، أو قفل مؤقت للحساب، مكان جواب X")
             self.tested, sure = True, []
+            if self.locks > 2:                      # (X's page was loaded in full since, and shows none: X is asked less and less often)
+                self.hold = time.monotonic() + min(300, 15 * 2 ** (self.locks - 3))
             moves = _in_page_state(page)
             moves["since_full"] = moves["full_at"]
         else:                                       # (none of them could be asked for: the first one finds out how)
@@ -21631,7 +21749,7 @@ def run_group_job(job_id: str, auth_token: str, pin: str, title: str, requested_
             already_done = job.get("status") == "done"
         if not already_done:
             app.logger.warning("group run failed")
-            message = "أُغلق المتصفح أثناء العمل." if browser_closed_error(exc) else (str(exc) or "تعذّر تنفيذ إجراءات القروب.")
+            message = "تم إيقاف التنفيذ." if isinstance(exc, JobStopped) else "أُغلق المتصفح أثناء العمل." if browser_closed_error(exc) else (str(exc) or "تعذّر تنفيذ إجراءات القروب.")
             publish_job(job_id, status="done", success=False, message=message)
     finally:
         task_finished(profile_key(auth_token))
@@ -21683,6 +21801,7 @@ BOT_FAILURES = {"4": ("أوقف X إرسال الرسائل لهذا الحسا�
 BOT_HELD = 60
 BOT_BARRED = 30                     # …and where its group takes no message at the moment: so many, more each time
 BOT_RESTS = (60, 120, 300, 300, 600)            # seconds a group whose messages do not come is left alone, each time, before it is given up
+BOT_SILENT = 12                     # hours with no message from a closed group: its user is told to see that the account is still in it
 BOT_BROWSERS = 3                    # the browser is opened again so many times in a row, when it was closed under the bot
 BOT_FEED = 60                       # what it did, as the page shows it: so many lines
 BOT_UNMET = 40                      # what was not done, and why, is kept of so many rounds (see BotRun.keep_unmet)
@@ -22577,6 +22696,8 @@ class BotLog:
             more = "آخر فتراته " + " ".join(f"⟨{one['at']}⟩–" + (f"⟨{one['end']}⟩" if one["end"] else "الآن") + f" ({len(one['tweets'])}، {BOT_LOG_ENDS.get(str(one['why']), 'مفتوحة')})" for one in rounds[-3:])
         elif group.note:
             more = group.note
+        if group.state == "wait" and before in ("", "look") and group.top:
+            more += ("، و" if more else "") + f"آخر رسالة فيه ⟨{seq_time(group.top)}⟩"
         return BOT_LOG_STATES.get(group.state, group.state) + (f": {more}" if more else "")
 
     def held(self, group: BotGroup) -> str:
@@ -22758,7 +22879,8 @@ class BotRun(RoundRun):
 
     def line(self, group: RoundGroup) -> dict:
         self.keep_unmet(group)
-        return {**super().line(group), "why": group.why, "till": group.till, "shared": group.shared, "told": group.told, "rounds": group.count_done, "way": group.way, "hand": bool(group.hand),
+        silent = int(self.clock() - seq_time(group.top)) // 3_600_000 if group.state == "wait" and group.top else 0
+        return {**super().line(group), "silent": silent if silent >= BOT_SILENT else 0, "why": group.why, "till": group.till, "shared": group.shared, "told": group.told, "rounds": group.count_done, "way": group.way, "hand": bool(group.hand),
                 "sent": group.state == "open" and group.put > 0}
 
     def show(self) -> None:
@@ -23755,6 +23877,9 @@ def run_bot(job_id: str, auth_digest: str, auth_token: str, pin: str, task: BotT
                 except BrowserClosed as exc:
                     run.log.fault(exc)
                     now = time.monotonic()
+                    if getattr(live_task, "app_shut", False):       # (the app was shut, and opened again since: no fault of the browser's)
+                        live_task.app_shut = False
+                        closed.clear()
                     if stopped() or not begun or (len(closed) == BOT_BROWSERS and now - closed[0] < 900):
                         raise
                     closed.append(now)

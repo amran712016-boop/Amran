@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 US, PROBE, VPN = "app.hatif.jadid", "app.hatif.probe", "app.hatif.probe.vpn"
 a = argparse.ArgumentParser()
 a.add_argument("--app", required=True)
+a.add_argument("--first", default="", help="an earlier version, to begin with: the step update puts the other over it")
 a.add_argument("--probe", required=True)
 a.add_argument("--part", default="", help="a second part of Probe, see part.sh")
 a.add_argument("--vpn", required=True)
@@ -223,6 +224,14 @@ def around(r):
     return [k for k in r if k.startswith("around")]
 
 
+def tunnelled(r):
+    """
+    Whether what got out went through the tunnel. The app looks first which network is in charge, and one that comes at that
+    very moment may carry what it asks after that: then the address it asked from tells.
+    """
+    return "vpn" in r["active"] or r["tcp"] in ("yes, from 172.19.0.1", "yes, from 10.66.66.2")
+
+
 def icon():
     """The app's icon in the main phone."""
     sh("input keyevent KEYCODE_HOME")
@@ -259,7 +268,8 @@ def networks():
 # ---------------------------------------------------------------- the steps
 
 def install():
-    adb("install", "-r", "-t", *(["--abi", args.abi] if args.abi else []), args.app, timeout=INSTALLING, check=True)
+    adb("install", "-r", "-t", *(["--abi", args.abi] if args.abi else []), args.first or args.app, timeout=INSTALLING, check=True)
+    say("  version", " ".join(sh(f"dumpsys package {US} | grep -m1 versionName").split()))
 
 
 crashed = []
@@ -1311,7 +1321,7 @@ def crash():
         if not before or not wait(lambda: pid() != before, 10):
             return False
         r = probe(u, "net")
-        check("right after a crash there is no way around", "error" not in r and cannot(r, "six", *around(r)) and (not can(r, "https") or "vpn" in r["active"]), r)
+        check("right after a crash there is no way around", "error" not in r and cannot(r, "six", *around(r)) and (not can(r, "https") or tunnelled(r)), r)
         return True
 
     before = pid()
@@ -1353,7 +1363,11 @@ def server():
     check("the server was added, chosen and connected", ok, words())
     shot("server")
     check("it says that this server, which is behind the same modem, changes nothing", wait(lambda: find("~لا يغيّر العنوان"), 30), words())
-    r = probe(user(), "net", who)
+    for _ in range(2):                                        # (once in some hundred times a site does not answer, in the main phone too)
+        r = probe(user(), "net", who)
+        if can(r, "https", "names", "tcp", "udp"):
+            break
+        say("  not all of it answered; once more")
     check("apps in the new phone are online through it", can(r, "https", "names", "tcp", "udp") and "vpn" in r.get("active", ""), r)
     check("a site sees the address the server gave", r.get("who") == re.search(r"Address\s*=\s*([\d.]+)", conf)[1], r.get("who"))
     check("and there is no way around it", around(r) and cannot(r, *around(r)), {k: r[k] for k in around(r)})
@@ -1377,8 +1391,10 @@ def server_lost():
     check("the screen says that the server is silent", find("~لا يجيب"), words())
     shot("server-silent")
     subprocess.run(args.server_on, shell=True, check=True)
-    ok = wait(lambda: can(probe(user(), "net"), "https"), 90, 2)
-    check("and it is back by itself when the server is", ok)
+    t, r = time.time(), {}
+    ok = wait(lambda: r.update(probe(user(), "net")) or can(r, "https", "names"), 90, 1)
+    # Android asks for all names on one connection, and TCP alone would leave that one silent for about as long as the server was.
+    check("and it is back by itself when the server is, at once", ok and time.time() - t < 20, f"after {time.time() - t:.0f} s")
 
 
 def switching():
@@ -1898,7 +1914,7 @@ def pin():
             r = probe(u, "net")
             return can(r, "https")
         ok = wait(ready, 90, 1)
-        check("and then it is online by itself, on its own address", ok and "vpn" in r["active"] and cannot(r, "six", *around(r)), r)
+        check("and then it is online by itself, on its own address", ok and tunnelled(r) and cannot(r, "six", *around(r)), r)
     finally:
         say("  no PIN:", sh("locksettings clear --old 1234").strip())
 
@@ -1923,7 +1939,7 @@ def reboot():
         nonlocal r
         opened = round(time.time() - began, 1)
         r = probe(u, "net")
-        if "error" not in r and "vpn" not in r["active"] and (can(r, "https") or any(str(r[k]).startswith("yes") for k in around(r))):
+        if "error" not in r and not tunnelled(r) and (can(r, "https") or any(str(r[k]).startswith("yes") for k in around(r))):
             leaks.append((opened, r))
         if "error" in r:                                      # (Android 17's own lock screen may stay in front after a start, all black)
             for c in "input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard", "input keyevent KEYCODE_HOME":
@@ -1941,6 +1957,7 @@ def reboot():
 
 
 def update():
+    args.first = ""
     install()
     t = time.time()
     ok = wait(lambda: can(probe(user(), "net"), "https"), 90, 2)

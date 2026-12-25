@@ -33,14 +33,28 @@ type sockets interface {
 type outside struct {
 	conn.Bind
 	protect func(fd int)
+	heard   func(handshake bool) // something has come
 }
 
 func (o *outside) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
-	receive, port, err := o.Bind.Open(port)
+	all, port, err := o.Bind.Open(port)
 	if err == nil {
 		o.each(o.protect)
 	}
-	return receive, port, err
+	for i, receive := range all {
+		all[i] = func(packets [][]byte, sizes []int, from []conn.Endpoint) (int, error) {
+			n, err := receive(packets, sizes, from)
+			if err == nil && n > 0 {
+				handshake := false
+				for k := range n {
+					handshake = handshake || sizes[k] > 0 && (packets[k][0] == device.MessageInitiationType || packets[k][0] == device.MessageResponseType)
+				}
+				o.heard(handshake)
+			}
+			return n, err
+		}
+	}
+	return all, port, err
 }
 
 func (o *outside) each(do func(fd int)) {
@@ -67,8 +81,9 @@ func startWireGuard(fd, mtu int, addresses, dns, settings string, protect func(f
 		return nil, err
 	}
 	apps := share(t)
-	dev := device.NewDevice(apps, &outside{conn.NewStdNetBind(), protect}, &device.Logger{Verbosef: device.DiscardLogf, Errorf: logf})
+	dev := device.NewDevice(apps, &outside{conn.NewStdNetBind(), protect, apps.silence.hear}, &device.Logger{Verbosef: device.DiscardLogf, Errorf: logf})
 	if err = dev.IpcSet(settings); err == nil {
+		apps.silence.renew = func() { renew(dev, settings) }
 		dev.DisableSomeRoamingForBrokenMobileSemantics()
 		err = dev.Up()
 	}
@@ -83,6 +98,18 @@ func startWireGuard(fd, mtu int, addresses, dns, settings string, protect func(f
 		}
 	}
 	return w, nil
+}
+
+// renew has the next packet to each server wait for a new handshake.
+func renew(dev *device.Device, settings string) {
+	for _, line := range strings.Split(settings, "\n") {
+		var k device.NoisePublicKey
+		if key, ok := strings.CutPrefix(line, "public_key="); ok && k.FromHex(key) == nil {
+			if server := dev.LookupPeer(k); server != nil {
+				server.ExpireCurrentKeypairs()
+			}
+		}
+	}
 }
 
 // servers reads addresses with spaces between them, as DNS servers.

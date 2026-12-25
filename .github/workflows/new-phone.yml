@@ -61,6 +61,8 @@ jobs:
           - {android: '36', build: trial}
           # The network core of older phones, which this image can run too
           - {part: the core of older phones, android: '30', build: release, abi: armeabi-v7a}
+          # From the first version that people were given to this one
+          - {part: an update, android: '34', build: release}
           # VPN apps people use
           - {part: ch.protonvpn.android, android: '34', vpn: ch.protonvpn.android}
           - {part: se.leap.riseupvpn, android: '34', vpn: se.leap.riseupvpn}
@@ -123,6 +125,9 @@ jobs:
           case '${{ matrix.part }}' in
               'apps and address') steps='prepare by_hand given_up cut_short create store copy locked file sim sim_lost crash server server_lost switching carrier remove reboot update delete';;
               'everyday life') steps='prepare create copy sim isolation savers main_vpn sharing arabic looks power pin own_pin pause by_android quiet taken_away removed elsewhere private_space';;
+              'an update')
+                  git fetch -q --depth 1 origin 9e479058b5d1666fb29c2f1b9919dbe42a9543c3 && git show FETCH_HEAD:new-phone/release/new-phone.apk > /tmp/first.apk
+                  steps='--first /tmp/first.apk prepare create copy sim server update server_lost switching pin';;
               'the core of older phones') steps='--abi ${{ matrix.abi }} prepare create copy locked sim sim_lost crash server server_lost switching reboot update';;
               *) steps='--real-vpn /tmp/vpn.apk prepare create real_vpn';;
           esac

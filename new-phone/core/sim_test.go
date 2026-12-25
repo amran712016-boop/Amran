@@ -565,7 +565,8 @@ func TestDoorThroughTheSIM(t *testing.T) {
 	if got, err := through(t, p.sim, "http://which.example/", fmt.Sprintf("which.example:%d", port)); err != nil || got != "seen which.example" {
 		t.Fatalf("%q, %v", got, err)
 	}
-	if d := time.Since(start); d > time.Second || tied.Load() < 3 {
+	// (one to a DNS server and one to the site; with an answer from one server at once, the other may never be asked)
+	if d := time.Since(start); d > time.Second || tied.Load() < 2 {
 		t.Fatalf("it took %v with %d sockets tied to the SIM", d, tied.Load())
 	}
 	p.sim.setUplink(0, nil)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"os"
@@ -24,8 +25,12 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 )
 
-// appPorts is the first of the ports that an app's connection may come from.
-const appPorts = 32768
+// appPorts is the first of the ports that an app's connection may come from. Ours are below, a few for each.
+const (
+	appPorts = 32768
+	ourPorts = 16384
+	aFew     = 64
+)
 
 // shared is the interface of the apps with a second user: this app itself, which asks through the same tunnel now and
 // then. Its packets go among theirs, and the answers to them are told from theirs by the connection they belong to.
@@ -35,10 +40,25 @@ type shared struct {
 	mu   sync.RWMutex
 	open map[flow]*channel.Endpoint
 	any  atomic.Bool // whether open has any, so that the apps' packets are not even looked at when it has none
+
+	silence silence
+	turn    atomic.Uint32
 }
 
 func share(d tun.Device) *shared {
-	return &shared{Device: d, mine: make(chan []byte, 64), open: map[flow]*channel.Endpoint{}}
+	s := &shared{Device: d, mine: make(chan []byte, 64), open: map[flow]*channel.Endpoint{}}
+	s.turn.Store(rand.Uint32())
+	s.silence.said = map[flow]words{}
+	s.silence.again = func(packet []byte) bool {
+		select {
+		case s.mine <- packet:
+			s.File().SetReadDeadline(time.Now())
+			return true
+		case <-time.After(time.Second): // it has been closed meanwhile
+			return false
+		}
+	}
+	return s
 }
 
 // flow is where a packet comes from and goes to.
@@ -76,11 +96,15 @@ func (s *shared) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 		select {
 		case p := <-s.mine:
 			sizes[0] = copy(bufs[0][offset:], p)
+			s.silence.say(p, true)
 			return 1, nil
 		default:
 		}
 		n, err := s.Device.Read(bufs, sizes, offset)
 		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			for i := range n {
+				s.silence.say(bufs[i][offset:offset+sizes[i]], false)
+			}
 			return n, err
 		}
 		s.File().SetReadDeadline(time.Time{})
@@ -89,6 +113,9 @@ func (s *shared) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 
 // Write takes what has come out of the tunnel.
 func (s *shared) Write(bufs [][]byte, offset int) (int, error) {
+	for _, b := range bufs {
+		s.silence.answer(b[offset:])
+	}
 	if s.any.Load() {
 		theirs := make([][]byte, 0, len(bufs))
 		for _, b := range bufs {
@@ -194,8 +221,10 @@ func (s *shared) reach(ctx context.Context, addresses []netip.Addr, dns []netip.
 		})
 	}
 	// Android gives the apps ports from 32768 on, and knows nothing of ours. A connection of theirs that differed from one of
-	// ours in nothing would be taken for it, here and by the place it leads to.
-	if e := st.SetPortRange(16000, appPorts-1); e != nil {
+	// ours in nothing would be taken for it, here and by the place it leads to. That place also remembers a port for a minute
+	// or more after its last use, and may leave the next connection from there without an answer: so each gets others.
+	first := uint16(ourPorts + s.turn.Add(1)%((appPorts-ourPorts)/aFew)*aFew)
+	if e := st.SetPortRange(first, first+aFew-1); e != nil {
 		end()
 		return nil, errors.New(e.String())
 	}
